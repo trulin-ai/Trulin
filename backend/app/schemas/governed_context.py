@@ -35,7 +35,10 @@ class GovernedContextPackage(BaseModel):
     # Directed Semantics (prevents actor/recipient reversal)
     actor: str | None = None
     recipient: str | None = None
-    modality: str = "MUST"  # MUST, CANNOT, MAY, IS, SHOULD
+    modality: str = "UNSPECIFIED"  # MUST, CANNOT, CAN, MAY, SHOULD, IS, UNSPECIFIED
+    modality_status: str = "VERIFIED"  # "VERIFIED" | "UNVERIFIED"
+    extraction_status: str = "VERIFIED"  # "VERIFIED" | "EXTRACTION_FAILED_REVIEW"
+    synthesis_eligible: bool = True
     timing_or_deadline: str | None = None  # e.g. "immediately upon receipt", "within 30 days"
 
     # Contextual Boundaries & Lex Specialis Exceptions

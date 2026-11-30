@@ -38,12 +38,22 @@ class Settings(BaseSettings):
     # Ollama Settings (local LLM via Ollama)
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b"
-    ollama_embedding_model: str = "qwen2.5:7b"
+    embedding_provider: str | None = None
+    ollama_embedding_model: str = "nomic-embed-text"
     ollama_timeout: int = 120  # seconds to wait for Ollama completions
     ollama_temperature: float = 0.0
     ollama_num_ctx: int = 8192
-    enable_llm_wording_refinement: bool = True
+    enable_llm_wording_refinement: bool = False
+    enable_query_rewrite: str = "auto"
     enable_adaptive_composition: bool = True
+    enable_canned_policy_templates: bool = False
+    enable_evidence_reader: bool = False
+    enable_strict_answerability: bool = True
+    enable_user_scoped_retrieval: bool = False
+    enable_claim_structure_v2: bool = False
+    embedding_batch_size: int = 32
+    embedding_request_timeout_seconds: int = 10
+    max_embedding_backfill_per_request: int = 64
 
     # Hybrid Extraction & Grounding Settings
     extraction_chunk_chars: int = 3000

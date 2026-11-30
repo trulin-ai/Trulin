@@ -1436,6 +1436,16 @@ class UniversalGateEvaluator:
             "human_approved_if_required": is_human_approved_if_required,
         }
 
+        # Enforce ClaimQualityGate (reject/quarantine malformed or interleaved multi-column PDF text)
+        from app.services.claim_quality_gate import ClaimQualityGate
+        cq_res = ClaimQualityGate.validate(repaired_text or claim_text)
+        if not cq_res.is_coherent:
+            is_text_integrity = False
+            gates["text_integrity"] = False
+            cq_reason = f"claim_quality_failed:{cq_res.reason}"
+            if cq_reason not in reasons:
+                reasons.append(cq_reason)
+
         all_10_passed = all(gates[g] is True for g in UNIVERSAL_10_GATES)
         all_passed = all_10_passed and is_human_approved_if_required and not missing_table_context
 
@@ -1444,6 +1454,11 @@ class UniversalGateEvaluator:
             state = ClaimLifecycleState.AUTOMATED_CERTIFIED
             is_canon = True
             agent_acc = True
+        elif not cq_res.is_coherent:
+            tier = "QUARANTINED"
+            state = ClaimLifecycleState.QUARANTINED
+            is_canon = False
+            agent_acc = False
         elif not is_duplicate_valid or ct_clean == "duplicate":
             tier = "DUPLICATE"
             state = ClaimLifecycleState.DUPLICATE

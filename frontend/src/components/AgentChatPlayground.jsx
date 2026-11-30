@@ -2166,31 +2166,81 @@ export default function AgentChatPlayground({
       metadata_json: { author: activePersona?.name || 'User', role: activePersona?.role || 'developer' },
       created_at: new Date().toISOString()
     };
-    setMessages(prev => [...prev, tempUserMsg]);
+    const tempAssistantId = `temp-ai-${Date.now()}`;
+    setMessages(prev => [
+      ...prev,
+      tempUserMsg,
+      {
+        id: tempAssistantId,
+        role: 'assistant',
+        content: '_Searching approved policy context..._',
+        metadata_json: { streaming: true },
+        created_at: new Date().toISOString()
+      }
+    ]);
     setInputPrompt('');
     setIsSending(true);
 
+    const payloadBody = JSON.stringify({
+      organization_id: orgId,
+      content: textToSend,
+      user_id: userId,
+      user_name: activePersona?.name || 'User',
+      user_role: activePersona?.role || 'developer',
+      workspace_id: activeWorkspace?.id || 'all',
+      domain: activeWorkspace?.domain || 'global',
+      requested_depth: 'auto',
+    });
+
     try {
-      const res = await fetch(`/v1/chat/sessions/${currentSid}/messages`, {
+      const streamRes = await fetch(`/v1/chat/sessions/${currentSid}/messages/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          organization_id: orgId,
-          content: textToSend,
-          user_id: userId,
-          user_name: activePersona?.name || 'User',
-          user_role: activePersona?.role || 'developer',
-          workspace_id: activeWorkspace?.id || 'all',
-          domain: activeWorkspace?.domain || 'global',
-          requested_depth: 'auto',
-        }),
+        body: payloadBody,
       });
 
-      if (res.ok) {
-        const result = await res.json();
+      let result = null;
+      if (streamRes.ok && streamRes.body) {
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let streamedText = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const eventLine = frame.split('\n').find(l => l.startsWith('event:'));
+            const dataLine = frame.split('\n').find(l => l.startsWith('data:'));
+            if (!dataLine) continue;
+            const evName = eventLine ? eventLine.slice(6).trim() : 'message';
+            const parsed = JSON.parse(dataLine.slice(5).trim());
+            if (evName === 'status' && !streamedText) {
+              setMessages(prev => prev.map(m => m.id === tempAssistantId ? { ...m, content: `_${parsed.message}_` } : m));
+            } else if (evName === 'delta') {
+              streamedText += parsed.text || '';
+              setMessages(prev => prev.map(m => m.id === tempAssistantId ? { ...m, content: streamedText } : m));
+            } else if (evName === 'done') {
+              result = parsed;
+            }
+          }
+        }
+      } else {
+        const res = await fetch(`/v1/chat/sessions/${currentSid}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payloadBody,
+        });
+        if (res.ok) result = await res.json();
+      }
+
+      if (result) {
         // Replace with persisted messages
         setMessages(prev => [
-          ...prev.filter(m => m.id !== tempUserMsg.id),
+          ...prev.filter(m => m.id !== tempUserMsg.id && m.id !== tempAssistantId),
           result.user_message,
           result.assistant_message
         ]);
@@ -2758,7 +2808,8 @@ export default function AgentChatPlayground({
                         const structured = meta.structured_answer || null;
                         const isActionEvaluation = meta.mode === 'action_evaluation' || meta.answer_status === 'EVALUATED' || !!meta.action_evaluation;
                         const isConflict = meta.answer_status === 'DISPUTED' || meta.has_conflicts || !!structured?.conflict_analysis?.is_conflicted;
-                        const isNoVerifiedRule = meta.answer_status === 'NO_VERIFIED_RULE';
+                        const isClarificationNeeded = structured?.status === 'CLARIFICATION_NEEDED' || meta.answer_status === 'CLARIFICATION_NEEDED';
+                        const isNoVerifiedRule = !isClarificationNeeded && meta.answer_status === 'NO_VERIFIED_RULE';
 
                         // -----------------------------------------------------------
                         // STATE 4: ADVISORY ACTION EVALUATION (Mode B Decision Brief)
@@ -3186,6 +3237,84 @@ export default function AgentChatPlayground({
                         }
 
                         // -----------------------------------------------------------
+                        // STATE 2.5: CLARIFICATION NEEDED (Intent Recovery for Fragments)
+                        // -----------------------------------------------------------
+                        if (isClarificationNeeded) {
+                          const topicList = structured?.detected_topics || [];
+                          const topicLabel = topicList.length > 0 ? topicList[0].replace(/_/g, ' ') : null;
+                          const clarText = structured?.bottom_line_answer || structured?.clarification_question || "Could you clarify what you'd like to know from authorized policies?";
+                          const suggestions = structured?.suggested_questions || [];
+
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  padding: '3px 10px',
+                                  borderRadius: '12px',
+                                  background: 'rgba(2, 132, 199, 0.08)',
+                                  color: '#0369A1',
+                                  border: '1px solid rgba(2, 132, 199, 0.25)'
+                                }}>
+                                  <Search size={12} color="#0284C7" />
+                                  <span>{topicLabel ? `POSSIBLE TOPIC: ${topicLabel.toUpperCase()} · CLARIFICATION NEEDED` : 'CLARIFICATION NEEDED'}</span>
+                                </span>
+                              </div>
+
+                              <div style={{ fontSize: '0.96rem', lineHeight: 1.6, color: '#1C1917', fontWeight: 450 }}>
+                                <RichAnswerContent content={clarText} />
+                              </div>
+
+                              {suggestions.length > 0 && (
+                                <div style={{
+                                  background: '#F8FAFC',
+                                  border: '1px solid #E2E8F0',
+                                  borderRadius: '8px',
+                                  padding: '12px 14px',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '8px'
+                                }}>
+                                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                    Suggested Questions
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {suggestions.map((sq, sqIdx) => (
+                                      <button
+                                        key={sqIdx}
+                                        type="button"
+                                        onClick={() => setInputPrompt(sq)}
+                                        style={{
+                                          textAlign: 'left',
+                                          fontSize: '0.84rem',
+                                          color: '#0369A1',
+                                          background: '#FFFFFF',
+                                          border: '1px solid #BAE6FD',
+                                          borderRadius: '6px',
+                                          padding: '7px 10px',
+                                          cursor: 'pointer',
+                                          fontWeight: 500
+                                        }}
+                                      >
+                                        {sq}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div style={{ fontSize: '0.76rem', color: '#64748B', fontStyle: 'italic' }}>
+                                I can answer only from authorized, verified policy evidence. No policy determination made.
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        // -----------------------------------------------------------
                         // STATE 3: NO VERIFIED RULE FOUND (Fail-Closed Abstention)
                         // -----------------------------------------------------------
                         if (isNoVerifiedRule) {
@@ -3258,7 +3387,13 @@ export default function AgentChatPlayground({
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
                                     <span style={{ color: '#0284C7', fontWeight: 700 }}>•</span>
-                                    <span>Explicit numerical timeframe, dollar limit, or governing stakeholder criteria.</span>
+                                    <span>
+                                      {structured?.relevance?.query_intent === 'approval_authority'
+                                        ? 'Explicit approver role, committee, or delegated authority matrix for this domain.'
+                                        : structured?.relevance?.query_intent === 'action_assessment'
+                                          ? 'Normative policy rule explicitly permitting, conditioning, or prohibiting this behavior.'
+                                          : 'Authoritative policy clause directly addressing the subject and conditions of your question.'}
+                                    </span>
                                   </div>
                                 </div>
                               </div>
@@ -3359,6 +3494,39 @@ export default function AgentChatPlayground({
                           setTimeout(() => setCopiedEvidenceKey(null), 2000);
                         };
 
+                        const contractStatus = structured?.status || meta?.contract_status;
+                        const verStatus = structured?.verification_status || meta?.answer_status;
+                        const relMeta = structured?.relevance || meta?.relevance || {};
+                        const isAbstainedState = contractStatus === 'ABSTAINED' || verStatus === 'NO_VERIFIED_RULE' || relMeta?.topical_match === false;
+
+                        let badgeText = '✓ SUPPORTED BY VERIFIED RULES';
+                        let badgeBg = 'rgba(16, 185, 129, 0.08)';
+                        let badgeColor = '#047857';
+                        let badgeBorder = 'rgba(16, 185, 129, 0.25)';
+
+                        if (isAbstainedState) {
+                          if (relMeta?.abstention_reason === 'approval_authority_not_established') {
+                            badgeText = 'PARTIAL ANSWER — MISSING APPROVAL AUTHORITY';
+                          } else if (relMeta?.topical_match === false || relMeta?.abstention_reason === 'no_relevant_authorized_policy') {
+                            badgeText = 'NO APPLICABLE POLICY FOUND';
+                          } else {
+                            badgeText = 'UNABLE TO VERIFY — NO POLICY DETERMINATION';
+                          }
+                          badgeBg = 'rgba(245, 158, 11, 0.10)';
+                          badgeColor = '#B45309';
+                          badgeBorder = 'rgba(245, 158, 11, 0.30)';
+                        } else if (contractStatus === 'DISPUTED' || verStatus === 'DISPUTED') {
+                          badgeText = 'CONFLICTING POLICY PATHWAYS';
+                          badgeBg = 'rgba(234, 88, 12, 0.10)';
+                          badgeColor = '#C2410C';
+                          badgeBorder = 'rgba(234, 88, 12, 0.30)';
+                        } else if (contractStatus === 'PARTIAL' || verStatus === 'PARTIALLY_GROUNDED' || relMeta?.retrieval_degraded) {
+                          badgeText = 'LIMITED RETRIEVAL — VERIFY BEFORE RELYING';
+                          badgeBg = 'rgba(245, 158, 11, 0.10)';
+                          badgeColor = '#B45309';
+                          badgeBorder = 'rgba(245, 158, 11, 0.30)';
+                        }
+
                         return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             {/* Header: Status Badge on left, Adaptive Depth Controls [Brief | Standard | Detailed] on right */}
@@ -3372,15 +3540,15 @@ export default function AgentChatPlayground({
                                   fontWeight: 700,
                                   padding: '3px 10px',
                                   borderRadius: '12px',
-                                  background: 'rgba(16, 185, 129, 0.08)',
-                                  color: '#047857',
-                                  border: '1px solid rgba(16, 185, 129, 0.25)'
+                                  background: badgeBg,
+                                  color: badgeColor,
+                                  border: `1px solid ${badgeBorder}`
                                 }}>
-                                  <ShieldCheck size={12} color="#059669" />
-                                  <span>✓ SUPPORTED BY VERIFIED RULES</span>
+                                  <ShieldCheck size={12} color={badgeColor} />
+                                  <span>{badgeText}</span>
                                 </span>
                                 <span style={{ fontSize: '0.70rem', color: '#64748B', fontWeight: 600 }}>
-                                  Policy Q&A
+                                  Policy Q&A{structured?.decision_outcome ? ` · ${structured.decision_outcome}` : ''}{!isAbstainedState && typeof groundingScore === 'number' ? ` · ${Math.round(groundingScore * 100)}% grounded` : ''}
                                 </span>
                               </div>
 
@@ -3457,8 +3625,8 @@ export default function AgentChatPlayground({
                               />
                             </div>
 
-                            {/* Adaptive Explanation Blocks (Rendered for Standard and Detailed modes) */}
-                            {currentDepth !== 'brief' && explanationBlocks.length > 0 && (
+                            {/* Adaptive Explanation Blocks (Never rendered on abstained responses) */}
+                            {!isAbstainedState && currentDepth !== 'brief' && explanationBlocks.length > 0 && (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '4px' }}>
                                 {explanationBlocks.filter(b => b.id !== 'block-conditions').map((block) => (
                                   <div key={block.id} style={{
@@ -3517,8 +3685,8 @@ export default function AgentChatPlayground({
                               </div>
                             )}
 
-                            {/* Conditions & Exceptions Block */}
-                            {(conditions.length > 0 || exceptions.length > 0) && (
+                            {/* Conditions & Exceptions Block (Never rendered on abstained responses) */}
+                            {!isAbstainedState && (conditions.length > 0 || exceptions.length > 0) && (
                               <div style={{
                                 background: '#F8FAFC',
                                 border: '1px solid #E2E8F0',
@@ -3586,8 +3754,8 @@ export default function AgentChatPlayground({
                               </div>
                             )}
 
-                            {/* Flagship Primary Evidence Source Card (Desktop Open by Default) */}
-                            {primaryCitation && (
+                            {/* Flagship Primary Evidence Source Card (Never rendered on abstained responses) */}
+                            {!isAbstainedState && primaryCitation && (
                               <EvidenceSourceCard
                                 citation={primaryCitation}
                                 sourceIndex={primarySrcIdx}
@@ -3607,8 +3775,8 @@ export default function AgentChatPlayground({
                               />
                             )}
 
-                            {/* Coverage-based Secondary Evidence Card (Exposed when multi-document scope applies and depth is Standard or Detailed) */}
-                            {currentDepth !== 'brief' && distinctSecondaryCitation && (
+                            {/* Coverage-based Secondary Evidence Card */}
+                            {!isAbstainedState && currentDepth !== 'brief' && distinctSecondaryCitation && (
                               <EvidenceSourceCard
                                 citation={distinctSecondaryCitation}
                                 sourceIndex={distinctSecondaryCitation.source_index || 2}
@@ -3629,7 +3797,7 @@ export default function AgentChatPlayground({
                             )}
 
                             {/* Progressive Disclosure Accordions: Technical metadata collapsed by default */}
-                            {claims.length > 0 && (
+                            {!isAbstainedState && claims.length > 0 && (
                               <AccordionSection title="Supporting Claims" count={claims.length} icon={Layers}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                   {claims.map((c, ci) => (

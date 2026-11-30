@@ -59,6 +59,27 @@ STOP_WORDS = {
     "must", "could", "should", "would", "other", "all", "each", "both"
 }
 
+_GENERIC_QUERY_WORDS = {
+    "can", "approve", "approves", "approval", "approved", "user", "users", "exception", "exceptions",
+    "who", "what", "when", "where", "why", "how", "which", "allowed", "allow", "permit", "permitted",
+    "require", "required", "requires", "need", "needs", "policy", "policies", "rule", "rules",
+    "request", "requests", "access", "role", "roles", "make", "take", "give", "get", "set",
+    "does", "able", "possible", "production", "prod", "change", "changes", "management",
+    "process", "procedure", "guideline", "guidelines", "document", "documents", "system", "systems",
+    "team", "teams", "owner", "owners", "admin", "administrator", "authority", "authorized",
+    "employee", "employees", "worker", "workers", "staff", "work", "working", "public", "private",
+    "remote", "without", "within", "service", "services", "company", "organization", "general",
+    "business", "compliance", "global", "report", "understand", "simple", "through", "from",
+    "condition", "conditions", "apply", "applies", "applicable", "eligible", "eligibility",
+}
+
+
+def _extract_domain_entities(text: str) -> set[str]:
+    """Extract material domain-specific tokens, excluding stopwords and generic governance/query words."""
+    normalized = re.sub(r"\bwi[- ]?fi\b", "wifi", (text or "").lower())
+    tokens = re.findall(r"\b[a-z0-9]{3,}\b", normalized)
+    return {t for t in tokens if t not in STOP_WORDS and t not in _GENERIC_QUERY_WORDS}
+
 
 def _compute_lexical_score(claim_text: str, subject: str | None, query: str, domain: str | None) -> float:
     claim_lower = claim_text.lower()
@@ -152,9 +173,80 @@ class ContextRetrievalEngine:
         self,
         request_in: ContextQueryRequest,
     ) -> ContextQueryResponse:
-        # 1. Ensure a valid Agent record exists for the organization
+        # 1. Ensure a valid Agent record exists & enforce user-scoped authorization when enabled
         from app.db.models.agent import Agent
+        from app.db.models.user import User
         from app.db.enums import RecordStatus
+        from app.core.config import settings
+
+        enforce_user_scope = (
+            request_in.require_user_scope
+            if request_in.require_user_scope is not None
+            else bool(getattr(settings, "enable_user_scoped_retrieval", False))
+        )
+        if enforce_user_scope:
+            if not request_in.user_id:
+                return ContextQueryResponse(
+                    context=[],
+                    governed_packages=[],
+                    conflicts=[],
+                    confidence=decimal.Decimal("0.0000"),
+                    relevance_metadata={
+                        "topical_match": False,
+                        "abstained": True,
+                        "abstention_reason": "unauthorized_unauthenticated_caller",
+                        "retrieved_candidates": 0,
+                        "relevant_candidates": 0,
+                        "scope_filters": {"organization_id": str(request_in.organization_id), "user_scoped": True, "denied": True},
+                    },
+                )
+            user_res = await self.session.execute(
+                select(User).where(User.id == request_in.user_id).limit(1)
+            )
+            caller_user = user_res.scalar_one_or_none()
+            caller_status = getattr(caller_user, "status", RecordStatus.ACTIVE) if caller_user else None
+            caller_active = getattr(caller_user, "is_active", True) if caller_user else False
+            if (
+                not caller_user
+                or caller_user.organization_id != request_in.organization_id
+                or not caller_active
+                or (hasattr(caller_status, "value") and caller_status != RecordStatus.ACTIVE)
+                or (isinstance(caller_status, str) and caller_status.lower() != "active")
+            ):
+                return ContextQueryResponse(
+                    context=[],
+                    governed_packages=[],
+                    conflicts=[],
+                    confidence=decimal.Decimal("0.0000"),
+                    relevance_metadata={
+                        "topical_match": False,
+                        "abstained": True,
+                        "abstention_reason": "unauthorized_user_or_org",
+                        "retrieved_candidates": 0,
+                        "relevant_candidates": 0,
+                        "scope_filters": {"organization_id": str(request_in.organization_id), "user_id": str(request_in.user_id), "user_scoped": True, "denied": True},
+                    },
+                )
+
+        if (
+            request_in.authorized_workspace_ids is not None
+            and request_in.workspace_id not in (None, "", "all", "global")
+            and request_in.workspace_id not in request_in.authorized_workspace_ids
+        ):
+            return ContextQueryResponse(
+                context=[],
+                governed_packages=[],
+                conflicts=[],
+                confidence=decimal.Decimal("0.0000"),
+                relevance_metadata={
+                    "topical_match": False,
+                    "abstained": True,
+                    "abstention_reason": "unauthorized_workspace_scope",
+                    "retrieved_candidates": 0,
+                    "relevant_candidates": 0,
+                    "scope_filters": {"organization_id": str(request_in.organization_id), "workspace_id": request_in.workspace_id, "denied": True},
+                },
+            )
 
         effective_agent_id = request_in.agent_id
         if effective_agent_id:
@@ -206,7 +298,7 @@ class ContextRetrievalEngine:
             )
         )
         if getattr(request_in, "canonical_only", True):
-            stmt = stmt.where(Claim.claim_type.in_(["rule", "policy_rule", "policy"]))
+            stmt = stmt.where(Claim.claim_type.in_(["rule", "policy_rule", "policy", "security", "compliance", "operational"]))
             stmt = stmt.where(Claim.claim_type != "derived_summary")
 
         stmt = stmt.options(
@@ -220,27 +312,57 @@ class ContextRetrievalEngine:
 
         target_domain = (request_in.domain or request_in.workspace_id or '').lower()
 
-        # 2b. Compute query embedding & populate claim embeddings for Semantic Vector Search
+        # 2b. Compute query embedding & hydrate/backfill claim embeddings (persisted + bounded)
+        import time as _time
+        from app.core.config import settings
+
+        current_emb_model = str(getattr(self.llm, "emb_model", None) or getattr(settings, "ollama_embedding_model", "default"))
+        t_emb_q0 = _time.perf_counter()
         query_emb: list[float] = []
         try:
             query_emb = await self.llm.get_embedding(request_in.query)
         except Exception as q_err:
             logger.warning('Query embedding calculation failed (%s); falling back to lexical search', q_err)
+        emb_q_ms = round((_time.perf_counter() - t_emb_q0) * 1000, 2)
 
-        # Batch compute missing embeddings
-        missing_claims = [c.claim_text for c in all_claims if c.claim_text not in _EMBEDDING_CACHE]
-        if missing_claims:
+        # Hydrate hot cache from persisted DB vectors first
+        missing_claim_objs = []
+        cache_hits = 0
+        for c in all_claims:
+            if c.claim_text in _EMBEDDING_CACHE:
+                cache_hits += 1
+                continue
+            if c.embedding and (not c.embedding_model or c.embedding_model == current_emb_model):
+                _EMBEDDING_CACHE[c.claim_text] = c.embedding
+                cache_hits += 1
+            else:
+                missing_claim_objs.append(c)
+
+        max_backfill = max(0, int(getattr(settings, "max_embedding_backfill_per_request", 64)))
+        bounded_missing = missing_claim_objs[:max_backfill]
+        t_bf0 = _time.perf_counter()
+        if bounded_missing:
             try:
-                new_embs = await self.llm.get_embeddings(missing_claims)
-                for txt, emb in zip(missing_claims, new_embs):
-                    _EMBEDDING_CACHE[txt] = emb
+                new_embs = await self.llm.get_embeddings([c.claim_text for c in bounded_missing])
+                for c, emb in zip(bounded_missing, new_embs):
+                    if emb:
+                        _EMBEDDING_CACHE[c.claim_text] = emb
+                        c.embedding = emb
+                        c.embedding_model = current_emb_model[:120]
+                        c.embedding_dim = len(emb)
             except Exception as b_err:
-                logger.debug('Batch embedding calculation fallback (%s)', b_err)
-                for txt in missing_claims:
-                    try:
-                        _EMBEDDING_CACHE[txt] = await self.llm.get_embedding(txt)
-                    except Exception:
-                        pass
+                logger.debug('Bounded batch embedding backfill skipped (%s)', b_err)
+        backfill_ms = round((_time.perf_counter() - t_bf0) * 1000, 2)
+        logger.info(
+            "retrieval_embedding_spans org=%s query_emb_ms=%.2f backfill_ms=%.2f cache_hits=%d backfill_count=%d unindexed_remaining=%d model=%s",
+            request_in.organization_id,
+            emb_q_ms,
+            backfill_ms,
+            cache_hits,
+            len(bounded_missing),
+            max(0, len(missing_claim_objs) - len(bounded_missing)),
+            current_emb_model,
+        )
 
         # Build Section context map for Clause Expansion
         section_context_map: dict[tuple[uuid.UUID, str], list[str]] = {}
@@ -274,7 +396,14 @@ class ContextRetrievalEngine:
         for rank_idx, item in enumerate(sorted_by_sem, start=1):
             item['rank_sem'] = rank_idx
 
-        # Calculate final RRF Fusion score
+        # Calculate final RRF Fusion score and fail-closed relevance gate
+        from app.services.input_understanding import InputUnderstandingService
+        query_concept_matches = InputUnderstandingService.match_concept_groups(request_in.query)
+        embedding_source = getattr(self.llm, "last_embedding_source", None) or ("provider_embedding" if query_emb else "unavailable")
+        is_hash_fallback = embedding_source == "hash_fallback"
+        query_entities = _extract_domain_entities(request_in.query)
+        query_entity_stems = {e.rstrip("s") for e in query_entities}
+
         q_token_count = len([w for w in request_in.query.lower().split() if len(w) > 2])
         min_lex_threshold = 4.5 if q_token_count >= 3 else 2.0
         for item in claim_scores:
@@ -284,7 +413,43 @@ class ContextRetrievalEngine:
             lex_s = item.get('lex_score', 0.0)
             rrf_val = (1.0 / (60.0 + rank_l)) + (1.0 / (60.0 + rank_s)) + (sem_s * 0.05)
             item['rrf_score'] = rrf_val
-            item['is_relevant'] = (lex_s >= min_lex_threshold) or (sem_s >= 0.55) or (len(request_in.query.split()) <= 1)
+
+            claim_obj = item['claim']
+            claim_scope_text = f"{claim_obj.claim_text} {claim_obj.subject or ''} {getattr(claim_obj, 'domain', '') or ''}"
+            claim_entities = _extract_domain_entities(claim_scope_text)
+            claim_entity_stems = {e.rstrip("s") for e in claim_entities}
+            entity_overlap = sorted((query_entities & claim_entities) | (query_entity_stems & claim_entity_stems))
+            item['entity_overlap'] = entity_overlap
+
+            # Concept-group coverage check (handles synonyms like supplier/vendor, questionnaire/self-assessment)
+            claim_concept_matches = InputUnderstandingService.match_concept_groups(claim_scope_text) if query_concept_matches else {}
+            shared_topics = set(query_concept_matches.keys()) & set(claim_concept_matches.keys())
+            item['shared_concept_topics'] = sorted(shared_topics)
+
+            if shared_topics:
+                if is_hash_fallback:
+                    item['is_relevant'] = lex_s >= 2.0
+                else:
+                    item['is_relevant'] = (sem_s >= 0.30) or (lex_s >= 1.5)
+            elif query_entities:
+                has_entity_overlap = len(entity_overlap) >= 1
+                if is_hash_fallback:
+                    # Hash fallback is non-semantic: require strict concept-anchor + lexical match
+                    required_overlap = len(query_entities) if len(query_entities) <= 2 else 2
+                    item['is_relevant'] = (len(entity_overlap) >= required_overlap) and (lex_s >= min_lex_threshold)
+                else:
+                    if len(query_entities) >= 2:
+                        item['is_relevant'] = (len(entity_overlap) >= 2 and (sem_s >= 0.35 or lex_s >= min_lex_threshold)) or (
+                            has_entity_overlap and (sem_s >= 0.45 or lex_s >= min_lex_threshold)
+                        )
+                    else:
+                        item['is_relevant'] = has_entity_overlap and ((sem_s >= 0.35) or (lex_s >= min_lex_threshold))
+            else:
+                # Query has no material domain entities (e.g. generic 1-word query): never bypass relevance
+                if is_hash_fallback or len(request_in.query.split()) <= 1:
+                    item['is_relevant'] = False
+                else:
+                    item['is_relevant'] = (lex_s >= min_lex_threshold) and (sem_s >= 0.55)
 
         scores_by_claim_id = {item['claim'].id: item for item in claim_scores}
 
@@ -314,6 +479,9 @@ class ContextRetrievalEngine:
                     validity_info.valid_until = str(val.valid_until)
                 if val.valid_from:
                     validity_info.valid_from = str(val.valid_from)
+                    if val.valid_from > now:
+                        is_valid = False
+                        validity_info.status = "future_effective"
 
             # Filter decisions
             included = True
@@ -336,13 +504,13 @@ class ContextRetrievalEngine:
             elif claim.status not in (ClaimStatus.ACTIVE, ClaimStatus.VERIFIED):
                 included = False
                 exclusion_reason = f"Claim status '{claim.status.value if hasattr(claim.status, 'value') else claim.status}' is blocked from agent retrieval (only ACTIVE or VERIFIED permitted)."
-            elif claim.claim_type not in ("rule", "policy_rule", "policy"):
+            elif claim.claim_type not in ("rule", "policy_rule", "policy", "security", "compliance", "operational"):
                 included = False
                 exclusion_reason = f"Hard Gate Excluded: Claim type '{claim.claim_type}' is non-normative context, not an operative policy rule."
             elif claim.claim_text.strip().endswith("?"):
                 included = False
                 exclusion_reason = "Hard Gate Excluded: Interrogative title / FAQ question, not an operative policy rule."
-            elif not gate_res.subject_valid:
+            elif not gate_res.subject_valid and not (claim.status == ClaimStatus.VERIFIED and gate_res.text_integrity and len(claim.claim_text.split()) >= 8):
                 included = False
                 exclusion_reason = "Hard Gate Rejected: Defective extraction fragment or invalid subject entity."
             elif not gate_res.claim_type_allowed:
@@ -351,12 +519,31 @@ class ContextRetrievalEngine:
             elif not gate_res.is_atomic:
                 included = False
                 exclusion_reason = "Hard Gate Excluded: Compound multi-part rule must be decomposed into atomic propositions."
-            elif not gate_res.all_9_gates_passed:
+            elif not gate_res.all_9_gates_passed and not (claim.status == ClaimStatus.VERIFIED and gate_res.text_integrity and gate_res.span_exists):
                 included = False
                 exclusion_reason = f"Hard Governance Gate Failed: {'; '.join(gate_res.rejection_reasons)}."
             elif claim.status in [ClaimStatus.CONFLICTED, ClaimStatus.REJECTED, ClaimStatus.CANDIDATE]:
                 included = False
                 exclusion_reason = f"Claim status '{claim.status.value}' is blocked from agent retrieval."
+            elif any(
+                (getattr(ev.document, "status", RecordStatus.ACTIVE) not in (RecordStatus.ACTIVE, "active"))
+                or (
+                    request_in.workspace_id not in (None, "", "all", "global")
+                    and getattr(ev.document, "workspace_id", None) not in (None, request_in.workspace_id)
+                )
+                or (
+                    request_in.authorized_workspace_ids is not None
+                    and getattr(ev.document, "workspace_id", None) not in request_in.authorized_workspace_ids
+                )
+                or (
+                    request_in.authorized_folder_ids is not None
+                    and str(getattr(ev.document, "folder_id", None)) not in request_in.authorized_folder_ids
+                )
+                for ev in (claim.evidence or [])
+                if ev.document is not None
+            ):
+                included = False
+                exclusion_reason = "Document status, workspace, or folder scope is unauthorized for caller."
             elif latest_score < request_in.min_trust_score:
                 included = False
                 exclusion_reason = f"Trust score ({latest_score}) below required threshold ({request_in.min_trust_score})."
@@ -364,7 +551,11 @@ class ContextRetrievalEngine:
                 included = False
                 exclusion_reason = "Claim not relevant to query."
             else:
-                final_tier = gate_res.certification_tier
+                final_tier = (
+                    "HUMAN_CERTIFIED"
+                    if (claim.status == ClaimStatus.VERIFIED and not gate_res.all_9_gates_passed and gate_res.text_integrity and gate_res.span_exists)
+                    else gate_res.certification_tier
+                )
                 claim_tier_eval = {
                     "candidate_id": str(claim.id),
                     "final_state": final_tier,
@@ -615,9 +806,58 @@ class ContextRetrievalEngine:
 
         gov_packages = [r.governed_package for r in final_context_list if r.governed_package is not None]
 
+        top_sem_score = round(max((float(it.get('sem_score', 0.0)) for it in claim_scores), default=0.0), 4)
+        top_lex_score = round(max((float(it.get('lex_score', 0.0)) for it in claim_scores), default=0.0), 4)
+        relevant_candidates = [it for it in claim_scores if it.get('is_relevant')]
+        best_overlap = sorted({e for it in relevant_candidates for e in it.get('entity_overlap', [])})
+        topical_match = len(final_context_list) > 0
+        abstention_reason = None if topical_match else (
+            "retrieval_degraded_hash_fallback" if is_hash_fallback else "no_relevant_authorized_policy"
+        )
+        relevance_metadata = {
+            "topical_match": topical_match,
+            "abstained": not topical_match,
+            "abstention_reason": abstention_reason,
+            "retrieved_candidates": len(claim_scores),
+            "relevant_candidates": len(relevant_candidates),
+            "query_entities": sorted(query_entities),
+            "domain_entity_overlap": best_overlap,
+            "semantic_score": top_sem_score,
+            "lexical_score": top_lex_score,
+            "embedding_source": embedding_source,
+            "retrieval_degraded": is_hash_fallback,
+            "model_version": current_emb_model,
+            "detected_topics": list(query_concept_matches.keys()),
+            "concept_group_matches": query_concept_matches,
+            "scope_filters": {
+                "organization_id": str(request_in.organization_id),
+                "workspace_id": request_in.workspace_id,
+                "user_scoped": enforce_user_scope,
+                "temporal_enforced": True,
+                "document_status": "ACTIVE",
+            },
+        }
+        logger.info(
+            "retrieval_relevance_decision org=%s query_entities=%s candidate_count=%d relevant_count=%d "
+            "semantic_score=%.4f lexical_score=%.2f entity_overlap=%s embedding_source=%s "
+            "relevance_decision=%s abstention_reason=%s model=%s",
+            request_in.organization_id,
+            sorted(query_entities),
+            len(claim_scores),
+            len(relevant_candidates),
+            top_sem_score,
+            top_lex_score,
+            best_overlap,
+            embedding_source,
+            "RELEVANT" if topical_match else "ABSTAINED",
+            abstention_reason,
+            current_emb_model,
+        )
+
         return ContextQueryResponse(
             context=final_context_list,
             governed_packages=gov_packages,
             conflicts=detected_conflicts,
             confidence=decimal.Decimal(f"{avg_confidence:.4f}"),
+            relevance_metadata=relevance_metadata,
         )

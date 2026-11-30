@@ -1,0 +1,1721 @@
+[
+  {
+    "claim_id": "2f56e42b-5031-5770-8f02-75c98a5cea71",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "Any further use or transfer is limited to the Lessee of the Microsoft Software Products and is governed solely by the applicable License Terms.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0d1438cb-b28c-5196-a122-2bfa7629adc3",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "COMPANY agrees to use all commercially reasonable efforts to prevent any unauthorized distribution, use, duplication, or pirating of the Microsoft Software Products.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b6919d3f-112d-583f-9f29-f8b7a0e5469d",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "Microsoft also may terminate this Agreement March 2022 4",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "951498f6-9564-593c-86ca-1c2f76658334",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "Microsoft has the right to verify compliance with the Agreement, at Microsoft's expense, during the term of the Agreement, and for a period of one year thereafter.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f8c22eee-cf38-50d8-b78d-b8e4b2009a09",
+    "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Subscription owners without MCA billing roles can't access historical billing data because they don't have permissions to the MCA billing scope.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3131b4a4-be9c-5a21-a233-0a8e73abeba3",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Either party may terminate this agreement, without cause, upon 60 days' written notice.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f5219ffd-12e9-5e3a-9cd2-de391306b0a2",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Except where the breach is by its nature not curable within 30 days, the terminating party must give the other party 30 days' notice of its intent to terminate and an opportunity to cure the breach.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ce243438-1583-5d3b-9234-1598ac2b4c7b",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "If the breach affects other Enrollments and cannot be resolved between Microsoft and Customer within a reasonable period of time, Microsoft may terminate this agreement and all Enrollments under it.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "46e55b14-e8b7-5b83-8527-8ff2e702a339",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "If an Enrolled Affiliate ceases to be Customer's Affiliate, Customer must promptly notify Microsoft, and Microsoft may terminate the former Affiliate's Enrollment.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "9dcc4e09-a9e0-5c21-bbb6-5001627de206",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Any payments made to Microsoft must be in the Microsoft approved currency for the respective locale.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f2257051-edc1-5551-97e3-61b7fa721a0f",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Customer shall pay any applicable value added, goods and services, sales, gross receipts, or other transaction taxes, fees, charges or surcharges, or any regulatory cost recovery surcharges or similar amounts that are owed under this agreement and which Microsoft is permitted to collect from Customer.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b305e998-dba8-5889-bb8c-13178dba47f3",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "Enrolled Affiliate represents and warrants it is the same Customer, or Customer's Affiliate, that entered into the Enterprise Agreement identified o n the signature form.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5937e357-9c7d-5b07-8e69-ebbd886072b2",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "Enrolled Affiliate must order enough Licenses from the Product pool for each Enterprise Product ordered to cover all Qualified Users and/or all Qualified Devices.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5f407824-1dcc-53a5-ae72-8c10bca0886f",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "If the License count is reduced to zero, then Enrolled Affiliate's use of the applicable Subscription License will be cancelled.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2a0fdd1a-3f68-57c9-9324-39a7e0847231",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "Enrolled Affiliate may order more often than at each Enrollment anniversary date except for Subscription License reductions.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "df8c727d-13aa-5da4-9d52-488fdbd2cca1",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "Microsoft may, in its discretion and at its expense, verify compliance with this Enrollment as set forth in the Primary Agreement.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "76a561f6-d5cd-567b-9069-249265ccaa81",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "If Enrolled Affiliate elects not to renew, the Licenses will be cancelled and will terminate as of the Expiration Date.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5ba54ef7-b130-5ba2-99c5-279baf447951",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "Enrolled Affiliate may order Products for use by its Affiliates.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "c75f2c99-db6b-5208-bfbd-00bd9de3a008",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Each party may use, reproduce and modify the other party's Pre- existing Work only as needed to perform obligations related to Professional Services.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "475e47b4-8cfe-5535-9332-f52b2da3b241",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Customer is solely responsible for any non- Microsoft software or technology that it installs or uses with the Products, Fixes, or Services Deliverables.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e32a93c3-a48d-598c-bbf0-eb8aca85f1bb",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Each party remains responsible for the use of the Confidential Information by its Representatives and, in the event of discovery of any unauthorized use or disclosure, must promptly notify the other party.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5649f3b5-0b80-51f4-a1c3-90b454703efe",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Customer must comply with all applicable international and national laws, including the U.S. Export Administration Regulations, the International Traffic in Arms Regulations, and end-user, end use and destination restrictions by U.S. and other governments related to Microsoft products, services, and technologies.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3a95fa4c-f110-544b-a360-be72ac034d55",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "The parties will defend each other against the third-party claims described in this section and will pay the amount of any resulting adverse final judgment or approved settlement, but only if the defending party is promptly notified in writing of the claim and has the right to control the defense and any settlement of it.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "c16bfa7e-21c7-5bdc-b2bd-ae4f55e497a8",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Microsoft will defend Customer against any third-party claim to the extent it alleges that a Product, Fix or Services Deliverable made available by Microsoft for a fee and used within the scope of the license granted (unmodified from the form provided by Microsoft and not combined with anything else) misappropriates a trade secret or directly infringes a patent, copyright, trademark or other proprietary right of a third party.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d0898e65-3b0d-5ec7-9067-f1fb3fcac777",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "To the extent permitted by applicable law, Customer will defend Microsoft against any third-party claim to the extent it alleges that: (1) any Customer Data or non- Microsoft software hosted in an Online Service by Microsoft on Customer's behalf misappropriates a trade secret or directly infringes a patent, copyright, trademark, or other proprietary right of a third party; or (2) Customer's use of any Product, Fix, or Services Deliverable alone or in combination with anything else, violates the law or damages a third party.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "febb08ab-ccb9-5fd7-9d6f-0a3eeae2f25c",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "For each Product or Professional Service, each party's maximum, aggregate liability to the other under each Supplemental Agreement is limited to direct damages finally awarded in an amount not to exceed the amounts Customer paid for the applicable Products or Professional Services during the term of the Supplemental Agreement, subject to the following:",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4ab1375c-05d3-5da3-9862-ab0c9c9a2d82",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "separate payment to Microsoft, Microsoft's liability is limited to direct damages finally awarded up to US$5,000.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e0f68b71-9fe2-54fb-ad89-2a78f57cf073",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Either party may terminate this MBSA on 60 days' notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "168e5fd3-6356-5d54-8187-6ce7d5fc9503",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Customer agrees to pay all fees in a Statement of Services within 30 days of the date of invoice, unless the Statement of Services provides otherwise.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e26a6334-7467-5326-981e-d983db9eb750",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Customer shall pay all value added, goods and services, sales, gross receipts, or other transaction taxes, fees, charges, or surcharges, or any regulatory cost recovery surcharges or similar amounts that are owed under this agreement and that Microsoft is permitted to collect from Customer under applicable law.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "08e9c60c-ef95-53cf-9739-0c20d00e69b0",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Upon Microsoft's acceptance of each order and subject to Customer's compliance with this Agreement, Microsoft grants Customer a nonexclusive and limited license to use the Products ordered as provided in this Agreement.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b33186d5-846a-58a6-bc84-e67669174528",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer may order Products for use by its Affiliates.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "577f5904-91d1-5571-9c40-690f01aa3775",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Microsoft reserves the right to verify eligibility and suspend Product use if requirements are not met.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "7bc8e39e-c540-59ec-8c2a-a1615bd3e255",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Each party may use, reproduce, and modify the other party's Pre-existing Work only as needed to perform obligations related to Professional Services.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9bc94878-1bf7-5359-95a2-42d4b0e781b0",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Each party remains responsible for the use of Confidential Information by its Representatives and, in the event of discovery of any unauthorized use or disclosure, must promptly notify the other party.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9b7ff9ce-070e-5ad7-9cc3-e2bd62ca4790",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "If Microsoft fails to do so, and Customer notifies Microsoft within 90 days from the completion of the work giving rise to the warranty claim, then Microsoft will, at its discretion, either re-perform the Professional Services or return the amount Customer paid for them.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "15698ac8-01e6-5f72-a89e-cfa80cbd94d7",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Microsoft will defend Customer against any third-party claim to the extent it alleges that a Product or Services Deliverable made available by Microsoft for a fee and used within the scope of the license granted under this Agreement (unmodified from the form provided by Microsoft and not combined with anything else), misappropriates a trade secret or directly infringes a patent, copyright, trademark, or other proprietary right of a third party.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "02d70d48-e51b-55cb-9f1e-b7138658f3c7",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "If Microsoft is unable to resolve a claim of misappropriation or infringement, it may, at its option, either (1) modify or replace the Product or Services Deliverable with a functional equivalent or (2) terminate Customer's license and refund any license fees (less depreciation for perpetual licenses), including amounts paid in advance for unused consumption for any usage period after the termination date.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5e4f6d65-4a6f-551e-9150-41194b9cdc28",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "To the extent permitted by applicable law, Customer will defend Microsoft and its Affiliates against any third-party claim to the extent it alleges that: (1) any Customer Data or Non- Microsoft Product hosted in an Online Service by Microsoft on Customer's behalf misappropriates a trade secret or directly infringes a patent, copyright, trademark, or other proprietary right of a third party; or (2) Customer's use of any Product or Services Deliverable, alone or in combination with anything else, violates the law or harms a third party.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d5e069be-a241-560d-9255-7369af54cd49",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Limitation of liability Subject to the Exclusions, Exceptions and Applicability provisions in subsections e, f, and g, each party's liability to the other party for each Product or Professional Service provided under this Agreement is limited to direct damages finally awarded, not to exceed an amount determined as follows:",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "210aeb04-4bdd-56c4-890c-ac6ecf483d48",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "For each Product licensed on a subscription basis, each party's maximum, aggregate liability is the total amount of subscription fees Customer paid to use the Product during the 12 months preceding the most recent incident giving rise to the claim(s).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f75c2fc4-ef9a-58f1-9d7d-32c309b5653c",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "To the extent permitted by applicable law, the limitations, exclusions, and exceptions set forth in this Limitation of Liability section apply to all claims and damages under or relating to this Agreement or the Products or Professional Services provided u nder this Agreement, including, without limitation, breach of contract, breach of warranty, strict liability, and negligence and other torts, even if the parties knew or should have known about the possibility of the damages.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "41405fca-b4c8-5c29-87c7-4ec7841c28e9",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer may terminate the Partner's administrative privileges at any time.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "6d535217-c30b-582e-873a-73789a0471df",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer authorizes Microsoft to obtain information about Customer's financial condition, which may include credit reports, to assess Customer's eligibility for invoicing.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "eb708057-fc2d-58ff-bb6c-ed391439f036",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer may be required to provide security in a form acceptable to Microsoft to be eligible for invoicing.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e677d1d6-63be-5521-9366-3f162aa4312c",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer must promptly notify Microsoft of any changes in its company name or location and of any significant changes in the ownership, structure, or operational activities of the organization.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3d15d86e-9066-538d-8d44-911207fcd36c",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Microsoft may, at its option, assess a late fee on any payments to Microsoft that are more than fifteen (15) calendar days past due at a rate of up to two percent (2%) of the total amount payable, calculated and payable monthly, or the highest amount allo wed by law, if less.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "eb632338-a6d4-5e75-bd3f-15986d21e21f",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "If a Subscription or Statement of Services permits early termination and Customer cancels the Subscription or Statement of Service before the end of the Subscription or billing period, Customer may be charged a cancelation fee.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "eb0f59e2-1d0e-5fa0-a4f5-36835dd65e32",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "For subscriptions that renew automatically, Customer authorizes Microsoft to charge Customer's payment method periodically for each subscription or billing period until the subscription is terminated.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2707c955-12ea-534a-a391-e3562a7b96d9",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "If any payment is returned unpaid or if any credit card or similar transaction is rejected or denied, Microsoft or its service providers reserve the right to collect any applicable return item, rejection or insufficient funds fee to the maximum extent permitted by applicable law and to process any such fees as an Electronic Payment or to invoice Customer for the amount due.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8103d129-bbc5-5c05-aa49-7559e34858c2",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "If any amounts are to be paid to Microsoft, Customer will also pay any applicable value added, goods and services, sales, gross receipts, or other transaction taxes, fees, charg es, or surcharges, or any regulatory cost recovery surcharges or similar amounts that are owed under this Agreement and that Microsoft is permitted to collect from Customer.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "c2e80262-49a0-5c97-99e8-ef7419034e32",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Either party may terminate this Agreement without cause on 60 days' notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4dbdb232-bd6b-59af-a509-b9abb23c7c84",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Licenses granted on a subscription basis and access to Online Services and Microsoft Support Services will continue for the remainder of the then-current subscription period(s) or support term, subject to the terms of this Agreement.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "087a650a-9017-5b42-9cd2-bd39bc93f950",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "For Subscriptions billed in arrears based on usage, Customer must pay for all unpaid usage as of the termination date immediately upon receipt of an invoice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b7117719-c943-5b1d-8816-dc64b1743b6c",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer must pay for all Professional Services provided as of the termination date immediately upon receipt of an invoice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "39efa4f5-e712-5dd6-8dbd-ee169c4a69ce",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "During any period of material breach by Customer, Microsoft may suspend a Subscription or Statement of Services without terminating this Agreement.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ba00eb5e-f7c1-5a09-8dc6-d7b91492d410",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Microsoft may modify or discontinue offering a Product or Professional Service and/or terminate a Subscription or Statement of Services for that Product or Professional Service in any country or jurisdiction where there is any current or future government requirement or obligation that (1) subjects Microsoft to any regulation or requirement that is not generally applicable to businesses operating there; (2) presents a hardship for Microsoft to continue offering the Product or Professional Service without modification; or (3) causes Microsoft to believe this Agreement or the Product or Professional Services offering may conflict with any such requirement or obligation.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "6ec3c597-74cd-54fe-aa90-b6d53a5a97c4",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "If Microsoft terminates a Subscription or Statement of Services under this provision, Customer will receive, as its sole remedy, a refund for any amount paid in advance for any period after termination.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "a6e9d2cd-fe2b-5a16-b83d-ec1a7ac80469",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer will pay for all services provided or used before termination.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f0b7acae-c52f-576f-988c-c6a9955fec03",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer may not modify this Agreement.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8984ab14-14a4-552c-a132-e3d5d8223acd",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "All notices must be in writing.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3987b50f-c00f-59d8-a41d-2ffbd49dac19",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Microsoft may perform its obligations under this Agreement through its Affiliates and use subcontractors to provide certain services.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9d7f71b6-9366-55fa-ba72-d3ff7efec0ea",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Each party will comply with all laws and regulations applicable to the import or export of the Products and Services Deliverables, including, without limit ation, trade laws such as the U.S. Export Administration Regulations and International Traffic in Arms Regulations and sanctions regulations administered by the U.S. Office of Foreign Assets Control (\"OFAC\") (\"Trade Laws\").",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "6a16f2d3-617e-5698-a71a-83eea02832ef",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "comply with all applicable import and export Laws and regulations, including but not limited to, trade Laws such as the U.S Export Administration Regulations or other end user, end use, and destination restrictions by the U.S. and other governments, as well as sanctions regulations administered by the U.S. Office of Foreign Assets Control (\u201cTrade Laws\u201d).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "c1673b83-90e5-5fa1-a5c2-eba9d57772b9",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "comply with all Laws (and pay the related fees and taxes that it owes) that govern environmental protection, including Laws related to use, import, collection, treatment, recovery, recycling, disposal, and reuse of Products (including packaging);",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f81b5cfa-88b4-5203-ae14-8c37e2499acc",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company will provide Microsoft with prompt written notice if Company or any of its Affiliates receive notice from any government agency of any investigation, inquiry, or proceeding for any actual or alleged noncompliance with Trade Laws related to activities subject to this Agreement.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "30251098-83a0-5894-a409-dd8625dc4150",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company may use Microsoft\u2019s corporate name, Microsoft\u2019s Product names, and trademarks (\u201cMicrosoft Marks\u201d) in plain text (but not logos, trade dress, designs, or word marks in stylized form) to accurately identify and refer to Microsoft and its technology and services.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "69d71f21-06b0-58cc-ae57-f0b0afeb422e",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Except as otherwise expressly granted in the Agreement: (i) each party owns and retains all rights, title, or interest in and to its own respective intellectual and other proprietary rights, and neither party grants such rights to the other party whether by implication, statute, estoppel or otherwise; and (ii) all permitted use of Products is by license only, and is not subject to the \u201cfirst sale\u201d or any similar doctrine under copyright or other applicable intellectual property rights Laws.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4bf3a3ad-2e1c-5a93-a4e4-d1ce95a0947f",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Except as otherwise expressly granted in the Agreement, any use in the Agreement of words such as \u201cdistribute,\u201d \u201csell,\u201d \u201cprice,\u201d \u201cfees,\u201d or similar words is for convenience only, and not to be construed to mean that title to any underlying intellectual property rights in the Products is being transferred.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "a7784e1b-a4c9-5c90-97fc-9c3053f8e52e",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Either party can terminate these Core Terms at any time without cause, and without intervention of the courts, by giving the other party not less than thirty (30) days\u2019 prior written notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8fba5546-059f-519c-af61-e4108a6e0f6d",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Each party remains responsible for the use of the Confidential Information by its Representatives and, in the event of discovery of any unauthorized use or disclosure, must promptly notify the other party.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b326c099-6c3b-5e70-9beb-a26dad3051a6",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company is solely responsible for managing which of its Representatives are authorized to access and act on the Partner Portal on Company\u2019s behalf.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4cc2342a-ff75-5428-8402-b3413f34eaa4",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Any waiver must be in writing and executed by the waiving party.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "afef05f7-afb1-5e25-921e-b42fd1617748",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "The party subject to the Force Majeure Event must promptly notify the other party in writing and must perform the obligations that were not performed as soon as the Force Majeure Event stops.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2af790df-93ae-58c5-b5bb-c65f78a9dd94",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Any translations of the Agreement, in whole or in part, that Microsoft may provide as a courtesy, are not official or binding.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9d91c39f-b565-5368-b9d0-130a5770c811",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Except as otherwise expressly provided, the provisions of the Agreement requiring performance (or applying to events that may occur) after termination will survive termination of the Agreement, including any and all terms pertaining to confidentiality, indemnification, allocation and limitation of risk and liability, any perpetual licenses, and ownership.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2eeba00c-0e13-5545-9d8e-d496bcfb6bec",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company agrees to use commercially reasonable efforts and professional care and skill in providing any required service and support to its Resellers and Customers, as applicable.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "005230ab-99ef-5e56-b722-a2399ab79aec",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company must obtain a Customer Purchase Commitment prior to submitting an order or order revision, retain supporting evidence of the corresponding Customer Purchase Commitment, and provide it to Microsoft upon request.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "335fa11c-cca8-5313-af59-ce26133b2685",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Relevant Records include, but may not be limited to, complete financial statements, Advance Payment records, and all documents related to acquisition, reproduction, installation, distribution, and other disposition of each unit of Product.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d111c919-8947-5b64-a4e3-1506302ad67b",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company is solely responsible for any independent or extended warranties or other offers or services it makes to Customers (specifically excluding any extended warranty products or similar services that Microsoft may make available on a Price List).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2dc7f06f-8515-55f9-9e6b-df76c59150df",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "TO THE MAXIMUM EXTENT PERMITTED BY LAW, MICROSOFT WILL HAVE NO LIABILITY IN CONNECTION WITH THE THIRD-PARTY ITEMS (SUCH AS IN CONNECTION WITH ANY SUPPLY OR FAILURE TO SUPPLY THEM).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e07d09d6-4d8c-5977-99c2-0e757098c152",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "THE TOTAL CUMULATIVE LIABILITY (IF ANY) OF EITHER PARTY TO THE OTHER UNDER THE AGREEMENT IS LIMITED TO DIRECT DAMAGES IN AN AMOUNT NOT TO EXCEED (I) 100% OF THE PRODUCT FEES PAID, DUE OR OWING BY COMPANY TO ITS DISTRIBUTOR(S) UNDER THE CHANNEL AUTHORIZATION DURING THE 12-MONTH PERIOD PRIOR TO THE DATE ON WHICH THE RIGHT TO ASSERT A CLAIM FIRST AROSE, MINUS ANY AMOUNTS PAID BY THE LIABLE PARTY DURING THE SAME PERIOD FOR ANY PRIOR LIABILITY UNDER THE AGREEMENT, OR (II) THE AMOUNT AS MAY OTHERWISE BE INDICATED IN THE CHANNEL AUTHORIZATION.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5c675d41-febd-5eb2-848d-9b823f18ebe0",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Either party can terminate these Channel Terms at any time without cause, and without intervention of the courts, by giving the other party not less than thirty (30) days\u2019 prior written notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8a42259e-a70c-59a6-b8d4-bb3906d279ba",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company\u2019s right to distribute is (i) limited to the use of Indirect Resellers, through to the final sale to the Customer, that have agreed to act as Company\u2019s Indirect Reseller within the scope of this Agreement and (ii) conditioned on its continuing compliance with this Channel Authorization.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f5c4122d-f265-557e-8038-05683b2e3191",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company will use commercially reasonable efforts to ensure that the readiness level will be maintained, even in the event of employee change or turnover.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "48d45185-cb5b-52c1-a303-2971ac47e66f",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Microsoft may terminate any Customer's status as a Customer for compliance with Law, in consideration of the Customer eligibility requirements and limitations set out in this Agreement or pursuant to the terms of the Customer Agreement at any time.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d8acc127-1cb4-5ece-b3a1-2d94dcba7248",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Microsoft will promptly notify Company of the termination of any of its Customers.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "6cd030e8-a8ff-5b21-8aee-74371db847b1",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company will perform certain functions associated with the purchase, activation, support and management of Customer purchased Products.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d2890338-3896-5cda-9103-386a42d84ddf",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Microsoft (i) will not provide a refund in connection with Company\u2019s cancellation of a Subscription if such cancellation occurs outside of the stated Return Period, and (ii) reserves the right to invoice Company for any future scheduled billings for any Subscription cancelled in such a manner; cancellation terms may vary depending on the Product.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "96f34535-3c74-535c-b3f5-80a9433fd089",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Microsoft will not be liable to Company, any of its Indirect Resellers, or any Customer, in any manner whatsoever, in connection with Company\u2019s cancellation of a Customer\u2019s Subscriptions.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "bf3efa4e-2ff1-592a-a91c-e7d26fbc4096",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "While in extended term status, the subscription will be renewed for successive one-month periods until cancelled (\u201cExtended Term\u201d).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4aa87114-e888-538f-af5d-e22ac1930446",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Consumption Subscriptions can be cancelled at any time and any usage before cancellation will be billed in the next scheduled invoice date.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "30ef7140-c657-5f32-a2e6-541794f62657",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company must use all reasonable measures to ensure that Customers use only original Software.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0a719f0b-fca2-5f8f-88f6-1d240aae00fa",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company will promptly notify Microsoft of any known or suspected failure by a Customer to possess sufficient numbers of Microsoft licenses.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ba6856cf-c657-55b1-8c7b-b595f2059543",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company will use commercially reasonable efforts to ensure that any information that is submitted through the Partner Portal is accurate and current as of the date submitted.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "88063a60-9f14-5759-846c-c261d4a45b08",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Subject to the sections entitled \u201cFulfillment of Support Obligations, Indirect Reseller\u201d (applicable only to Distributor Channel Authorization and Multitier Channel Authorization) and \u201cAdministrative Access\u201d below, Company must provide support services to Customers for all Products it distributes, except with respect to Software Perpetual License and Software Subscription offers, and will include this requirement in any Independent Customer Agreements that it has with its Customers.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "bc59c484-0811-5967-921c-b17c5a73cd23",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company is responsible for informing Customers of Company\u2019s technical support processes.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e363ca23-e650-5d62-8aa7-369aeb8f38d8",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "If Company (i) retains or obtains any Administrative Access Credentials of a Customer for any purpose, including the fulfillment of its Technical Support Obligations, or (ii) otherwise has access to or Processes Customer Data, then Company must enter into an Independent Customer Agreement with Customer with terms consistent with Data Protection Laws governing Company\u2019s use of Administrative Access Credentials.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4e39a5cf-3893-5329-a9db-4d6f1592b381",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Regardless of whether Company delegates any of its Technical Support Obligations, Company will be the primary point of contact for Microsoft regarding any technical support requests that are escalated to Microsoft on behalf of a Customer.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "6cda7bc3-0e31-5b5c-8ded-f74674ca2eea",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Microsoft may offer a partner support plan under this Agreement whereby Company may obtain additional support assistance from Microsoft in responding to eligible Customer support cases and fulfilling its Technical Support Obligations.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0d5c2e8d-a89a-5c36-aafd-01e96d63c281",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "If any other type of Claim is brought against Company regarding Microsoft\u2019s intellectual property, it must notify Microsoft promptly in writing.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "7bed3656-ec13-5600-809d-6c3a3adef789",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Subject to the conditions set forth in that section entitled \u201cDefense of Third Party Claims, General\u201d of the Channel Terms, Company will defend Microsoft (including by paying external attorneys\u2019 fees and costs and expenses of defense) from, and will pay any resulting adverse final judgment or settlement (to which Microsoft consents) associated with, a Claim that arises out of or is connected with any default or breach or alleged default or breach of the Agreement by Company, Company\u2019s sale or distribution of any Product, or any other act or omission by Company.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "116f59aa-b82a-5ced-999f-f20923eb613f",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Either party may terminate this Channel Authorization at any time without cause and without intervention of the courts by giving the other party not less than thirty (30) days\u2019 prior written notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "972a10a9-921b-54f0-91fb-6b0b1ae75e8c",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "During any period in which a Company\u2019s Indirect Reseller is in material breach of its channel authorization, Microsoft may, without penalty, suspend that Indirect Reseller\u2019s access to any online tools or systems made available in connection with that authorization, including Partner Portals.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2de89837-eb28-5c55-9000-90e5f06c21fe",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "comply with all applicable import and export Laws and regulations, including but not limited to, trade Laws such as the U.S Export Administration Regulations or other end user, end use, and destination restrictions by the U.S. and other governments, as well as sanctions regulations administered by the U.S. Office of Foreign Assets Control (\u201cTrade Laws\u201d).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "07a5d676-6433-57d4-afa8-68eaad141e58",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "comply with all Laws (and pay the related fees and taxes that it owes) that govern environmental protection, including Laws related to use, import, collection, treatment, recovery, recycling, disposal, and reuse of Products (including packaging);",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3f667cbc-00fb-5c09-a412-42b37e735240",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company will provide Microsoft with prompt written notice if Company or any of its Affiliates receive notice from any government agency of any investigation, inquiry, or proceeding for any actual or alleged noncompliance with Trade Laws related to activities subject to this Agreement.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d19dbb0a-354f-575a-8e90-f2d21418379d",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company may use Microsoft\u2019s corporate name, Microsoft\u2019s Product names, and trademarks (\u201cMicrosoft Marks\u201d) in plain text (but not logos, trade dress, designs, or word marks in stylized form) to accurately identify and refer to Microsoft and its technology and services.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f17cac42-1551-5e70-91dd-4d96da01036d",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Except as otherwise expressly granted in the Agreement: (i) each party owns and retains all rights, title, or interest in and to its own respective intellectual and other proprietary rights, and neither party grants such rights to the other party whether by implication, statute, estoppel or otherwise; and (ii) all permitted use of Products is by license only, and is not subject to the \u201cfirst sale\u201d or any similar doctrine under copyright or other applicable intellectual property rights Laws.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "747f8178-117f-59b5-9d01-e97a80ea871c",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Except as otherwise expressly granted in the Agreement, any use in the Agreement of words such as \u201cdistribute,\u201d \u201csell,\u201d \u201cprice,\u201d \u201cfees,\u201d or similar words is for convenience only, and not to be construed to mean that title to any underlying intellectual property rights in the Products is being transferred.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3e6b7fdf-694d-5b46-96fb-09736442b19f",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Either party can terminate these Core Terms at any time without cause, and without intervention of the courts, by giving the other party not less than thirty (30) days\u2019 prior written notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "94467ed3-9a6d-5574-b408-033fc700d3e6",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Each party remains responsible for the use of the Confidential Information by its Representatives and, in the event of discovery of any unauthorized use or disclosure, must promptly notify the other party.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "a3faf974-8b32-5219-8497-b7765e25f25d",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company is solely responsible for managing which of its Representatives are authorized to access and act on the Partner Portal on Company\u2019s behalf.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0b8ad276-bd54-56e3-ac88-91414759ef39",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Any waiver must be in writing and executed by the waiving party.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "71eb76c2-ce58-5143-9026-92acfa7ddef9",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "The party subject to the Force Majeure Event must promptly notify the other party in writing and must perform the obligations that were not performed as soon as the Force Majeure Event stops.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2b2fc0b2-82f5-5c80-b77e-5b150080723c",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Any translations of the Agreement, in whole or in part, that Microsoft may provide as a courtesy, are not official or binding.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5af8e189-d128-59c8-8ea2-dfe6a0be443a",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Except as otherwise expressly provided, the provisions of the Agreement requiring performance (or applying to events that may occur) after termination will survive termination of the Agreement, including any and all terms pertaining to confidentiality, indemnification, allocation and limitation of risk and liability, any perpetual licenses, and ownership.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "85a78fe5-4a87-50b5-964f-a73b1a54c76e",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company agrees to use commercially reasonable efforts and professional care and skill in providing any required service and support to its Resellers and Customers, as applicable.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "39e0327d-8f96-52c2-8dd3-0ef2ee011e9c",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company must obtain a Customer Purchase Commitment prior to submitting an order or order revision, retain supporting evidence of the corresponding Customer Purchase Commitment, and provide it to Microsoft upon request.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "41c57e3d-a71e-5cda-97dc-d6ebdd25ad93",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Relevant Records include, but may not be limited to, complete financial statements, Advance Payment records, and all documents related to acquisition, reproduction, installation, distribution, and other disposition of each unit of Product.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "479f2fa5-3f6e-5f83-b06d-13367ea069e5",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company is solely responsible for any independent or extended warranties or other offers or services it makes to Customers (specifically excluding any extended warranty products or similar services that Microsoft may make available on a Price List).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0bf8b4f0-b684-5523-b56f-ae180a11b7a1",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "TO THE MAXIMUM EXTENT PERMITTED BY LAW, MICROSOFT WILL HAVE NO LIABILITY IN CONNECTION WITH THE THIRD-PARTY ITEMS (SUCH AS IN CONNECTION WITH ANY SUPPLY OR FAILURE TO SUPPLY THEM).",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "192a4362-636b-5382-9a38-24fee9cbc880",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "THE TOTAL CUMULATIVE LIABILITY (IF ANY) OF EITHER PARTY TO THE OTHER UNDER THE AGREEMENT IS LIMITED TO DIRECT DAMAGES IN AN AMOUNT NOT TO EXCEED (I) 100% OF THE PRODUCT FEES PAID, DUE OR OWING BY COMPANY TO ITS DISTRIBUTOR(S) UNDER THE CHANNEL AUTHORIZATION DURING THE 12-MONTH PERIOD PRIOR TO THE DATE ON WHICH THE RIGHT TO ASSERT A CLAIM FIRST AROSE, MINUS ANY AMOUNTS PAID BY THE LIABLE PARTY DURING THE SAME PERIOD FOR ANY PRIOR LIABILITY UNDER THE AGREEMENT, OR (II) THE AMOUNT AS MAY OTHERWISE BE INDICATED IN THE CHANNEL AUTHORIZATION.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "aa0ee618-05f1-5643-be31-defc72d7e8ec",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Either party can terminate these Channel Terms at any time without cause, and without intervention of the courts, by giving the other party not less than thirty (30) days\u2019 prior written notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d1c1a543-34bc-58ca-9618-20591f4d6358",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company may perform certain functions associated with the purchase, activation, support and management of Customer Products on behalf of Distributor.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "bbcf54b4-b66e-509a-b34e-7f5bcb94a636",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Microsoft will not be liable to Company or Customer, in any manner whatsoever, in connection with Distributor\u2019s cancellation of the Customer\u2019s Subscriptions.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "35d4d0b3-0054-587c-b968-cc06dab14942",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Microsoft may terminate any Customer's status as a Customer for compliance with Law, in consideration of the Customer eligibility requirements and limitations set out in this Agreement or pursuant to the terms of the Customer Agreement at any time.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "c246fa8c-f542-569a-8306-5a3a7e724cf2",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Microsoft will promptly notify Company of the termination of any of its Customers.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b1d56898-272e-5d8b-a0d2-867905d92969",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company must use all reasonable measures to ensure that Customers use only original Software.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "16e7ca5c-db8b-55c0-9fbe-1e7edf7ab665",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company will promptly notify Microsoft of any known or suspected failure by a Customer to possess sufficient numbers of Microsoft licenses.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "03fa5e91-02a3-55e8-bdfa-794489f10493",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Company is responsible for informing Customers of Company\u2019s technical support processes.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e2130089-b300-5afe-9598-20e990abc8af",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Regardless of whether Distributor delegates any of its Technical Support Obligations, Distributor will be the primary point of contact for Microsoft regarding any technical support requests that are escalated to Microsoft on behalf of a Customer.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "cb157cd3-0c42-5a90-b983-6ca9145daf60",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "If Company (i) retains or obtains any Administrative Access Credentials of a Customer for any purpose, including the fulfillment of its technical support obligations, or (ii) otherwise has access to or Processes Customer Data, then Company must enter into an Independent Customer Agreement with Customer with terms consistent with Data Protection Laws governing Company\u2019s use of Administrative Access Credentials.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f4bea19d-2d35-5aab-9c0d-aac3e3a55bb6",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Subject to the conditions set forth in that section entitled \u201cDefense of Third Party Claims, General\u201d of the Channel Terms, Company will defend Microsoft (including by paying external attorneys\u2019 fees and costs and expenses of defense) from, and will pay any resulting adverse final judgment or settlement (to which Microsoft consents) associated with, a Claim that arises out of or is connected with any default or breach or alleged default or breach of the Agreement by Company, Company\u2019s sale or distribution of any Product, or any other act or omission by Company.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "fd60de7c-2246-5a3f-887e-b5f7bda90595",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Except as otherwise provided in the Additional Terms, either party may terminate this Channel Authorization at any time without cause, and without intervention of the courts, by giving the other party not less than thirty (30) days\u2019 prior written notice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "95a3d55f-24f2-5904-ab8e-004e450d0786",
+    "document_title": "Modern-Work-Plan-Comparison-SMB",
+    "claim_text": "Agent Security - Configure policies to contain managed local | requires_action | New | scope: Product/Feature: Agent Security - Configure policies to contain managed local",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "1152966d-9b19-5b82-881e-e0c06da17f71",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "You must use all of your credits before you can transition your enrollment.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "aad2ba93-aa61-5dfc-8e1f-151386cf5b26",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "If they're not part of the tenant, they can't access the new billing account unless you invite them.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9e74777c-c868-5d5d-b3c1-7ff4013db56f",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "You can access the data by switching scopes.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "04951577-e7c3-54e3-b674-6e57526a0136",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "For the cancellation policy, please refer to Self-service exchanges and refunds for Azure Reservations Reserved Instance (RI) charges may appear under the primary invoice section.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "37beb5d0-891d-5734-ba22-26a8decf4f91",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "To ensure accurate billing, customers should verify the placement of RI charges immediately.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ccbab649-d317-5037-8e22-460312260316",
+    "document_title": "Software Licensing Terms - English _ Microsoft Learn",
+    "claim_text": "The properly licensed software will perform substantially as described in any Microsoft materials that accompany the software.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "18abb4d2-f5e7-5e98-82d1-68cffbf74243",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Customer is responsible for determining whether the Products and Services are appropriate for storage and processing of information subject to any specific law or regulation and for using the Products and Services in a manner consistent with Customer\u2019s legal and regulatory obligations.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8e7750ad-db10-590c-af00-7144da22a8fc",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Customer is responsible for responding to any request from a third party regarding Customer\u2019s use of Products and Services, such as a request to take down content under the U.S. Digital Millennium Copyright Act or other applicable laws.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5ba24c9f-b3b6-5568-a28b-c7befc6a90d8",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "If compelled to disclose or provide access to any Processed Data to law enforcement, Microsoft will promptly notify Customer and provide a copy of the demand unless legally prohibited from doing so.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "10a166a3-8b46-5ee9-bbc0-7c886a150e1f",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Upon receipt of any other third-party request for Processed Data, Microsoft will promptly notify Customer unless prohibited by law.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "91bf84b7-5c70-507b-93cd-a6bbc0c9a68d",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "The subject-matter of the processing is limited to Personal Data within the scope of the section of this DPA entitled \u201cNature of Data Processing; Ownership\u201d above and the GDPR.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "06ba9812-7297-5019-bc15-57f483439915",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "To the extent the GDPR requires Microsoft to collect and maintain records of certain information relating to Customer, Customer will, where requested, supply such information to Microsoft and keep it accurate and up-to-date.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5b0d2d51-7b6c-5bfa-a97f-5a6ce15c354f",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Customer is solely responsible for making an independent determination as to whether the technical and organizational measures for Products and Services meet Customer\u2019s requirements, including any of its security obligations under applicable Data Protection Requirements.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "21def4c8-38ba-5436-91bd-3acbda77f68a",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Customer is responsible for implementing and maintaining privacy protections and security measures for components that Customer provides or controls (such as devices enrolled with Microsoft Intune or within a Microsoft Azure customer\u2019s virtual machine or application).",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ba4e6f72-7d6a-5fe0-ab3c-37f8a71f7c96",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Customer is responsible for all costs and fees related to such audit, including all reasonable costs and fees for any and all time Microsoft expends for any such audit, in addition to the rates for services performed by Microsoft.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "66a19a3f-17d9-5fbe-941e-6d1ebe17254f",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "EU Customer may access, export, and delete EDDA at any time, including accessing and exporting EDDA up to 90 days after subscription termination, as set forth in the Data Retention and Deletion provision.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2df4f6e0-9ec8-5400-8244-6fa5edccf02e",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Microsoft is responsible for its Subprocessors\u2019 compliance with Microsoft\u2019s obligations in this DPA.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "86d9e7ce-cfba-5eac-8e6b-e851c09f4f2a",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "If Customer does not approve of a new Subprocessor for an Online Service or Professional Services, then Customer may terminate any subscription for the affected Online Service or the applicable Statements of Service for the applicable Professional Service, respectively, without penalty or termination fee by providing, before the end of the relevant notice period, written notice of termination.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8ac2aff0-b741-5348-a678-dc3d61fb957e",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Customer is responsible for obtaining any appropriate consent from end users in connection with use of Products and Services that qualify as telecommunication services.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3a8b2762-ae68-53e0-b10c-ff6255cd69ec",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "If Customer uses Products and Services to process Biometric Data, Customer is responsible for: (i) providing notice to data subjects, including with respect to retention periods and destruction; (ii) obtaining consent from data subjects; and (iii) deleting the Biometric Data, all as appropriate and required under applicable Data Protection Requirements.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e1e3d58b-4c7a-5769-904d-4e03f73b94e4",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Subject to Sections 3 and 4, Microsoft shall indemnify a data subject for any material or non-material damage to the data subject caused by Microsoft\u2019s disclosure of personal data of the data subject that has been transferred in response to an order from a non-EU/EEA government body or law enforcement agency in violation of Microsoft\u2019s obligations under Chapter V of the GDPR (a \u201cRelevant Disclosure\u201d).",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "3abd4d98-e8e0-5029-91bc-1e27542571f3",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Notwithstanding the foregoing, Microsoft shall have no obligation to indemnify the data subject under this Section 2 to the extent the data subject has already received compensation for the same damage, whether from Microsoft or otherwise.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "7e122349-53a7-5af5-bca9-c88067f50270",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Indemnification under Section 2 is limited to material and non material damages as provided in the GDPR and excludes consequential damages and all other damages not resulting from Microsoft\u2019s infringement of the GDPR.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "47a64c98-d519-5690-a019-06be889cf272",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "Microsoft makes the commitments in these GDPR Terms, to all customers effective May 25, 2018.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "45857ddf-f4c5-5e15-ac98-ac3bbf04b294",
+    "document_title": "Human-Rights-Transparency-Report-2025",
+    "claim_text": "Employees can also access We are committed to fostering a culture expert help for childcareof holistic wellbeing for our employees , tools for weightContents HUMAN RIGHTS TRANSPARENCY REPORT 20 management, and resources for major life and their families.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9c50fea8-6a33-5728-a0fb-fef74acc08e6",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "If we are compelled by law to disclose customer data, we will promptly notify the customer and provide a copy of the request, unless we are legally prohibited from doing so .3 Microsoft publishes its law enforcement requests report to identify the number and types of requests it receives and its compliance with those requests.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "98135c8f-b321-5f22-97ac-b03f000d58ec",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "The Office of the Australian Information Commissioner is responsible for administering the Privacy Act 1988.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2118887f-16d3-523f-a8f5-98bcfc1f2976",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "Anonymity Entities must, where lawful and practical, Each customer remains responsible for ensuring its and give individuals the option of not use of personal information does not adopt, use or identifier identifying themselves.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "9a9d3c8b-0fd5-58f0-a65e-92556c71757f",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "When it comes to the use of each online service, each customer remains responsible for ensuring its use and disclosure of personal information stored within or used via our cloud services is consistent with the APPs.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0d8214d3-d888-55a7-8393-96b222d5bc96",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "In any case, the data controller may not use services that do not ensure the proper protection of personal data.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5e2e5ca5-fc41-5dea-abc8-505c79240cce",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "Outsourcing Data controllers must only use subcontractors that provide sufficient guarantees regarding technical and organizational security measures related to the processing of data and must ensure compliance with those measures.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0446d9ac-49a6-522c-a04e-be2d1a0e44fa",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "Binding Corporate Rules, the legally binding personal data protection principles or policies approved by GIODO.22 Sanctions and Criminal Provisions In the case of any breach of the UODO provisions, GIODO can order compliance with the law by issuing the administrative decision.23 Furthermore, non-compliance with UODO may be treated as criminal offence and be subject to the financial fine, the partial freedom limitation or up to three years of imprisonment.24 Singapore Personal Data Protection Act In Singapore, the privacy aspects of using cloud services are governed by the Personal Data Protection Act (PDPA).",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "03ac14d1-5d68-5ce3-a30b-6504e80ef136",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "The data controller may not use the personal information for any other purpose than the disclosed purpose without the express written permission of the data subject, unless he or she is permitted or required to do so by law.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "c99d3642-73cd-5e1f-b1a8-f3387d3d3a1f",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "The data controller must delete or destroy all personal information which has become obsolete.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d8e9f4b5-d0e4-58c0-8d40-5005da4e1470",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "IT Outsourcing Policy Where the services constitute a critical IT outsourcing under the IT Outsourcing Policy, 30 -days' notice to BOT is required for private cloud services while 30 days' advance approval of BOT is required for public cloud services, prior to the commencement of, or change to, the outsourcing.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e694cc22-859b-58bd-9eb2-fc1b4be310ba",
+    "document_title": "Understand IRS tax forms issued by Microsoft - Marketplace publisher _ Microsoft Learn",
+    "claim_text": "I submitted an updated W8 form After tax has been withheld, it can't be refunded.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "969bf04c-f08e-5c2a-a1fc-964889c8066a",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "The amount billed for your subscription reflects the license price multiplied by the number of licenses purchased and any required taxes or fees.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0a30e178-6d2d-57e4-9ffe-b5f9955a5078",
+    "document_title": "Can't get a refund on apps and games from Microsoft Store _ Microsoft Support",
+    "claim_text": "refund on The game was released more than 24 hours ago.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "a3b294c9-26e7-5d37-a639-c5b073739646",
+    "document_title": "Check the status of your Microsoft Store return or refund _ Microsoft Support",
+    "claim_text": "cancel a subscription Cancel an When you request a refund for something you purchased from Microsoft order or Store, you can track its status online.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "a83494bc-4fcd-5ea5-bb1e-53347cc416c9",
+    "document_title": "Check the status of your Microsoft Store return or refund _ Microsoft Support",
+    "claim_text": "If you see we've issued the refund, but the money hasn't been Microsoft account credited back to your payment provider, wait a few days.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5f41d1a5-256e-55ee-aa03-1d0e62ae4714",
+    "document_title": "Get a refund for apps and games purchased from Microsoft Store _ Microsoft Support",
+    "claim_text": "cancel a subscription Cancel an If you purchased a game or app from Microsoft, you may be able to order or request a refund.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "7f5d2b5a-a1fc-5196-a24a-c80cf66a8e3c",
+    "document_title": "Get a refund for apps and games purchased from Microsoft Store _ Microsoft Support",
+    "claim_text": "In Australia, this return information does not affect any remedy you may have under the Australian Consumer Law.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "85502e86-2e92-50d2-9290-6f0974b7aa0b",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "You can enjoy peace of mind with up to 60-day returns on physical Cancel an Microsoft products, and if we lower the price within 60 days, contact order or Sales support and we'll refund you the difference.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "eeb3a57e-9379-526c-8f89-51b6de9e1e3c",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "Can't get a refund on 1.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "1326aa71-f569-56ce-b6d0-3db5f47e63b5",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "troubleshooting Consumer and Note Regulatory Information Online returns are not available in all markets.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "08ec0999-c5f8-5edb-a3ed-0e5b0592a2d4",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "If you cannot request a return online, please contact Sales support.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2c6347a7-82fc-5602-a033-ed06373272bc",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "In Australia, this return information does not affect any remedy you may have under the Australian Consumer Law.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "2707991e-52c9-5e7a-83d1-2c81708b4a0e",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "Microsoft is not responsible for any games and/or storage devices left in a returned product.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "611ca0b7-d1a0-507d-8419-cee7992197fe",
+    "document_title": "How to get a refund on a Microsoft subscription _ Microsoft Support",
+    "claim_text": "You'll Refund need a few pieces of information to do so.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8035b6e0-ba2e-5651-b5fb-947ec7542a01",
+    "document_title": "Microsoft subscription refund policy _ Microsoft Support",
+    "claim_text": "Subscription versions Manage your Microsoft subscription refund window Microsoft account In most cases, you may receive a refund within 30 days of your initial Other billing help purchase or before your first recurring billing date (whichever is sooner) by canceling your subscription in the steps that are outlined in the section How to request a refund.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ab9a8810-5742-58db-8b9b-17fd267fd1fa",
+    "document_title": "Microsoft subscription refund policy _ Microsoft Support",
+    "claim_text": "This refund right is limited to one time per Microsoft account, per subscription product.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "1ebcc5d1-aa25-5d51-98b7-d37aac458337",
+    "document_title": "Microsoft subscription refund policy _ Microsoft Support",
+    "claim_text": "In some countries/regions, Microsoft may offer a prorated refund when an eligible subscription is cancelled after billing, in line with local consumer protection rules.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d288d6bc-a339-51d6-b641-8d290447ad4c",
+    "document_title": "Microsoft Entra security operations guide - Microsoft Entra _ Microsoft Learn",
+    "claim_text": "With device-based Conditional Access policies, you can ensure that access to resources in your environment is only possible with managed devices.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "e518539a-1c9b-5835-85be-320441072305",
+    "document_title": "Microsoft Entra security operations guide - Microsoft Entra _ Microsoft Learn",
+    "claim_text": "The owner of the group can approve or deny membership requests and can delegate control of group membership.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "6f471c48-3010-55e5-b9fe-68b35779006f",
+    "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+    "claim_text": "You must use the API Management Premium tier to support availability zones.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  }
+]

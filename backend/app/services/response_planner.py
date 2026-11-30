@@ -65,13 +65,42 @@ class ResponsePlanner:
         r"\bexplain (?:all|the overall|the comprehensive)\b",
     ]
 
+    APPROVAL_AUTHORITY_PATTERNS = [
+        r"\bwho (?:can|may|is authorized to|has authority to|approves?|signs? off on)\b",
+        r"\bapproval authority\b",
+        r"\bapprover (?:for|of)\b",
+        r"\bwhose approval is required\b",
+    ]
+
     ACTION_ASSESSMENT_PATTERNS = [
         r"\bcan (?:i|we|an? agent|the user|support|tier\s*2)\b",
+        r"\b(?:can|may)\s+(?:remote\s+)?(?:employees?|workers?|staff|users?|contractors?|engineers?|developers?|members?)\b",
         r"\bmay (?:i|we|an? agent|the user)\b",
-        r"\b(?:is|are) (?:the agent|an agent|users?|we) allowed to\b",
+        r"\b(?:is|are) (?:the agent|an agent|users?|employees?|we) allowed to\b",
         r"\bam i allowed to\b",
         r"\bis it (?:allowed|permitted|possible) to\b",
     ]
+
+    @classmethod
+    def detect_query_intent(cls, query: str) -> str:
+        """Detects the underlying query intent regardless of whether evidence was found."""
+        q_lower = (query or "").lower().strip()
+        for pat in cls.APPROVAL_AUTHORITY_PATTERNS:
+            if re.search(pat, q_lower):
+                return QuestionType.APPROVAL_AUTHORITY.value
+        for pat in cls.ACTION_ASSESSMENT_PATTERNS:
+            if re.search(pat, q_lower):
+                return QuestionType.ACTION_ASSESSMENT.value
+        for pat in cls.COMPARISON_PATTERNS:
+            if re.search(pat, q_lower):
+                return QuestionType.COMPARISON.value
+        for pat in cls.PROCEDURE_PATTERNS:
+            if re.search(pat, q_lower):
+                return QuestionType.PROCEDURE.value
+        for pat in cls.OVERVIEW_PATTERNS:
+            if re.search(pat, q_lower):
+                return QuestionType.OVERVIEW.value
+        return QuestionType.LOOKUP.value
 
     @classmethod
     def classify_question_type(
@@ -81,7 +110,7 @@ class ResponsePlanner:
         has_conflicts: bool = False,
         mode: str = "document_qa",
     ) -> QuestionType:
-        """Classifies the user query into one of the 8 canonical QuestionType categories."""
+        """Classifies the user query into one of the canonical QuestionType categories."""
         # 1. Unsupported Check: No citations or zero eligible evidence
         if not citations or len(citations) == 0:
             return QuestionType.UNSUPPORTED
@@ -98,7 +127,12 @@ class ResponsePlanner:
         if has_conflicts:
             return QuestionType.CONFLICT
 
-        # 3. Action Assessment Mode: Explicitly triggered action evaluation
+        # 3. Approval Authority: Questions asking who can approve / sign off
+        for pat in cls.APPROVAL_AUTHORITY_PATTERNS:
+            if re.search(pat, q_lower):
+                return QuestionType.APPROVAL_AUTHORITY
+
+        # 4. Action Assessment Mode: Explicitly triggered action evaluation
         if mode == "action_evaluation":
             return QuestionType.ACTION_ASSESSMENT
 
@@ -170,6 +204,7 @@ class ResponsePlanner:
             QuestionType.INTERPRETATION: "topic",
             QuestionType.PROCEDURE: "step",
             QuestionType.COMPARISON: "criterion",
+            QuestionType.APPROVAL_AUTHORITY: "authority",
             QuestionType.ACTION_ASSESSMENT: "criteria",
             QuestionType.CONFLICT: "pathway",
             QuestionType.OVERVIEW: "topic",
@@ -185,6 +220,7 @@ class ResponsePlanner:
             QuestionType.INTERPRETATION: ["summary", "explanation", "conditions", "evidence"],
             QuestionType.PROCEDURE: ["summary", "prerequisites", "evidence"],
             QuestionType.COMPARISON: ["summary", "comparison", "evidence"],
+            QuestionType.APPROVAL_AUTHORITY: ["summary", "authority", "conditions", "evidence"],
             QuestionType.ACTION_ASSESSMENT: ["verdict", "requirements", "evidence"],
             QuestionType.CONFLICT: ["summary", "pathways", "escalation", "evidence"],
             QuestionType.OVERVIEW: ["summary", "thematic_blocks", "evidence"],

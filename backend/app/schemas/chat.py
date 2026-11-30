@@ -34,6 +34,7 @@ class QuestionType(str, Enum):
     INTERPRETATION = "interpretation"     # Meaning, scope of restriction, application
     COMPARISON = "comparison"             # Comparison across rules, documents, or terms
     PROCEDURE = "procedure"               # Prerequisites, ordered or unordered steps
+    APPROVAL_AUTHORITY = "approval_authority" # Who has authority/role to approve an action
     ACTION_ASSESSMENT = "action_assessment" # Permission to execute an action (ALLOW/BLOCK)
     CONFLICT = "conflict"                 # Disputed pathways / contradictory sources
     OVERVIEW = "overview"                 # Broad policy review / thematic summary
@@ -86,10 +87,11 @@ class ScopeSummary(BaseModel):
 class GroundedClaimItem(BaseModel):
     claim_id: str
     source_index: int
-    subject: str
-    predicate: str
-    object: str
-    modality: str = "MUST"
+    subject: Optional[str] = None
+    predicate: Optional[str] = None
+    object: Optional[str] = None
+    modality: str = "UNSPECIFIED"
+    synthesis_eligible: bool = True
     verbatim_evidence: str
     document_title: str
     document_id: Optional[str] = None
@@ -124,21 +126,82 @@ class AnswerScope(BaseModel):
     temporal_validity: str = "current"
 
 
+class RelevanceDecision(BaseModel):
+    topical_match: bool = True
+    subject_domain: Optional[str] = None
+    query_intent: str = "lookup"
+    qa_alignment: str = "aligned"  # "aligned", "partial", "unrelated"
+    abstention_reason: Optional[str] = None
+    retrieved_candidates: int = 0
+    relevant_candidates: int = 0
+    embedding_source: str = "provider_embedding"
+    retrieval_degraded: bool = False
+    domain_entity_overlap: List[str] = Field(default_factory=list)
+
+
+class StructuredClaimV2(BaseModel):
+    actor: Optional[str] = None
+    action: Optional[str] = None
+    condition: Optional[str] = None
+    requirement: Optional[str] = None
+    modality: str = "UNSPECIFIED"
+    scope: Optional[str] = None
+    exceptions: List[str] = Field(default_factory=list)
+    negation: bool = False
+    source_span: Optional[str] = None
+
+
+class ClaimConditionItem(BaseModel):
+    text: str
+    claim_id: str
+    source_index: int
+
+
+class DecisionOutcome(str, Enum):
+    PERMITTED = "PERMITTED"
+    PROHIBITED = "PROHIBITED"
+    CONDITIONAL = "CONDITIONAL"
+    NOT_ESTABLISHED = "NOT_ESTABLISHED"
+    DISPUTED = "DISPUTED"
+
+
+class EvidenceReaderResult(BaseModel):
+    decision: DecisionOutcome = DecisionOutcome.NOT_ESTABLISHED
+    selected_claim_ids: List[str] = Field(default_factory=list)
+    evidence_roles: Dict[str, str] = Field(default_factory=dict)
+    conditions: List[str] = Field(default_factory=list)
+    exceptions: List[str] = Field(default_factory=list)
+    missing_evidence: List[str] = Field(default_factory=list)
+    rationale: str = ""
+    validated: bool = True
+    validation_errors: List[str] = Field(default_factory=list)
+
+
 class PolicyAnswerContract(BaseModel):
     # Schema Versioning (Defaults to "2" while preserving all v1 fields)
     schema_version: str = "2"
+    status: str = "ANSWERED"  # "ANSWERED", "PARTIAL", "DISPUTED", "ABSTAINED", "CLARIFICATION_NEEDED"
 
     # Core V1 Fields (Fully Preserved for 100% Backward Compatibility)
+    decision_outcome: Optional[str] = None  # PERMITTED, PROHIBITED, CONDITIONAL, NOT_ESTABLISHED, DISPUTED
     bottom_line_answer: str
     conditions: List[str] = Field(default_factory=list)
+    conditions_by_claim: List[ClaimConditionItem] = Field(default_factory=list)
     exceptions: List[str] = Field(default_factory=list)
     verified_claims_used: List[GroundedClaimItem] = Field(default_factory=list)
     section_context: List[SectionContextItem] = Field(default_factory=list)
     conflict_analysis: Optional[ConflictPathwayAnalysis] = None
+    relevance: Optional[RelevanceDecision] = None
     grounding_score: float = 1.0
-    verification_status: str = "VERIFIED"  # "VERIFIED", "PARTIALLY_GROUNDED", "DISPUTED", "NO_VERIFIED_RULE"
+    verification_status: str = "VERIFIED"  # "VERIFIED", "PARTIALLY_GROUNDED", "DISPUTED", "NO_VERIFIED_RULE", "CLARIFICATION_NEEDED"
     recommended_human_action: Optional[str] = None
     answer_scope: AnswerScope = Field(default_factory=AnswerScope)
+
+    # Intent Recovery & Clarification Fields
+    input_type: Optional[str] = None
+    detected_topics: List[str] = Field(default_factory=list)
+    clarification_question: Optional[str] = None
+    suggested_questions: List[str] = Field(default_factory=list)
 
     # Adaptive V2 Extensions (Optional / Additive)
     response_plan: Optional[ResponsePlan] = None
