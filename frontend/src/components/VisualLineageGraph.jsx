@@ -120,22 +120,6 @@ export default function VisualLineageGraph({
     }
   }, [initialSection]);
 
-  const handleSectionChange = (secId) => {
-    setAsset360Section(secId);
-    if (secId === 'dag' || secId === 'all') {
-      // Switching to Lineage DAG facility: Reset DAG to full document version
-      setActiveClaimInspector(null);
-      const docNodeId = selectedAsset360?.node?.id || openedAssetId;
-      if (docNodeId) {
-        setSelectedNodeId(docNodeId);
-        setInteractiveRootId(docNodeId);
-        setExpandedUpstreamSet(new Set([docNodeId]));
-        setExpandedDownstreamSet(new Set([docNodeId]));
-        setLineageGranularity('document');
-      }
-    }
-    onSectionChange?.(secId);
-  };
   const [copiedHash, setCopiedHash] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(true);
   const [activeClaimInspector, setActiveClaimInspector] = useState(null);
@@ -2111,6 +2095,23 @@ export default function VisualLineageGraph({
 
     return null;
   }, [vaultSubTab, selectedNode, documentsList, sourcesList, allClaimsRaw, allConflictsRaw, decisionsList, conflictMap, graphData]);
+
+  const handleSectionChange = (secId) => {
+    setAsset360Section(secId);
+    if (secId === 'dag' || secId === 'all') {
+      // Switching to Lineage DAG facility: Reset DAG to full document version
+      setActiveClaimInspector(null);
+      const docNodeId = selectedAsset360?.node?.id || openedAssetId;
+      if (docNodeId) {
+        setSelectedNodeId(docNodeId);
+        setInteractiveRootId(docNodeId);
+        setExpandedUpstreamSet(new Set([docNodeId]));
+        setExpandedDownstreamSet(new Set([docNodeId]));
+        setLineageGranularity('document');
+      }
+    }
+    onSectionChange?.(secId);
+  };
 
   // Deep-Link Claim Activation: Focus and inspect specific claim if initialClaimId was passed
   useEffect(() => {

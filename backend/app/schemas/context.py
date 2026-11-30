@@ -1,5 +1,6 @@
 import decimal
 import uuid
+from typing import Any
 from pydantic import BaseModel, Field
 
 from app.schemas.governed_context import GovernedContextPackage
@@ -9,6 +10,7 @@ class ContextQueryRequest(BaseModel):
     organization_id: uuid.UUID
     agent_id: uuid.UUID
     query: str
+    user_id: uuid.UUID | None = None
     min_trust_score: decimal.Decimal = Field(
         default=decimal.Decimal("0.8000"),
         ge=0,
@@ -17,6 +19,9 @@ class ContextQueryRequest(BaseModel):
     max_results: int = Field(default=10, gt=0)
     domain: str | None = None
     workspace_id: str | None = None
+    authorized_workspace_ids: list[str] | None = None
+    authorized_folder_ids: list[str] | None = None
+    require_user_scope: bool | None = None
     canonical_only: bool = Field(default=True, description="When true, excludes derived summaries to ensure only governing operative rules reach agents")
 
 
@@ -61,3 +66,4 @@ class ContextQueryResponse(BaseModel):
     governed_packages: list[GovernedContextPackage] = []
     conflicts: list[dict] = []
     confidence: decimal.Decimal = decimal.Decimal("1.0000")
+    relevance_metadata: dict[str, Any] = Field(default_factory=dict)

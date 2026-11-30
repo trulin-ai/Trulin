@@ -87,6 +87,9 @@ async def init_db_schema():
         END $$;
         """,
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES folders(id) ON DELETE SET NULL;",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS embedding JSONB;",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(120);",
+        "ALTER TABLE claims ADD COLUMN IF NOT EXISTS embedding_dim INTEGER;",
         "CREATE INDEX IF NOT EXISTS idx_documents_org_folder ON documents(organization_id, folder_id);",
         """
         CREATE TABLE IF NOT EXISTS chat_sessions (

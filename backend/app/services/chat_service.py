@@ -192,9 +192,9 @@ class ChatService:
 
         # Questions asking for policy terms, explanations, or definitions are strictly Document Q&A
         is_explicit_document_inquiry = q_lower.startswith((
-            "what is ", "what are ", "what does ", "what must ", "how long ", "what notice ",
+            "what is ", "what are ", "what does ", "what must ", "what can ", "how long ", "what notice ",
             "does this ", "explain ", "describe ", "which ", "who "
-        ))
+        )) or bool(re.search(r"\bunder\s+the\s+(?:dpa|agreement|policy|sspa|mca)\b", q_lower))
 
         is_action_eval = False
         if not is_explicit_document_inquiry:
@@ -212,21 +212,71 @@ class ChatService:
 
         mode = "action_evaluation" if is_action_eval else "document_qa"
 
-        # 4. Resolve conversational query for multi-turn context and query Context Retrieval Engine
-        resolved_query = await self.resolver.resolve_query(content, recent_history)
+        # 4. Input understanding & conversational query normalization
+        from app.services.input_understanding import InputUnderstandingService
+        input_analysis = InputUnderstandingService.analyze(content, history=recent_history)
 
+        # Phase 1.8: Short-circuit greetings before embedding, retrieval, synthesis, or verification
+        if input_analysis.input_type == "greeting":
+            greeting_reply = input_analysis.clarification_question or "Hello! How can I help you check your organization's verified policies today?"
+            assistant_meta = {
+                "mode": "conversational",
+                "answer_status": "CLARIFICATION_NEEDED",
+                "contract_status": "CLARIFICATION_NEEDED",
+                "decision": "CLARIFY",
+                "confidence": 0.0,
+                "citations": [],
+                "warnings": [],
+                "has_conflicts": False,
+                "conflicts": [],
+                "total_evaluated_claims": 0,
+                "structured_answer": {
+                    "schema_version": "2",
+                    "status": "CLARIFICATION_NEEDED",
+                    "verification_status": "CLARIFICATION_NEEDED",
+                    "bottom_line_answer": greeting_reply,
+                    "input_type": "greeting",
+                    "detected_topics": [],
+                    "clarification_question": greeting_reply,
+                    "suggested_questions": input_analysis.suggested_questions,
+                    "verified_claims_used": [],
+                    "conditions": [],
+                    "exceptions": [],
+                },
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+            assistant_msg = await self.repo.add_message(
+                session_id=session_id,
+                role="assistant",
+                content=greeting_reply,
+                metadata_json=assistant_meta,
+            )
+            await self.session.commit()
+            return assistant_msg
+
+        t_rw0 = time.perf_counter()
+        if str(getattr(settings, "enable_query_rewrite", "auto")).lower() == "false":
+            resolved_query = input_analysis.retrieval_query or content.strip()
+        else:
+            base_query = input_analysis.retrieval_query or content.strip()
+            resolved_query = await self.resolver.resolve_query(base_query, recent_history)
+        query_rewrite_ms = round((time.perf_counter() - t_rw0) * 1000, 2)
+
+        t_ret0 = time.perf_counter()
         retrieval_engine = ContextRetrievalEngine(self.session, self.llm)
         default_agent_id = uuid.UUID("88888888-8888-8888-8888-888888888888")
         context_req = ContextQueryRequest(
             organization_id=organization_id,
             agent_id=default_agent_id,
             query=resolved_query,
+            user_id=user_id,
             min_trust_score=decimal.Decimal("0.50"),
             max_results=8,
             domain=effective_domain,
             workspace_id=effective_workspace,
         )
         context_res = await retrieval_engine.query_context(context_req)
+        retrieval_ms = round((time.perf_counter() - t_ret0) * 1000, 2)
 
         # 5. Extract retrieved context, conflicts, and trust scores
         included_claims = context_res.context
@@ -246,7 +296,7 @@ class ChatService:
                 continue
             seen_claims.add(norm_text)
             citations.append({
-                "source_index": idx + 1,
+                "source_index": len(citations) + 1,
                 "claim_id": item.claim_id,
                 "document_id": item.document_id,
                 "folder_name": getattr(item.source, "folder_name", None) or (item.governed_package.folder_name if item.governed_package else None) or "Enterprise Policies",
@@ -259,10 +309,10 @@ class ChatService:
                 "page": item.source.page if item.source else None,
                 "validity": item.validity.status if item.validity else "active",
                 "evidence": item.evidence,
-                "subject": item.governed_package.actor if item.governed_package else getattr(item, "subject", "Customer"),
-                "predicate": getattr(item, "predicate", "governs"),
+                "subject": item.governed_package.actor if item.governed_package else getattr(item, "subject", None),
+                "predicate": getattr(item, "predicate", None),
                 "object": item.governed_package.recipient if item.governed_package else getattr(item, "object", item.claim),
-                "modality": item.governed_package.modality if item.governed_package else "MUST",
+                "modality": item.governed_package.modality if item.governed_package else "UNSPECIFIED",
                 "certification_tier": getattr(item.governed_package, "certification_provenance", "AUTOMATED_CERTIFIED"),
                 "section_context": [
                     sc.model_dump() if hasattr(sc, "model_dump") else sc
@@ -333,7 +383,7 @@ class ChatService:
             from app.services.policy_wording_refiner import PolicyWordingRefiner
 
             structured_contract = PolicyAnswerSynthesizer.synthesize_structured(
-                query=content,
+                query=resolved_query,
                 citations=citations,
                 has_conflicts=has_conflicts,
                 conflicts_data=context_res.conflicts,
@@ -342,6 +392,8 @@ class ChatService:
                 workspace=effective_workspace,
                 requested_depth=requested_depth,
                 mode=mode,
+                retrieval_relevance=getattr(context_res, "relevance_metadata", None),
+                input_analysis=input_analysis,
             )
             structured_contract, synthesized_answer = await PolicyWordingRefiner.refine_contract(
                 contract=structured_contract,
@@ -351,18 +403,31 @@ class ChatService:
             )
             answer_status = structured_contract.verification_status
 
-            if answer_status == "NO_VERIFIED_RULE":
+            if structured_contract.status in ("ABSTAINED", "CLARIFICATION_NEEDED") or answer_status in ("NO_VERIFIED_RULE", "CLARIFICATION_NEEDED"):
                 decision = "CLARIFY"
-                confidence = 0.50
+                confidence = 0.0
+                citations = []
             elif answer_status == "DISPUTED":
                 decision = "REVIEW"
-                confidence = round(max(0.65, avg_trust * 0.85), 2)
+                confidence = round(max(0.50, avg_trust * 0.85), 2)
+            elif structured_contract.status == "PARTIAL" or answer_status == "PARTIALLY_GROUNDED":
+                decision = "REVIEW"
+                confidence = round(min(0.75, avg_trust), 2)
             elif answer_status == "VERIFIED":
-                decision = "ALLOW"
-                confidence = round(min(0.99, max(0.85, avg_trust)), 2)
+                decision = "ANSWERED"
+                confidence = round(float(structured_contract.grounding_score or avg_trust), 2)
             else:
                 decision = "REVIEW"
                 confidence = round(avg_trust, 2)
+
+            if citations and not has_conflicts:
+                used_ids = {c.claim_id for c in (structured_contract.verified_claims_used or []) if getattr(c, "claim_id", None)}
+                if used_ids:
+                    filtered_cits = [c for c in citations if c.get("claim_id") in used_ids]
+                    if filtered_cits:
+                        for new_idx, c in enumerate(filtered_cits, 1):
+                            c["source_index"] = new_idx
+                        citations = filtered_cits
 
         # 7. Verify synthesized answer against retrieved citations and numerical assertions
         verification_result = AnswerVerifier.verify(
@@ -403,16 +468,34 @@ class ChatService:
             "total_evaluated_claims": len(context_res.context),
             "verification": verification_result.to_dict(),
             "structured_answer": structured_contract.model_dump() if "structured_contract" in locals() else None,
+            "contract_status": structured_contract.status if "structured_contract" in locals() else None,
+            "relevance": structured_contract.relevance.model_dump() if ("structured_contract" in locals() and structured_contract.relevance) else getattr(context_res, "relevance_metadata", None),
             "response_plan": structured_contract.response_plan.model_dump() if ("structured_contract" in locals() and structured_contract.response_plan) else None,
             "scope_summary": structured_contract.scope_summary.model_dump() if ("structured_contract" in locals() and structured_contract.scope_summary) else None,
             "action_evaluation": action_eval_data if "action_eval_data" in locals() else None,
             "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            "latency_spans": {
+                "query_rewrite_ms": query_rewrite_ms,
+                "retrieval_ms": retrieval_ms,
+                "total_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "model": getattr(self.llm, "model", None),
+                "embedding_model": getattr(self.llm, "emb_model", None),
+            },
             "feature_flags": {
                 "enable_adaptive_composition": getattr(settings, "enable_adaptive_composition", True),
-                "enable_llm_wording_refinement": getattr(settings, "enable_llm_wording_refinement", True),
+                "enable_llm_wording_refinement": getattr(settings, "enable_llm_wording_refinement", False),
             },
             "wording_outcome": structured_contract.wording_metadata if ("structured_contract" in locals() and structured_contract.wording_metadata) else None,
         }
+        logger.info(
+            "chat_latency_spans org=%s session=%s mode=%s query_rewrite_ms=%.2f retrieval_ms=%.2f total_ms=%.2f",
+            organization_id,
+            session_id,
+            mode,
+            query_rewrite_ms,
+            retrieval_ms,
+            metadata_json["latency_ms"],
+        )
 
         # 8. Store assistant message in DB
         assistant_msg = await self.repo.add_message(

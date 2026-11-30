@@ -59,12 +59,16 @@ class OllamaProvider(BaseLLMProvider):
         from app.core.config import settings
         self.base_url = os.getenv("OLLAMA_BASE_URL", settings.ollama_base_url).rstrip("/")
         self.model = os.getenv("OLLAMA_MODEL", settings.ollama_model or "qwen2.5:7b")
-        self.emb_model = os.getenv("OLLAMA_EMBEDDING_MODEL", getattr(settings, "ollama_embedding_model", self.model))
+        self.emb_model = os.getenv("OLLAMA_EMBEDDING_MODEL", getattr(settings, "ollama_embedding_model", "nomic-embed-text"))
+        if any(tok in self.emb_model.lower() for tok in ("qwen", "llama", "mistral", "gemma", "deepseek")):
+            logger.warning("OLLAMA_EMBEDDING_MODEL='%s' appears to be a chat model; prefer 'nomic-embed-text' or 'all-minilm'.", self.emb_model)
         self.timeout = int(os.getenv("OLLAMA_TIMEOUT", str(getattr(settings, "ollama_timeout", 120))))
+        self.emb_timeout = float(os.getenv("EMBEDDING_REQUEST_TIMEOUT_SECONDS", str(getattr(settings, "embedding_request_timeout_seconds", 10))))
+        self.emb_batch_size = int(os.getenv("EMBEDDING_BATCH_SIZE", str(getattr(settings, "embedding_batch_size", 32))))
         self.temperature = getattr(settings, "ollama_temperature", 0.0)
         self.num_ctx = getattr(settings, "ollama_num_ctx", 8192)
-        self.embedding_dim = 1536
-        logger.info("OllamaProvider initialized: model=%s base_url=%s num_ctx=%d", self.model, self.base_url, self.num_ctx)
+        self.embedding_dim = 768
+        logger.info("OllamaProvider initialized: model=%s emb_model=%s base_url=%s num_ctx=%d", self.model, self.emb_model, self.base_url, self.num_ctx)
 
     async def _chat(self, prompt: str, schema: dict | None = None) -> str:
         payload = {
@@ -132,7 +136,7 @@ class OllamaProvider(BaseLLMProvider):
                             "subject": {"type": "string"},
                             "predicate": {"type": "string"},
                             "object": {"type": "string"},
-                            "modality": {"type": "string", "enum": ["MUST", "CANNOT", "CAN", "MAY", "SHOULD", "IS"]},
+                            "modality": {"type": "string", "enum": ["MUST", "CANNOT", "CAN", "MAY", "SHOULD", "IS", "UNSPECIFIED"]},
                             "claim_type": {"type": "string", "enum": ["policy", "security", "financial", "compliance", "operational", "technical", "general"]},
                             "evidence_text": {"type": "string"},
                             "evidence_text_span": {"type": "string"},
@@ -260,10 +264,11 @@ class OllamaProvider(BaseLLMProvider):
 
     async def get_embedding(self, text: str) -> list[float]:
         if getattr(self, "_embeddings_unavailable", False):
+            self.last_embedding_source = "hash_fallback"
             return _hash_emb(text, self.embedding_dim)
 
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(timeout=self.emb_timeout) as client:
                 resp = await client.post(
                     f"{self.base_url}/api/embeddings",
                     json={"model": self.emb_model, "prompt": text}
@@ -273,23 +278,57 @@ class OllamaProvider(BaseLLMProvider):
                     data = await raw_data if inspect.isawaitable(raw_data) else raw_data
                     emb = data.get("embedding")
                     if emb and len(emb) > 0:
+                        self.last_embedding_source = "provider_embedding"
                         return emb
                 elif resp.status_code in (404, 500):
                     self._embeddings_unavailable = True
         except Exception:
             self._embeddings_unavailable = True
+        self.last_embedding_source = "hash_fallback"
         return _hash_emb(text, self.embedding_dim)
 
     async def generate_embedding(self, text: str) -> list[float]:
         return await self.get_embedding(text)
 
     async def get_embeddings(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            self.last_embedding_source = "unavailable"
+            return []
         if getattr(self, "_embeddings_unavailable", False):
+            self.last_embedding_source = "hash_fallback"
             return [_hash_emb(t, self.embedding_dim) for t in texts]
-        results = []
-        for t in texts:
-            results.append(await self.get_embedding(t))
-        return results
+
+        batch_size = max(1, getattr(self, "emb_batch_size", 32))
+        results: list[list[float]] = []
+        try:
+            async with httpx.AsyncClient(timeout=self.emb_timeout) as client:
+                for start in range(0, len(texts), batch_size):
+                    chunk = list(texts[start:start + batch_size])
+                    resp = await client.post(
+                        f"{self.base_url}/api/embed",
+                        json={"model": self.emb_model, "input": chunk},
+                    )
+                    if resp.status_code == 200:
+                        raw_data = resp.json() if callable(resp.json) else resp.json
+                        data = await raw_data if inspect.isawaitable(raw_data) else raw_data
+                        embs = data.get("embeddings") or []
+                        if len(embs) == len(chunk):
+                            results.extend(embs)
+                            continue
+                    if resp.status_code == 404:
+                        # Older Ollama versions without /api/embed: fall back to /api/embeddings
+                        for t in chunk:
+                            results.append(await self.get_embedding(t))
+                        continue
+                    self._embeddings_unavailable = True
+                    self.last_embedding_source = "hash_fallback"
+                    return [_hash_emb(t, self.embedding_dim) for t in texts]
+            self.last_embedding_source = "provider_embedding"
+            return results
+        except Exception:
+            self._embeddings_unavailable = True
+            self.last_embedding_source = "hash_fallback"
+            return [_hash_emb(t, self.embedding_dim) for t in texts]
 
     async def generate_embeddings_batch(self, texts: Sequence[str]) -> list[list[float]]:
         return await self.get_embeddings(texts)
@@ -396,4 +435,45 @@ class OllamaProvider(BaseLLMProvider):
             logger.warning("Ollama generate_completion failed (%s: %s); marking unavailable", type(e).__name__, e)
             self._model_unavailable = True
             raise
+
+    async def generate_completion_stream(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        max_tokens: int = 400,
+        temperature: float = 0.0,
+    ):
+        """Yield incremental text chunks via Ollama streaming chat API."""
+        import json as _json
+        if getattr(self, "_model_unavailable", False):
+            raise RuntimeError("Ollama model is currently unavailable")
+
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        timeout_val = float(getattr(self, "timeout", 120.0))
+        async with httpx.AsyncClient(timeout=timeout_val) as client:
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/api/chat",
+                json={
+                    "model": self.model,
+                    "messages": messages,
+                    "stream": True,
+                    "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": self.num_ctx},
+                },
+            ) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line:
+                        continue
+                    try:
+                        chunk = _json.loads(line)
+                    except Exception:
+                        continue
+                    delta = chunk.get("message", {}).get("content", "")
+                    if delta:
+                        yield delta
 

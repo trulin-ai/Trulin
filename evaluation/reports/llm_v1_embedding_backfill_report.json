@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-11-30T07:51:11.100288+00:00",
+  "organization_id": "e7a10000-0000-4000-8000-000000000010",
+  "provider": "OllamaProvider",
+  "embedding_model": "nomic-embed-text",
+  "embedding_source": "provider_embedding",
+  "expected_dim": 768,
+  "newly_embedded": 2,
+  "failed": 0,
+  "verification": {
+    "total_verified": 73,
+    "embedded": 73,
+    "missing": 0,
+    "model_dim_breakdown": [
+      {
+        "model": "nomic-embed-text",
+        "dim": 768,
+        "count": 73
+      }
+    ]
+  }
+}

@@ -138,6 +138,46 @@ async def send_chat_message(
     return result
 
 
+@router.post("/sessions/{session_id}/messages/stream")
+async def send_chat_message_stream(
+    session_id: uuid.UUID,
+    req: SendMessageRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream progress status immediately, complete verification, then stream approved response text via SSE."""
+    import asyncio
+    import json
+    from fastapi.responses import StreamingResponse
+
+    service = ChatService(db)
+    session_data = await service.get_session(session_id)
+    if not session_data:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+
+    async def event_generator():
+        yield f"event: status\ndata: {json.dumps({'stage': 'retrieving', 'message': 'Searching approved policy context...'})}\n\n"
+        result = await service.process_user_message(
+            session_id=session_id,
+            organization_id=req.organization_id,
+            content=req.content,
+            user_id=req.user_id,
+            user_name=req.user_name,
+            user_role=req.user_role,
+            workspace_id=req.workspace_id,
+            domain=req.domain,
+            requested_depth=req.requested_depth,
+        )
+        yield f"event: status\ndata: {json.dumps({'stage': 'verified', 'message': 'Grounding & verification complete'})}\n\n"
+        full_text = (result.get("assistant_message") or {}).get("content") or ""
+        chunk_size = 48
+        for i in range(0, len(full_text), chunk_size):
+            yield f"event: delta\ndata: {json.dumps({'text': full_text[i:i + chunk_size]})}\n\n"
+            await asyncio.sleep(0.01)
+        yield f"event: done\ndata: {json.dumps(result)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
 from app.services.feedback_telemetry_service import (
     FeedbackSubmitRequest,
     FeedbackTelemetryService,

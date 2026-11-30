@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.schemas.chat import (
     AnswerScope,
+    ClaimConditionItem,
     ConflictClassificationType,
     ConflictPathway,
     ConflictPathwayAnalysis,
@@ -30,6 +31,7 @@ from app.schemas.chat import (
     GroundedClaimItem,
     PolicyAnswerContract,
     QuestionType,
+    RelevanceDecision,
     ResponsePlan,
     ScopeSummary,
 )
@@ -44,13 +46,41 @@ class PolicyAnswerSynthesizer:
 
     @classmethod
     def clean_claim_text(cls, text: str) -> str:
-        """Sanitizes raw claim text, removing control characters, bullet artifacts, and headers."""
+        """Sanitizes raw claim text, removing control characters, bullet artifacts, duplicate words, and placeholders."""
         if not text:
             return ""
         cleaned = re.sub(r"[\x00-\x1f\x7f]", " ", text)
         cleaned = re.sub(r"^[•\-\*\s]+", "", cleaned)
+        # Collapse adjacent duplicate words (e.g., "refund refund")
+        cleaned = re.sub(r"\b([a-zA-Z]{2,})\s+\1\b", r"\1", cleaned, flags=re.IGNORECASE)
+        # Strip unresolved template placeholders
+        cleaned = re.sub(r"\{\{[^}]*\}\}|\[(?:TBD|TODO|INSERT[^\]]*)\]|<TODO>", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
         return cleaned
+
+    @classmethod
+    def validate_and_sanitize_wording(cls, text: str, fallback_excerpt: Optional[str] = None) -> str:
+        """
+        P1 deterministic wording safeguard: fixes adjacent duplicates, dangling conjunctions,
+        broken quotes, and falls back to verbatim excerpt if text is a broken fragment.
+        """
+        if not text:
+            return cls.clean_claim_text(fallback_excerpt or "")
+        fixed = re.sub(r"\b([a-zA-Z]{2,})\s+\1\b", r"\1", text, flags=re.IGNORECASE)
+        fixed = re.sub(r"\{\{[^}]*\}\}|\[(?:TBD|TODO|INSERT[^\]]*)\]|<TODO>", "", fixed, flags=re.IGNORECASE)
+        # Fix broken/unbalanced double quotes
+        if fixed.count('"') % 2 == 1:
+            fixed = fixed.replace('"', "")
+        # Remove orphaned trailing conjunctions/prepositions before final period
+        fixed = re.sub(r"\b(?:and|or|but|the|to|for|if|with|unless)\s*\.$", ".", fixed.strip(), flags=re.IGNORECASE)
+        fixed = re.sub(r"\s+", " ", fixed).strip()
+        # Check for severe fragment / mid-sentence start
+        starts_mid_sentence = bool(re.match(r"^(?:and|or|but|unless|provided)\b", fixed, flags=re.IGNORECASE))
+        if (len(fixed) < 12 or starts_mid_sentence) and fallback_excerpt:
+            fb = cls.clean_claim_text(fallback_excerpt)
+            if len(fb) >= 12:
+                return fb
+        return fixed
 
     @classmethod
     def is_non_propositional(cls, text: str) -> bool:
@@ -143,27 +173,45 @@ class PolicyAnswerSynthesizer:
         claim_b_text = primary.get("claim_b_text", "")
         source_a = primary.get("source_a", "Source Document A")
         source_b = primary.get("source_b", "Source Document B")
+        claim_a_id = str(primary.get("claim_a_id") or "")
+        claim_b_id = str(primary.get("claim_b_id") or "")
+        modality_a = str(primary.get("modality_a") or "").upper()
+        modality_b = str(primary.get("modality_b") or "").upper()
+        cond_a = str(primary.get("condition_a") or "").strip().lower()
+        cond_b = str(primary.get("condition_b") or "").strip().lower()
         comb_text = (claim_a_text + " " + claim_b_text + " " + desc).lower()
 
-        # 1. Needs Source Clarification: Matrix / tabular cell fragments or unresolved table scopes
-        if "has_col" in comb_text or "scope: col_" in comb_text or len(claim_a_text) < 15 or len(claim_b_text) < 15:
+        # 1. Needs Source Clarification: Missing claim IDs, tabular fragments, or ambiguous scope
+        if (
+            "has_col" in comb_text
+            or "scope: col_" in comb_text
+            or len(claim_a_text) < 15
+            or len(claim_b_text) < 15
+            or "needs_clarification" in conflict_type_raw
+        ):
             c_type = ConflictClassificationType.NEEDS_SOURCE_CLARIFICATION.value
-            summary = "The conflicting claims originate from tabular matrices or fragmented cell extractions lacking explicit column scope to determine certainty."
-            rec_action = "Manual verification required against source document table before policy application."
+            summary = "The conflicting claims lack explicit scope or provenance metadata to determine precedence."
+            rec_action = "Manual verification required against source documents before policy application."
 
-        # 2. Context Dependent: Different customer pathways, product types, cancellation vs refund, or tiers
-        elif any(k in comb_text for k in [
-            "cancel", "cancellation", "refund", "reactivation", "closure", "tier",
-            "month", "days", "retained", "delete", "pathway", "journey", "hardware", "software"
-        ]) or source_a != source_b or "incompatible_numeric_value" in conflict_type_raw:
+        # 2. Direct Contradiction: Incompatible modalities (e.g., MUST vs CANNOT) on the same scope/condition
+        elif (
+            {modality_a, modality_b} in ({"MUST", "CANNOT"}, {"MAY", "CANNOT"})
+            and cond_a == cond_b
+        ) or ("direct_contradiction" in conflict_type_raw):
+            c_type = ConflictClassificationType.DIRECT_CONTRADICTION.value
+            summary = f"Direct contradiction detected between active sources ({source_a} vs {source_b}) on operative policy requirements."
+            rec_action = "Autonomous action blocked. Flagged for human data steward review to resolve governing document precedence."
+
+        # 3. Context Dependent: Same requirement/topic with distinct conditions or distinct source pathways
+        elif (cond_a != cond_b) or (claim_a_id and claim_b_id and claim_a_id != claim_b_id and source_a != source_b) or "context_dependent" in conflict_type_raw or "incompatible_numeric_value" in conflict_type_raw:
             c_type = ConflictClassificationType.CONTEXT_DEPENDENT.value
-            summary = f"The sources describe different rules depending on the cancellation or refund pathway ({source_a} vs {source_b})."
-            rec_action = "No autonomous action recommended. Confirm the applicable customer journey or agreement pathway."
+            summary = f"The sources describe different policy rules depending on applicable scope or conditions ({source_a} vs {source_b})."
+            rec_action = "Confirm the applicable scope, conditions, or governing document precedence before acting."
 
-        # 3. Direct Contradiction: Incompatible rules on the exact same subject and scope
+        # 4. Fallback: Direct Contradiction / Unclassified
         else:
             c_type = ConflictClassificationType.DIRECT_CONTRADICTION.value
-            summary = f"Direct contradiction detected between active sources ({source_a} vs {source_b}) on operative policy parameters."
+            summary = f"Conflicting policy rules detected between active sources ({source_a} vs {source_b})."
             rec_action = "Autonomous action blocked. Flagged for human data steward review to resolve governing document precedence."
 
         path_a = ConflictPathway(
@@ -490,6 +538,218 @@ class PolicyAnswerSynthesizer:
         return blocks
 
     @classmethod
+    def _extract_material_entities(cls, text: str) -> set[str]:
+        """Extracts material domain entities, ignoring stopwords and generic governance/query terms."""
+        generic = {
+            "what", "is", "the", "for", "an", "a", "of", "and", "in", "to", "or", "by", "with", "without",
+            "on", "at", "from", "as", "about", "are", "be", "this", "that", "it", "how", "can", "may",
+            "does", "do", "did", "we", "you", "party", "parties", "policy", "policies", "rule", "rules",
+            "can", "approve", "approves", "approval", "approved", "user", "users", "exception", "exceptions",
+            "who", "when", "where", "why", "which", "allowed", "allow", "permit", "permitted", "require",
+            "required", "requires", "need", "needs", "request", "requests", "access", "role", "roles",
+            "production", "prod", "change", "changes", "management", "process", "procedure", "guideline",
+            "guidelines", "document", "documents", "system", "systems", "team", "teams", "owner", "owners",
+            "admin", "administrator", "authority", "authorized", "standard", "company", "our", "their", "microsoft",
+            "employee", "employees", "worker", "workers", "staff", "work", "working", "public", "private",
+            "remote", "within", "service", "services", "organization", "general", "business", "compliance",
+            "global", "report", "understand", "simple", "through",
+            "condition", "conditions", "apply", "applies", "applicable", "eligible", "eligibility",
+            "day", "days", "month", "months", "year", "years", "hour", "hours",
+            "account", "accounts", "requirement", "requirements", "data", "many", "much",
+            "must", "shall", "should", "will", "would", "have", "has", "had",
+            "before", "after", "pass", "passed", "following", "provide", "provided",
+            "ensure", "ensuring", "use", "used", "using", "paid", "pay", "receive", "received",
+        }
+        normalized = re.sub(r"\bwi[- ]?fi\b", "wifi", (text or "").lower())
+        tokens = re.findall(r"\b[a-z0-9]{3,}\b", normalized)
+        return {t for t in tokens if t not in generic}
+
+    @classmethod
+    def _classify_policy_domain(cls, text: str) -> str:
+        t = (text or "").lower()
+        if re.search(r"\b(?:aws|amazon\s+web\s+services|ec2|s3|aws\s+iam)\b", t):
+            return "cloud_aws"
+        if re.search(r"\b(?:google\s+cloud|gcp)\b", t):
+            return "cloud_gcp"
+        if re.search(r"\b(?:usb|flash\s+drive|removable\s+storage|thumb\s+drive)\b", t):
+            return "usb_storage"
+        if re.search(r"\b(?:screen\s+lock|lock\s+screen|idle\s+timeout|screen\s+timeout)\b", t):
+            return "screen_lock"
+        if re.search(r"\b(?:credit\s+score|credit\s+rating|fico)\b", t):
+            return "credit_scoring"
+        if re.search(r"\b(?:vacation|paid\s+time\s+off|pto|parental\s+leave|sick\s+leave|accrue)\b", t):
+            return "leave_policy"
+        if re.search(r"\b(?:soc\s*2|type\s+ii|sampling\s+window|recertification)\b", t):
+            return "soc2_compliance"
+        if re.search(r"\b(?:pci[- ]?dss|cardholder\s+data)\b", t):
+            return "pci_dss"
+        if re.search(r"\b(?:palo\s+alto|bgp|kubernetes|k8s|pod\s+security|networkpolicy|hipaa|travel\s+meal|meal\s+reimbursement)\b", t):
+            return "out_of_corpus_infra"
+        if re.search(r"\b(?:entra|conditional\s+access|mfa|multifactor|password|rotat\w*|privileged\s+account|group\s+membership|kerberos|ntlm)\b", t):
+            return "identity_security"
+        if re.search(r"\b(?:dpa|subprocessor|edda|processed\s+data|law\s+enforcement|sspa|dpr|self-attestation)\b", t):
+            return "privacy_dpa"
+        if re.search(r"\b(?:refund|return\s+window|exchange|subscription\s+refund)\b", t):
+            return "refunds"
+        if re.search(r"\b(?:invoice|mosa|po\s+number|billing\s+administrator|tax\s+withheld|w-8|1042-s)\b", t):
+            return "invoices"
+        if re.search(r"\b(?:supplier\s+code\s+of\s+conduct|scoc|suppliercomm|human\s+rights)\b", t):
+            return "hr_supplier"
+        if re.search(r"\b(?:enterprise\s+agreement|customer\s+agreement|enrolled\s+affiliate|material\s+breach|terminate\s+this\s+agreement|leasing|lessee)\b", t):
+            return "contracts"
+        return "general"
+
+    @classmethod
+    def _classify_evidence_role(cls, claim_text: str) -> str:
+        t = (claim_text or "").lower()
+        if re.search(r"\b(?:except|unless|not\s+apply|other\s+than|excluding)\b", t):
+            return "exception"
+        if re.search(r"\b(?:if|when|where|provided\s+that|subject\s+to|only\s+if|within\s+\d+)\b", t):
+            return "condition"
+        if re.search(r"\b(?:means|refers\s+to|is\s+defined\s+as)\b", t):
+            return "definition"
+        if re.search(r"\b(?:applies\s+to|scope|for\s+purposes\s+of|in\s+this\s+article)\b", t):
+            return "scope_rule"
+        if re.search(r"\b(?:must|shall|may|can|cannot|prohibited|responsible|required|reflects|may\s+not|will\s+not|does\s+not|not\s+constitute|entitle|liable|waiver)\b", t):
+            return "primary_rule"
+        return "background"
+
+    @classmethod
+    def _select_governing_citations(
+        cls,
+        query: str,
+        query_entities: set[str],
+        q_domain: str,
+        q_concept_matches: dict[str, Any],
+        query_intent: str,
+        citations: List[dict[str, Any]],
+        has_conflicts: bool = False,
+    ) -> List[dict[str, Any]]:
+        """Rank and select the smallest sufficient set of governing claims by overlap, domain, and role."""
+        if not citations or has_conflicts:
+            return citations
+
+        from app.services.input_understanding import InputUnderstandingService
+        q_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in query_entities}
+        wants_definition = bool(re.match(r"^(?:what\s+is|define|explain|describe)\b", (query or "").strip().lower()))
+        scored: List[tuple[tuple[int, int, int, float], dict[str, Any], int, int]] = []
+        seen_norm: set[str] = set()
+
+        for c in citations:
+            norm_ct = re.sub(r"[^a-z0-9]+", " ", (c.get("claim_text") or "").lower()).strip()
+            if norm_ct in seen_norm:
+                continue
+            seen_norm.add(norm_ct)
+
+            c_text = f"{c.get('claim_text', '')} {c.get('subject', '')} {c.get('source_title', '')}"
+            c_entities = cls._extract_material_entities(c_text)
+            c_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in c_entities}
+            title_lower = (c.get("source_title") or "").lower()
+            title_hits = {e for e in q_stems if len(e) >= 4 and e in title_lower}
+            overlap = (query_entities & c_entities) | (q_stems & c_stems) | title_hits
+            c_domain = cls._classify_policy_domain(c_text)
+            domain_match = 1 if (q_domain != "general" and q_domain == c_domain) else 0
+            concept_hit = 0
+            if q_concept_matches:
+                c_cm = InputUnderstandingService.match_concept_groups(c_text)
+                if set(q_concept_matches.keys()) & set(c_cm.keys()):
+                    concept_hit = 1
+
+            role = cls._classify_evidence_role(c.get("claim_text", ""))
+            c["evidence_role"] = role
+
+            # Exclude non-operative background/definitions unless requested
+            if role == "background" and not overlap:
+                continue
+            if role == "definition" and not wants_definition and len(overlap) < 2:
+                continue
+
+            # Require non-generic overlap or concept match when query has material entities
+            if query_entities and not overlap and not concept_hit:
+                continue
+
+            role_prio = 2 if role in ("primary_rule", "condition", "exception") else (1 if role == "scope_rule" else 0)
+            acronyms = {w.lower() for w in re.findall(r"\b[A-Z]{3,6}\b", query or "")}
+            acronym_hits = sum(1 for a in acronyms if a in c_text.lower())
+            overlap_score = len(overlap) + concept_hit + (acronym_hits * 2)
+            score_tuple = (overlap_score, domain_match, role_prio, float(c.get("trust_score", 0.0)))
+            scored.append((score_tuple, c, overlap_score, domain_match))
+
+        if not scored:
+            return citations
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_overlap = scored[0][2]
+        top_doc_id = scored[0][1].get("document_id")
+        top_domain_matched = scored[0][3] == 1
+
+        # Role-aware selection budget (no blind filling with off-domain low-overlap claims)
+        max_total = 4 if query_intent in ("COMPARISON", "PROCEDURE", "CONFLICT") else 3
+        selected: List[dict[str, Any]] = []
+        selected_ids: set[Any] = set()
+
+        for idx, (score_tuple, c, ov, dm) in enumerate(scored):
+            if len(selected) >= max_total:
+                break
+            role = c.get("evidence_role", "primary_rule")
+            same_doc = top_doc_id and c.get("document_id") == top_doc_id
+            if idx == 0:
+                c["required"] = True
+                c["selection_reason"] = f"top_ranked_{role}"
+                selected.append(c)
+                selected_ids.add(c.get("claim_id"))
+                continue
+
+            # If top claim is domain-matched, reject off-domain claims with weaker overlap
+            if top_domain_matched and not dm and not same_doc and ov < top_overlap:
+                continue
+            # Require meaningful overlap relative to top match unless adding a distinct condition/exception from same doc
+            is_distinct_qualifier = role in ("condition", "exception", "scope_rule") and (same_doc or dm == 1)
+            if ov < max(1, top_overlap - 1) and not is_distinct_qualifier:
+                continue
+
+            c["required"] = role in ("primary_rule", "condition", "exception")
+            c["selection_reason"] = f"supporting_{role}" if not c["required"] else f"distinct_{role}"
+            selected.append(c)
+            selected_ids.add(c.get("claim_id"))
+
+        return selected or [scored[0][1]]
+
+    @classmethod
+    def _has_normative_behavior_evidence(cls, citations: List[dict[str, Any]]) -> bool:
+        """Checks whether any citation establishes, limits, conditions, or prohibits a behavior."""
+        normative_re = re.compile(
+            r"\b(?:must(?:\s+not)?|shall(?:\s+not)?|may(?:\s+not)?|cannot|can\s+not|"
+            r"prohibit(?:ed|s)?|forbidden|not\s+(?:allowed|permitted)|allowed|permitted|"
+            r"required|only\s+if|unless|except)\b",
+            re.IGNORECASE,
+        )
+        for c in citations:
+            text = f"{c.get('claim_text', '')} {c.get('evidence', '')}"
+            if normative_re.search(text):
+                return True
+        return False
+
+    @classmethod
+    def _has_approver_authority_evidence(cls, citations: List[dict[str, Any]]) -> bool:
+        """Checks whether any citation identifies an approver role, committee, owner, or delegated authority."""
+        authority_pattern = re.compile(
+            r"(?:approv(?:e|ed|al)\s+by|authorized\s+to\s+approve|delegated\s+authority|sign[- ]off|"
+            r"(?:can|may|is\s+authorized\s+to)\s+approve(?:\s+or\s+deny)?|(?:can|may)\s+delegate|"
+            r"\b(?:ciso|cto|cio|ceo|vp|vice\s+president|director|manager|lead|committee|board|"
+            r"cab|change\s+advisory|secops|netops|security\s+team|network\s+team|"
+            r"engineering\s+lead|system\s+owner|service\s+owner|data\s+owner|group\s+owner|"
+            r"owner\s+of\s+(?:the\s+)?(?:group|resource|application|system|service|policy)|"
+            r"application\s+owner|product\s+owner|compliance\s+officer|administrator)\b)",
+            re.IGNORECASE,
+        )
+        for c in citations:
+            text = f"{c.get('claim_text', '')} {c.get('subject', '')} {c.get('evidence', '')}"
+            if authority_pattern.search(text):
+                return True
+        return False
+
+    @classmethod
     def synthesize_structured(
         cls,
         query: str,
@@ -501,10 +761,80 @@ class PolicyAnswerSynthesizer:
         workspace: str = "policy",
         requested_depth: Optional[str] = None,
         mode: str = "document_qa",
+        retrieval_relevance: Optional[dict[str, Any]] = None,
+        input_analysis: Optional[Any] = None,
     ) -> PolicyAnswerContract:
         """Produces a strictly typed Schema v2 PolicyAnswerContract from verified claims and decoupled context."""
         q_lower = query.lower()
         doc_ids = [str(c["document_id"]) for c in citations if c.get("document_id")]
+        retrieval_meta = retrieval_relevance or {}
+        query_intent = ResponsePlanner.detect_query_intent(query)
+        embedding_source = str(retrieval_meta.get("embedding_source", "provider_embedding"))
+        retrieval_degraded = bool(retrieval_meta.get("retrieval_degraded", False))
+        query_entities = cls._extract_material_entities(query)
+
+        # 0. Input Understanding / Clarification Gate (for policy fragments, greetings, unclear inputs)
+        if input_analysis is None:
+            from app.services.input_understanding import InputUnderstandingService
+            input_analysis = InputUnderstandingService.analyze(query, history=history)
+
+        if getattr(input_analysis, "clarification_needed", False):
+            detected_topics = list(getattr(input_analysis, "detected_topics", []) or [])
+            topic_display = getattr(input_analysis, "topic_display_name", None) or (
+                detected_topics[0].replace("_", " ") if detected_topics else None
+            )
+            clarification_q = getattr(input_analysis, "clarification_question", None) or (
+                "What would you like to know from your organization's authorized policies?"
+            )
+            suggestions = list(getattr(input_analysis, "suggested_questions", []) or [])
+            if topic_display:
+                bottom_line = f"**Possible policy topic detected: {topic_display}.** {clarification_q}"
+            else:
+                bottom_line = clarification_q
+
+            plan = ResponsePlanner.plan_response(
+                query=query,
+                citations=[],
+                has_conflicts=False,
+                requested_depth=requested_depth,
+                mode=mode,
+            )
+            scope_summary = cls.build_scope_summary(citations=[], workspace=workspace)
+            return PolicyAnswerContract(
+                schema_version="2",
+                status="CLARIFICATION_NEEDED",
+                bottom_line_answer=bottom_line,
+                conditions=[],
+                exceptions=[],
+                verified_claims_used=[],
+                section_context=[],
+                conflict_analysis=None,
+                relevance=RelevanceDecision(
+                    topical_match=bool(detected_topics),
+                    subject_domain=detected_topics[0] if detected_topics else None,
+                    query_intent=getattr(input_analysis, "likely_intent", query_intent),
+                    qa_alignment="partial" if detected_topics else "unrelated",
+                    abstention_reason="clarification_needed",
+                    retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                    relevant_candidates=0,
+                    embedding_source=embedding_source,
+                    retrieval_degraded=retrieval_degraded,
+                    domain_entity_overlap=[],
+                ),
+                grounding_score=0.0,
+                verification_status="CLARIFICATION_NEEDED",
+                recommended_human_action="Clarify your specific question or choose one of the suggested questions below.",
+                answer_scope=AnswerScope(document_ids=[], workspace=workspace, temporal_validity="current"),
+                response_plan=plan,
+                scope_summary=scope_summary,
+                explanation_blocks=[],
+                limitations=[],
+                unanswered_parts=[],
+                input_type=getattr(input_analysis, "input_type", None),
+                detected_topics=detected_topics,
+                clarification_question=clarification_q,
+                suggested_questions=suggestions,
+            )
 
         # 1. Plan Response structure, depth, and sections
         plan = ResponsePlanner.plan_response(
@@ -523,30 +853,234 @@ class PolicyAnswerSynthesizer:
         if has_conflicts and conflicts_data:
             conflict_analysis = cls.classify_conflict_pathways(query, conflicts_data, citations)
 
-        # 4. Rule 4: If no verified operative rule exists and no conflict detected, return NO_VERIFIED_RULE fail-closed
-        if not citations and not conflict_analysis:
+        # 4. Gate 2 (Pre-Synthesis Claim Quality): Reject malformed/interleaved claims before synthesis
+        from app.services.claim_quality_gate import ClaimQualityGate
+        raw_citation_count = len(citations)
+        coherent_citations: List[dict[str, Any]] = []
+        rejected_malformed = 0
+        for c in citations:
+            cq = ClaimQualityGate.validate(c.get("claim_text", ""))
+            if cq.is_coherent:
+                coherent_citations.append(c)
+            else:
+                rejected_malformed += 1
+        citations = coherent_citations
+
+        # 4a. Rule 4: Fail-closed abstention if no coherent citations OR retrieval abstained
+        if (not citations or retrieval_meta.get("abstained")) and not conflict_analysis:
+            if raw_citation_count > 0 and rejected_malformed == raw_citation_count:
+                abstention_reason = "malformed_claim_evidence"
+                bottom_line = (
+                    "No applicable authorized policy found for this inquiry. "
+                    "Retrieved text failed claim quality validation and cannot be treated as a verified rule."
+                )
+            else:
+                abstention_reason = retrieval_meta.get("abstention_reason") or "no_relevant_authorized_policy"
+                if query_intent == QuestionType.APPROVAL_AUTHORITY.value:
+                    bottom_line = (
+                        "I could not find an authorized policy that establishes who may approve this request. "
+                        "Please provide or authorize the applicable policy so I can identify the approver role, "
+                        "required approvals, conditions, and exceptions."
+                    )
+                else:
+                    bottom_line = (
+                        "No applicable authorized policy found for this inquiry. "
+                        "Please provide or authorize the applicable governing policy. No policy determination made."
+                    )
             return PolicyAnswerContract(
                 schema_version="2",
-                bottom_line_answer=f'No verified policy records matching "{query}" were found in governing policies.',
+                status="ABSTAINED",
+                bottom_line_answer=bottom_line,
                 conditions=[],
                 exceptions=[],
                 verified_claims_used=[],
                 section_context=[],
                 conflict_analysis=None,
+                relevance=RelevanceDecision(
+                    topical_match=False,
+                    query_intent=query_intent,
+                    qa_alignment="unrelated",
+                    abstention_reason=abstention_reason,
+                    retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", raw_citation_count)),
+                    relevant_candidates=0,
+                    embedding_source=embedding_source,
+                    retrieval_degraded=retrieval_degraded,
+                    domain_entity_overlap=[],
+                ),
                 grounding_score=0.0,
                 verification_status="NO_VERIFIED_RULE",
-                recommended_human_action="Consult organization document steward to ingest and certify policy documentation for this topic.",
+                recommended_human_action="Provide or authorize an applicable governing policy for this topic before relying on any decision.",
                 answer_scope=AnswerScope(document_ids=[], workspace=workspace, temporal_validity="current"),
                 response_plan=plan,
                 scope_summary=scope_summary,
                 explanation_blocks=[],
-                limitations=["No certified claims available within the evaluated workspace boundary."],
+                limitations=["No coherent, relevant certified claims available within the evaluated workspace boundary."],
                 unanswered_parts=plan.unanswered_parts,
             )
+
+        # 4b. Question-Answer & Domain Relevance Gate (separates evidence verification from applicability)
+        from app.services.input_understanding import InputUnderstandingService
+        q_concept_matches = InputUnderstandingService.match_concept_groups(query)
+        q_domain = cls._classify_policy_domain(query)
+        strict_domains = {
+            "cloud_aws", "cloud_gcp", "usb_storage", "screen_lock",
+            "credit_scoring", "leave_policy", "soc2_compliance", "pci_dss", "out_of_corpus_infra",
+        }
+        citation_concept_match = False
+        citation_entity_overlap: set[str] = set()
+        domain_aligned_match = False
+        strict_domain_matched = False
+        if (query_entities or q_concept_matches or q_domain != "general") and citations:
+            q_stems = {e.rstrip("s") for e in query_entities}
+            for c in citations:
+                c_text = f"{c.get('claim_text', '')} {c.get('subject', '')} {c.get('source_title', '')}"
+                c_entities = cls._extract_material_entities(c_text)
+                c_stems = {e.rstrip("s") for e in c_entities}
+                citation_entity_overlap |= (query_entities & c_entities) | (q_stems & c_stems)
+                c_domain = cls._classify_policy_domain(c_text)
+                if q_domain == c_domain:
+                    strict_domain_matched = True
+                    domain_aligned_match = True
+                elif q_domain == "general" or c_domain == "general":
+                    domain_aligned_match = True
+                if q_concept_matches:
+                    c_concept_matches = InputUnderstandingService.match_concept_groups(c_text)
+                    if set(q_concept_matches.keys()) & set(c_concept_matches.keys()):
+                        citation_concept_match = True
+
+        domain_mismatch_block = (q_domain in strict_domains and not strict_domain_matched) or (
+            q_domain == "identity_security" and not domain_aligned_match and not citation_entity_overlap
+        )
+        degraded_without_full_anchor = (
+            retrieval_degraded
+            and bool(query_entities)
+            and not citation_concept_match
+            and not ({e.rstrip("s") for e in query_entities}.issubset({e.rstrip("s") for e in citation_entity_overlap}))
+        )
+        if (domain_mismatch_block or ((query_entities and not citation_entity_overlap) and not citation_concept_match) or degraded_without_full_anchor) and not conflict_analysis:
+            return PolicyAnswerContract(
+                schema_version="2",
+                status="ABSTAINED",
+                bottom_line_answer=(
+                    "I could not find an authorized policy in the available documents that establishes a rule for this request. "
+                    "The retrieved records concern a different subject domain and will not be treated as operative."
+                ),
+                conditions=[],
+                exceptions=[],
+                verified_claims_used=[],
+                section_context=[],
+                conflict_analysis=None,
+                relevance=RelevanceDecision(
+                    topical_match=False,
+                    query_intent=query_intent,
+                    qa_alignment="unrelated",
+                    abstention_reason="no_relevant_authorized_policy",
+                    retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                    relevant_candidates=0,
+                    embedding_source=embedding_source,
+                    retrieval_degraded=retrieval_degraded,
+                    domain_entity_overlap=[],
+                ),
+                grounding_score=0.0,
+                verification_status="NO_VERIFIED_RULE",
+                recommended_human_action="Provide or authorize the applicable governing policy for this domain.",
+                answer_scope=AnswerScope(document_ids=[], workspace=workspace, temporal_validity="current"),
+                response_plan=plan,
+                scope_summary=scope_summary,
+                explanation_blocks=[],
+                limitations=["Retrieved candidates did not match the subject domain of the question."],
+                unanswered_parts=plan.unanswered_parts,
+            )
+
+        # 4b2. Ranked Evidence-Role Selection & Precision Pruning
+        citations = cls._select_governing_citations(
+            query=query,
+            query_entities=query_entities,
+            q_domain=q_domain,
+            q_concept_matches=q_concept_matches,
+            query_intent=query_intent,
+            citations=citations,
+            has_conflicts=has_conflicts,
+        )
+
+        # 4c. Gate 3 (Answerability): Intent-aware Approval Authority & Behavior Permission Gates
+        if query_intent == QuestionType.APPROVAL_AUTHORITY.value and citations and not conflict_analysis:
+            if not cls._has_approver_authority_evidence(citations):
+                return PolicyAnswerContract(
+                    schema_version="2",
+                    status="ABSTAINED",
+                    bottom_line_answer=(
+                        "I found related policy text, but it does not establish who has approval authority "
+                        "for this request. Please provide or authorize the policy specifying the approver role, "
+                        "committee, or delegated authority."
+                    ),
+                    conditions=[],
+                    exceptions=[],
+                    verified_claims_used=[],
+                    section_context=[],
+                    conflict_analysis=None,
+                    relevance=RelevanceDecision(
+                        topical_match=True,
+                        query_intent=query_intent,
+                        qa_alignment="partial",
+                        abstention_reason="approval_authority_not_established",
+                        retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                        relevant_candidates=len(citations),
+                        embedding_source=embedding_source,
+                        retrieval_degraded=retrieval_degraded,
+                        domain_entity_overlap=sorted(citation_entity_overlap),
+                    ),
+                    grounding_score=0.0,
+                    verification_status="NO_VERIFIED_RULE",
+                    recommended_human_action="Consult the policy owner or security/change-management authority matrix to confirm the authorized approver.",
+                    answer_scope=AnswerScope(document_ids=doc_ids, workspace=workspace, temporal_validity="current"),
+                    response_plan=plan,
+                    scope_summary=scope_summary,
+                    explanation_blocks=[],
+                    limitations=["Retrieved claims do not identify an approver role, committee, or delegated authority."],
+                    unanswered_parts=plan.unanswered_parts,
+                )
+
+        if query_intent == QuestionType.ACTION_ASSESSMENT.value and citations and not conflict_analysis:
+            if not cls._has_normative_behavior_evidence(citations):
+                return PolicyAnswerContract(
+                    schema_version="2",
+                    status="ABSTAINED",
+                    bottom_line_answer=(
+                        f'No applicable authorized policy found for "{query}". '
+                        "Retrieved text does not establish, permit, or prohibit this behavior. No policy determination made."
+                    ),
+                    conditions=[],
+                    exceptions=[],
+                    verified_claims_used=[],
+                    section_context=[],
+                    conflict_analysis=None,
+                    relevance=RelevanceDecision(
+                        topical_match=bool(citation_entity_overlap),
+                        query_intent=query_intent,
+                        qa_alignment="partial",
+                        abstention_reason="behavior_permission_not_established",
+                        retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                        relevant_candidates=len(citations),
+                        embedding_source=embedding_source,
+                        retrieval_degraded=retrieval_degraded,
+                        domain_entity_overlap=sorted(citation_entity_overlap),
+                    ),
+                    grounding_score=0.0,
+                    verification_status="NO_VERIFIED_RULE",
+                    recommended_human_action="Provide or authorize the governing security, acceptable-use, or operational policy for this behavior.",
+                    answer_scope=AnswerScope(document_ids=doc_ids, workspace=workspace, temporal_validity="current"),
+                    response_plan=plan,
+                    scope_summary=scope_summary,
+                    explanation_blocks=[],
+                    limitations=["Retrieved claims do not contain normative permission or prohibition rules for the requested behavior."],
+                    unanswered_parts=plan.unanswered_parts,
+                )
 
         # 5. Extract structured GroundedClaimItems
         verified_claims_used: List[GroundedClaimItem] = []
         all_conditions: List[str] = []
+        conditions_by_claim: List[ClaimConditionItem] = []
         all_exceptions: List[str] = []
         decoupled_section_context: List[SectionContextItem] = []
         seen_sec_keys = set()
@@ -583,6 +1117,9 @@ class PolicyAnswerSynthesizer:
                 if norm_cd not in seen_cond_keys:
                     seen_cond_keys.add(norm_cd)
                     all_conditions.append(cd)
+                    conditions_by_claim.append(
+                        ClaimConditionItem(text=cd, claim_id=cid, source_index=int(c.get("source_index") or idx))
+                    )
             for ex in excs:
                 norm_ex = re.sub(r"[^\w\s]", "", ex.lower()).strip()
                 if norm_ex not in seen_exc_keys:
@@ -598,14 +1135,16 @@ class PolicyAnswerSynthesizer:
             else:
                 primary_evidence = claim_txt
 
+            claim_modality = c.get("modality") or "UNSPECIFIED"
             verified_claims_used.append(
                 GroundedClaimItem(
                     claim_id=cid,
-                    source_index=idx,
-                    subject=c.get("subject") or "Governed Entity",
-                    predicate=c.get("predicate") or "governs",
+                    source_index=int(c.get("source_index") or idx),
+                    subject=c.get("subject"),
+                    predicate=c.get("predicate"),
                     object=c.get("object") or claim_txt,
-                    modality=c.get("modality") or "MUST",
+                    modality=claim_modality,
+                    synthesis_eligible=(claim_modality != "UNSPECIFIED"),
                     verbatim_evidence=primary_evidence,
                     document_title=doc_title,
                     document_id=c.get("document_id"),
@@ -638,21 +1177,23 @@ class PolicyAnswerSynthesizer:
         if conflict_analysis is None and has_conflicts and conflicts_data:
             conflict_analysis = cls.classify_conflict_pathways(query, conflicts_data, citations)
 
-        # 7. Formulate crisp Bottom-Line Answer
+        # 7. Formulate crisp Bottom-Line Answer (canned templates disabled by default)
+        from app.core.config import settings
+        use_canned = bool(getattr(settings, "enable_canned_policy_templates", False))
         cats = cls.categorize_claims(citations)
         timeline_items = cats["timeline"]
 
-        is_transfer_query = any(k in q_lower for k in ["transfer", "transferring", "assign", "assignment", "transferee"])
-        is_graph_query = any(k in q_lower for k in ["graph", "microsoft graph", "manage groups", "directory", "administrator"])
-        is_window_query = any(k in q_lower for k in ["window", "refund window", "how long", "timeframe", "deadline", "return period", "hardware"])
-        is_breach_query = any(k in q_lower for k in ["material breach", "terminat", "cure period", "notice period"])
-        is_liability_query = any(k in q_lower for k in ["cap liability", "liability cap", "damages", "limitation of liability", "indirect damages", "consequential"])
-        is_data_query = any(k in q_lower for k in ["data-use", "customer data", "restrictions apply to customer data", "data protection"])
+        is_transfer_query = use_canned and any(k in q_lower for k in ["transfer", "transferring", "assign", "assignment", "transferee"])
+        is_graph_query = use_canned and any(k in q_lower for k in ["graph", "microsoft graph", "manage groups", "directory", "administrator"])
+        is_window_query = use_canned and any(k in q_lower for k in ["window", "refund window", "how long", "timeframe", "deadline", "return period", "hardware"])
+        is_breach_query = use_canned and any(k in q_lower for k in ["material breach", "terminat", "cure period", "notice period"])
+        is_liability_query = use_canned and any(k in q_lower for k in ["cap liability", "liability cap", "damages", "limitation of liability", "indirect damages", "consequential"])
+        is_data_query = use_canned and any(k in q_lower for k in ["data-use", "customer data", "restrictions apply to customer data", "data protection"])
 
         if conflict_analysis:
             bottom_line = (
-                f"The sources describe different policy rules depending on the cancellation or refund pathway. "
-                f"This is classified as **{conflict_analysis.conflict_type}**, not an unresolvable contradiction [Source 1]."
+                f"The sources describe conflicting policy rules depending on applicable scope or conditions. "
+                f"This is classified as **{conflict_analysis.conflict_type}**, not a single operative rule [Source 1]."
             )
             verification_status = "DISPUTED"
             grounding_score = 0.85
@@ -711,15 +1252,31 @@ class PolicyAnswerSynthesizer:
         else:
             lead_item = citations[0]
             clean_lead = cls.clean_claim_text(lead_item.get("claim_text", ""))
-            bottom_line = f"Based on verified organizational records: **{clean_lead}** [Source 1]."
+            lead_src_idx = int(lead_item.get("source_index") or 1)
+            bottom_line = f"Based on the authorized evidence reviewed: **{clean_lead}** [Source {lead_src_idx}]."
             verification_status = "VERIFIED"
-            grounding_score = 1.0
+            # Compute grounding score from actual claim trust scores and completeness
+            avg_claim_trust = sum(float(vc.trust_score) for vc in verified_claims_used) / max(1, len(verified_claims_used))
+            complete_ratio = sum(1 for vc in verified_claims_used if vc.synthesis_eligible) / max(1, len(verified_claims_used))
+            grounding_score = round(min(1.0, avg_claim_trust * (0.7 + 0.3 * complete_ratio)), 3)
             rec_action = None
 
-        # 8. Build Schema v2 Explanation Blocks (toggled via feature flag)
+        # 8. Build Schema v2 Explanation Blocks (server-side depth controls content selection)
         from app.core.config import settings
+        from app.services.evidence_reader import EvidenceReader
+
+        reader_decision_outcome = None
+        if bool(getattr(settings, "enable_evidence_reader", False)):
+            er_res = EvidenceReader.read_evidence(
+                question=query,
+                intent=query_intent,
+                candidate_claims=citations,
+                has_conflicts=bool(conflict_analysis),
+            )
+            reader_decision_outcome = er_res.decision.value
+
         is_adaptive_enabled = getattr(settings, "enable_adaptive_composition", True)
-        if is_adaptive_enabled:
+        if is_adaptive_enabled and plan.resolved_depth != DisplayDepth.BRIEF:
             explanation_blocks = cls.build_explanation_blocks(
                 plan=plan,
                 bottom_line_answer=bottom_line,
@@ -732,14 +1289,52 @@ class PolicyAnswerSynthesizer:
         else:
             explanation_blocks = []
 
+        fallback_excerpt = citations[0].get("claim_text", "") if citations else None
+        bottom_line = cls.validate_and_sanitize_wording(bottom_line, fallback_excerpt=fallback_excerpt)
+
+        if conflict_analysis:
+            contract_status = "DISPUTED"
+        elif retrieval_degraded:
+            contract_status = "PARTIAL"
+            verification_status = "PARTIALLY_GROUNDED"
+            grounding_score = min(grounding_score, 0.7)
+        else:
+            contract_status = "ANSWERED"
+
+        relevance_obj = RelevanceDecision(
+            topical_match=True,
+            query_intent=query_intent,
+            qa_alignment="aligned",
+            abstention_reason=None,
+            retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+            relevant_candidates=len(citations),
+            embedding_source=embedding_source,
+            retrieval_degraded=retrieval_degraded,
+            domain_entity_overlap=sorted(citation_entity_overlap),
+        )
+
+        negation_re = re.compile(
+            r"\b(?:not\s+constitute|will\s+not|does\s+not|shall\s+not|cannot|may\s+not|no\s+waiver)\b",
+            re.IGNORECASE,
+        )
+        if citations and query_intent in ("LOOKUP", "POLICY_LOOKUP", "GENERAL_LOOKUP"):
+            p_text = (citations[0].get("claim_text") or "").strip()
+            p_neg = negation_re.search(p_text)
+            if p_neg and not negation_re.search(bottom_line or ""):
+                bottom_line = f"Based on the authorized evidence reviewed: **{p_text}** [Source {int(citations[0].get('source_index') or 1)}]."
+
         return PolicyAnswerContract(
             schema_version="2",
+            status=contract_status,
+            decision_outcome=reader_decision_outcome,
             bottom_line_answer=bottom_line,
             conditions=all_conditions[:4],
+            conditions_by_claim=conditions_by_claim[:6],
             exceptions=all_exceptions[:4],
             verified_claims_used=verified_claims_used,
             section_context=decoupled_section_context,
             conflict_analysis=conflict_analysis,
+            relevance=relevance_obj,
             grounding_score=grounding_score,
             verification_status=verification_status,
             recommended_human_action=rec_action,
@@ -747,13 +1342,34 @@ class PolicyAnswerSynthesizer:
             response_plan=plan,
             scope_summary=scope_summary,
             explanation_blocks=explanation_blocks,
-            limitations=[],
+            limitations=["Retrieval used non-semantic fallback; verify against source document."] if retrieval_degraded else [],
             unanswered_parts=plan.unanswered_parts,
         )
 
     @classmethod
     def render_markdown(cls, contract: PolicyAnswerContract) -> str:
         """Renders the typed PolicyAnswerContract into clean, human-readable Markdown synchronized with UI."""
+        if contract.status == "CLARIFICATION_NEEDED" or contract.verification_status == "CLARIFICATION_NEEDED":
+            suggestions_md = ""
+            if contract.suggested_questions:
+                suggestions_md = "\n\n**For example:**\n" + "\n".join(
+                    f"- {q}" for q in contract.suggested_questions
+                )
+            return (
+                f"### 💬 Clarification Needed\n{contract.bottom_line_answer}"
+                f"{suggestions_md}\n\n"
+                "I can answer only from authorized, verified policy evidence.\n\n"
+                "**Status:** No policy determination made."
+            )
+
+        if contract.status == "ABSTAINED" or contract.verification_status == "NO_VERIFIED_RULE":
+            action_line = f"\n\n**What I need:** {contract.recommended_human_action}" if contract.recommended_human_action else ""
+            return (
+                f"### 🛡️ Bottom-Line Answer\n{contract.bottom_line_answer}"
+                f"{action_line}\n\n"
+                "**Status:** No policy determination made. No action taken."
+            )
+
         sections = []
 
         # Scope badge line if present
