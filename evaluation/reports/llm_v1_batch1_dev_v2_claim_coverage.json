@@ -1,0 +1,191 @@
+[
+  {
+    "claim_id": "dbba85a0-1e50-5646-9573-4287681e25ce",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "All enrolled suppliers must complete an annual self-attestation of DPR compliance.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0e08e70f-bc71-5527-8678-0a4cee639906",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "Suppliers that are on a published Microsoft subprocessor list must also provide independent verification of compliance.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "80756d12-34b8-5c82-8a36-f250bba094be",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "Newly enrolled suppliers must complete issued requirements to secure an SSPA status of Green (compliant) before engagements can begin.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "If Customer does not approve of a new Subprocessor for Software, and Customer cannot reasonably avoid use of the Subprocessor by restricting Microsoft from processing data as set forth in the documentation or this DPA, then Customer may terminate any license for the affected software product without penalty by providing, before the end of the relevant notice period, written notice of termination.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "660b2779-2a71-53b6-8170-25be7b1fcd1e",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Enrolled Affiliate may make as many copies of Products as it needs to distribute them within the Enterprise.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3e971566-07d8-554e-b360-d525bdbd6157",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Copies must be true and complete (including copyright and trademark notices) from master copies obtained from a Microsoft approved fulfillment source.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e1a7c75b-1444-5c47-b7e6-f0be029d2986",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Separate Licenses must be acquired from the separate source for each Product that is re-imaged.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3174808c-0859-55d9-a869-e69d9ba6690e",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Enrolled Affiliate must adhere to any Product-specific processes or requirements for re-imaging identified in the Product Terms.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "59d2280e-56b4-54ce-9e19-188f2191abc4",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Upon such transfer, Customer or Enrolled Affiliate must uninstall and discontinue using the licensed Product and render any copies unusable.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "ffeabf64-cc2f-5239-87c8-ed0fb98efdd1",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Customer or Enrolled Affiliate must notify Microsoft of a License transfer by completing a License transfer form, which can be obtained from http://www.microsoft.com/licensing/contracts, and sending the completed form to Microsoft before the License transfer.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3ff55071-112d-5b54-bc4f-597b5dc0053c",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Licenses and Software Assurance must be assigned to a single user or device within the Enterprise.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "6f13a12c-cf66-510f-9c33-228d30bd0390",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Notices, authorizations, and requests in connection with this agreement must be sent by regular or overnight mail or express courier to the addresses and numbers listed on the signature form.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "ad5fa9e1-4144-51a0-8bae-564c006ffebe",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Enrolled Affiliate must provide and manage account details (e.g., contacts, orders, Licenses, software downloads) at https://www.microsoft.com/licensing/servicecenter (or a successor site).",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0e5c3abb-df74-5db5-94ff-8af3b13596c3",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Customer shall also be responsible for any applicable stamp taxes and for all other taxes that it is legally obligated to pay, including any taxes that arise on the distribution or provision of Products or Professional Services by Customer to its Affiliates.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "5747ec9e-3c13-544d-be2e-dc82496d5e78",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Microsoft shall be responsible for payment of all taxes based on its net income, gross receipts taxes imposed in lieu of taxes on income or profits, or taxes on property ownership.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "24c621bc-aa61-558b-b150-f90ef6b19338",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "If any taxes are required to be withheld on payments made to Microsoft, Customer may deduct such taxes from the amount owed and pay them to the appropriate taxing authority; provided, however, that Customer shall promptly secure and deliver an official receipt for those withholdings and other documents reasonably requested by Microsoft to claim a foreign tax credit or refund.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8a5bb575-1bdd-5742-9af5-8d2ec712bfc4",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer and Microsoft each may develop products independently without using the other's Confidential Information.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "e7a7893e-eff8-5976-a287-0523aa039b3b",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Failure to enforce any provision of this Agreement will not constitute a waiver.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "86cb2bbc-4e55-5293-999f-c47c2959cc53",
+    "document_title": "SupplierComm Refresh July 2024 WebVersion",
+    "claim_text": "Non-Compliance with these requirements may affect your ability to do business with Microsoft.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "334375cc-ef21-5b3e-81c3-34c5f95cea48",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "Before you begin You must be at least a Billing Administrator to do the steps described in this article.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "You can't add a PO number to an existing invoice.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  }
+]

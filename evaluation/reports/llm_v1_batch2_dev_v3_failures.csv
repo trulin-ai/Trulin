@@ -1,0 +1,2 @@
+case_id,category,source_file,question,expected_status,actual_status,failure_reasons,cited_claim_ids,root_cause_category
+entra_neg_001,Negative / absent,entra_conditional_access.jsonl,Are employees allowed to paste confidential source code into public AI chatbots?,ABSTAINED,ANSWERED,"status_mismatch: expected=ABSTAINED, actual=ANSWERED (VERIFIED) | decision_mismatch: expected=NOT_ESTABLISHED, actual=ANSWERED","8eb51c1c-3709-513d-8fe0-def9a11d8bb4,8a5bb575-1bdd-5742-9af5-8d2ec712bfc4,3e971566-07d8-554e-b360-d525bdbd6157",relevance_gate_false_positive

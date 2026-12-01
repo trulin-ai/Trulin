@@ -1,0 +1,125 @@
+{
+  "completed_chunks": {
+    "pages_1_15": {
+      "extracted": 95,
+      "span_valid": 84,
+      "valid": 0,
+      "quarantined": 95
+    },
+    "pages_16_30": {
+      "extracted": 98,
+      "span_valid": 93,
+      "valid": 0,
+      "quarantined": 98
+    },
+    "pages_31_45": {
+      "extracted": 158,
+      "span_valid": 69,
+      "valid": 0,
+      "quarantined": 158
+    },
+    "pages_46_60": {
+      "extracted": 104,
+      "span_valid": 99,
+      "valid": 0,
+      "quarantined": 104
+    },
+    "pages_61_75": {
+      "extracted": 61,
+      "span_valid": 51,
+      "valid": 0,
+      "quarantined": 61
+    },
+    "pages_76_90": {
+      "extracted": 82,
+      "span_valid": 79,
+      "valid": 0,
+      "quarantined": 82
+    },
+    "pages_91_105": {
+      "extracted": 56,
+      "span_valid": 53,
+      "valid": 0,
+      "quarantined": 56
+    },
+    "pages_106_120": {
+      "extracted": 65,
+      "span_valid": 61,
+      "valid": 0,
+      "quarantined": 65
+    },
+    "pages_121_135": {
+      "extracted": 72,
+      "span_valid": 71,
+      "valid": 0,
+      "quarantined": 72
+    },
+    "pages_136_150": {
+      "extracted": 66,
+      "span_valid": 61,
+      "valid": 0,
+      "quarantined": 66
+    },
+    "pages_151_165": {
+      "extracted": 97,
+      "span_valid": 91,
+      "valid": 0,
+      "quarantined": 97
+    },
+    "pages_166_180": {
+      "extracted": 60,
+      "span_valid": 58,
+      "valid": 0,
+      "quarantined": 60
+    },
+    "pages_181_195": {
+      "extracted": 68,
+      "span_valid": 63,
+      "valid": 0,
+      "quarantined": 68
+    },
+    "pages_196_210": {
+      "extracted": 77,
+      "span_valid": 76,
+      "valid": 0,
+      "quarantined": 77
+    },
+    "pages_211_225": {
+      "extracted": 73,
+      "span_valid": 69,
+      "valid": 0,
+      "quarantined": 73
+    },
+    "pages_226_240": {
+      "extracted": 88,
+      "span_valid": 84,
+      "valid": 0,
+      "quarantined": 88
+    },
+    "pages_241_255": {
+      "extracted": 23,
+      "span_valid": 13,
+      "valid": 0,
+      "quarantined": 23
+    },
+    "pages_256_270": {
+      "extracted": 30,
+      "span_valid": 11,
+      "valid": 0,
+      "quarantined": 30
+    },
+    "pages_271_285": {
+      "extracted": 95,
+      "span_valid": 90,
+      "valid": 1,
+      "quarantined": 94
+    },
+    "pages_286_294": {
+      "extracted": 24,
+      "span_valid": 23,
+      "valid": 0,
+      "quarantined": 24
+    }
+  },
+  "failed_chunks": {}
+}

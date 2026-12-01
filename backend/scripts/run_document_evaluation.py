@@ -46,7 +46,9 @@ EVAL_WORKSPACE_ID = "microsoft_evaluation"
 EVAL_USER_ID: Optional[uuid.UUID] = None
 
 ABSTAINED_STATUSES = {"NO_VERIFIED_RULE", "ABSTAINED", "NOT_ESTABLISHED", "INSUFFICIENT_EVIDENCE"}
-ANSWERED_STATUSES = {"VERIFIED", "PARTIALLY_GROUNDED", "DISPUTED", "ANSWERED", "CONTEXT_DEPENDENT"}
+ANSWERED_STATUSES = {"VERIFIED", "ANSWERED", "CONTEXT_DEPENDENT"}
+PARTIAL_STATUSES = {"PARTIAL", "PARTIALLY_GROUNDED", "EVALUATED"}
+ERROR_STATUSES = {"ERROR_TIMEOUT", "ERROR_PROVIDER"}
 
 
 def normalize_text(text: str) -> str:
@@ -58,13 +60,19 @@ def map_to_eval_status(answer_status: Optional[str], contract_status: Optional[s
         if not raw:
             continue
         up = str(raw).upper()
+        if up in ERROR_STATUSES:
+            return up
         if up in ABSTAINED_STATUSES:
             return "ABSTAINED"
         if up == "CLARIFICATION_NEEDED":
-            return "CLARIFICATION"
+            return "CLARIFICATION_NEEDED"
+        if up == "DISPUTED":
+            return "DISPUTED"
+        if up in PARTIAL_STATUSES:
+            return "PARTIAL"
         if up in ANSWERED_STATUSES:
             return "ANSWERED"
-    return "UNKNOWN"
+    return "ERROR_PROVIDER"
 
 
 def load_golden_cases(golden_dir: Path, golden_glob: str = "*.jsonl", limit: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -157,9 +165,19 @@ def classify_root_cause(
     if det["actual_status"] == "ANSWERED":
         if case.get("expected_status") == "ABSTAINED":
             return "relevance_gate_false_positive"
-        if not det["checks"]["citation_mapping"] or not det["checks"]["required_claims"]:
-            return "evaluation_label_mismatch" if not det["checks"]["citation_mapping"] else "synthesis_miss"
+        if not det["checks"]["citation_mapping"]:
+            return "evaluation_label_mismatch"
+        if not det["checks"]["required_claims"]:
+            retrieved_ids = set(meta.get("retrieved_claim_ids") or [])
+            cited_ids = set(det.get("cited_claim_ids") or [])
+            if retrieved_ids and not any(c in retrieved_ids for c in expected_claims):
+                return "retrieval_ranking_miss"
+            if not any(c in cited_ids for c in expected_claims):
+                return "selection_miss"
+            return "synthesis_miss"
         if not det["checks"]["conditions"]:
+            if case.get("expected_exceptions"):
+                return "exception_omission"
             return "condition_omission"
         return "synthesis_miss"
 
@@ -483,11 +501,31 @@ async def run_evaluation(args: argparse.Namespace) -> int:
                 except asyncio.TimeoutError:
                     latency_ms = 30000.0
                     error_str = "TimeoutError: case exceeded 30s"
+                    assistant_msg = {
+                        "content": "Request timed out while evaluating policy evidence. No unsupported policy determination was made.",
+                        "metadata": {
+                            "answer_status": "ERROR_TIMEOUT",
+                            "contract_status": "ERROR_TIMEOUT",
+                            "decision": "TIMEOUT_FALLBACK",
+                            "failing_stage": "case_timeout",
+                            "citations": [],
+                        },
+                    }
                     if attempt == 0:
                         print(f"  [RETRY] {cid} timed out; retrying once...", flush=True)
                 except Exception as e:
                     latency_ms = 0.0
                     error_str = f"{type(e).__name__}: {e}"
+                    assistant_msg = {
+                        "content": "A provider or execution error occurred while evaluating policy evidence. No unsupported policy determination was made.",
+                        "metadata": {
+                            "answer_status": "ERROR_PROVIDER",
+                            "contract_status": "ERROR_PROVIDER",
+                            "decision": "PROVIDER_FALLBACK",
+                            "failing_stage": "provider_error",
+                            "citations": [],
+                        },
+                    }
                     if attempt == 0 and ("DeadlockDetected" in error_str or "Timeout" in error_str):
                         print(f"  [RETRY] {cid} transient DB/network error; retrying once...", flush=True)
                         await asyncio.sleep(0.5)
@@ -618,6 +656,11 @@ async def run_evaluation(args: argparse.Namespace) -> int:
         },
     }
 
+    if getattr(args, "with_llm_judge", False) and results:
+        judge_scores = await _run_llm_judge(cases, results, limit=getattr(args, "judge_limit", 20))
+        if judge_scores:
+            summary["llm_judge"] = judge_scores
+
     (REPORTS_DIR / f"{prefix}evaluation_report.json").write_text(
         json.dumps({"summary": summary, "results": results, "blocked_cases": blocked_cases}, indent=2),
         encoding="utf-8",
@@ -718,6 +761,62 @@ def case_has_conditions(result: Dict[str, Any], cases: List[Dict[str, Any]]) -> 
     return bool(c and c.get("expected_conditions"))
 
 
+async def _run_llm_judge(
+    cases: List[Dict[str, Any]],
+    results: List[Dict[str, Any]],
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """Optional non-overriding LLM judge scoring clarity, completeness, faithfulness, usefulness (1-5)."""
+    from app.llm.factory import get_llm_provider
+
+    provider = get_llm_provider()
+    case_map = {c["case_id"]: c for c in cases}
+    totals = {"clarity": 0.0, "completeness": 0.0, "faithfulness": 0.0, "usefulness": 0.0}
+    scored = 0
+    target_results = results[:limit] if limit and limit > 0 else results
+
+    for idx, r in enumerate(target_results, 1):
+        c = case_map.get(r["case_id"], {})
+        prompt = (
+            "Score this policy QA response from 1 to 5 on clarity, completeness, faithfulness, and usefulness. "
+            "Return ONLY a JSON object with integer keys clarity, completeness, faithfulness, usefulness.\n"
+            f"Question: {c.get('question', '')}\n"
+            f"Expected Status: {c.get('expected_status', '')}\n"
+            f"Actual Status: {r.get('actual_status', '')}\n"
+            f"Answer: {(r.get('answer') or '')[:600]}"
+        )
+        try:
+            if idx % 5 == 1 or idx == len(target_results):
+                print(f"[JUDGE {idx}/{len(target_results)}] {r['case_id']}", flush=True)
+            raw = await asyncio.wait_for(
+                provider.generate_completion(prompt, max_tokens=120, temperature=0.0),
+                timeout=15.0,
+            )
+            m = re.search(r"\{.*\}", str(raw), re.DOTALL)
+            if not m:
+                continue
+            obj = json.loads(m.group(0))
+            scores = {k: max(1, min(5, int(obj[k]))) for k in totals if k in obj}
+            if len(scores) == 4:
+                r["llm_judge"] = scores
+                for k, v in scores.items():
+                    totals[k] += v
+                scored += 1
+        except Exception:
+            continue
+
+    if not scored:
+        return {}
+    return {
+        "scored_cases": scored,
+        "non_overriding": True,
+        "avg_clarity": round(totals["clarity"] / scored, 2),
+        "avg_completeness": round(totals["completeness"] / scored, 2),
+        "avg_faithfulness": round(totals["faithfulness"] / scored, 2),
+        "avg_usefulness": round(totals["usefulness"] / scored, 2),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run document-grounded evaluation suite.")
     parser.add_argument("--api-url", type=str, default=None, help="Base API URL (e.g. http://localhost:8000/api/v1). Omit to call ChatService directly.")
@@ -730,6 +829,8 @@ def main() -> None:
     parser.add_argument("--report-prefix", type=str, default="", help="Prefix for output report files")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of test cases")
     parser.add_argument("--max-latency-ms", type=float, default=15000.0, help="Latency threshold in ms")
+    parser.add_argument("--with-llm-judge", action="store_true", help="Run optional non-overriding LLM judge")
+    parser.add_argument("--judge-limit", type=int, default=20, help="Max cases for LLM judge (0 = all)")
     args = parser.parse_args()
     exit_code = asyncio.run(run_evaluation(args))
     sys.exit(exit_code)

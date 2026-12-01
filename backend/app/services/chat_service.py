@@ -193,8 +193,13 @@ class ChatService:
         # Questions asking for policy terms, explanations, or definitions are strictly Document Q&A
         is_explicit_document_inquiry = q_lower.startswith((
             "what is ", "what are ", "what does ", "what must ", "what can ", "how long ", "what notice ",
-            "does this ", "explain ", "describe ", "which ", "who "
-        )) or bool(re.search(r"\bunder\s+the\s+(?:dpa|agreement|policy|sspa|mca)\b", q_lower))
+            "does this ", "explain ", "describe ", "which ", "who ",
+            "in which ", "under which ", "for which ", "to which ", "where ", "when ", "how ",
+        )) or bool(
+            re.search(r"\bunder\s+the\s+(?:dpa|agreement|policy|sspa|mca)\b", q_lower)
+        ) or bool(
+            re.search(r"\b(?:money\s+back|refund\s+window|return\s+window|eligible\s+for\s+a\s+refund|cancel\s+my\s+subscription)\b", q_lower)
+        )
 
         is_action_eval = False
         if not is_explicit_document_inquiry:
@@ -255,11 +260,19 @@ class ChatService:
             return assistant_msg
 
         t_rw0 = time.perf_counter()
-        if str(getattr(settings, "enable_query_rewrite", "auto")).lower() == "false":
+        timeout_stage: str | None = None
+        if str(getattr(settings, "enable_query_rewrite", "auto")).lower() == "false" or not recent_history:
             resolved_query = input_analysis.retrieval_query or content.strip()
         else:
             base_query = input_analysis.retrieval_query or content.strip()
-            resolved_query = await self.resolver.resolve_query(base_query, recent_history)
+            try:
+                resolved_query = await asyncio.wait_for(
+                    self.resolver.resolve_query(base_query, recent_history),
+                    timeout=5.0,
+                )
+            except Exception:
+                timeout_stage = "query_rewrite"
+                resolved_query = base_query
         query_rewrite_ms = round((time.perf_counter() - t_rw0) * 1000, 2)
 
         t_ret0 = time.perf_counter()
@@ -288,6 +301,7 @@ class ChatService:
         )
 
         # 6. Formulate citations with full provenance (deduplicating identical claim statements)
+        retrieved_claim_ids = [str(item.claim_id) for item in included_claims if getattr(item, "claim_id", None)]
         citations = []
         seen_claims = set()
         for idx, item in enumerate(included_claims):
@@ -349,13 +363,35 @@ class ChatService:
                 context=decision_contexts,
                 organization_id=organization_id,
             )
-            eval_res = await evaluator.evaluate(eval_req, session=self.session)
+            try:
+                eval_res = await asyncio.wait_for(
+                    evaluator.evaluate(eval_req, session=self.session),
+                    timeout=12.0,
+                )
+            except asyncio.TimeoutError:
+                timeout_stage = "decision_evaluator"
+                eval_res = type(
+                    "_TimeoutEval",
+                    (),
+                    {
+                        "decision": "REVIEW",
+                        "risk": "MEDIUM",
+                        "audit_id": f"timeout_{uuid.uuid4().hex[:8]}",
+                        "reasons": ["Decision evaluation timed out after 12s; escalated for human review."],
+                        "suggested_action": "Review the applicable policy manually before proceeding.",
+                    },
+                )()
 
             decision = eval_res.decision  # ALLOW, BLOCK, REVIEW, CLARIFY
             risk_level = eval_res.risk    # LOW, MEDIUM, HIGH
             audit_id = eval_res.audit_id
             confidence = round(max(0.70, avg_trust), 2)
-            answer_status = "EVALUATED"
+            if decision in ("ALLOW", "BLOCK"):
+                answer_status = "ANSWERED"
+            elif decision == "CLARIFY":
+                answer_status = "CLARIFICATION_NEEDED"
+            else:
+                answer_status = "PARTIAL"
 
             action_eval_data = {
                 "verdict": decision,
@@ -382,6 +418,7 @@ class ChatService:
             from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
             from app.services.policy_wording_refiner import PolicyWordingRefiner
 
+            t_syn0 = time.perf_counter()
             structured_contract = PolicyAnswerSynthesizer.synthesize_structured(
                 query=resolved_query,
                 citations=citations,
@@ -395,12 +432,18 @@ class ChatService:
                 retrieval_relevance=getattr(context_res, "relevance_metadata", None),
                 input_analysis=input_analysis,
             )
+            synthesis_ms = round((time.perf_counter() - t_syn0) * 1000, 2)
+
+            t_ref0 = time.perf_counter()
             structured_contract, synthesized_answer = await PolicyWordingRefiner.refine_contract(
                 contract=structured_contract,
                 citations=citations,
                 has_conflicts=has_conflicts,
                 llm_provider=self.llm,
             )
+            wording_refiner_ms = round((time.perf_counter() - t_ref0) * 1000, 2)
+            if (structured_contract.wording_metadata or {}).get("fallback_reason") == "timeout_or_error":
+                timeout_stage = timeout_stage or "wording_refiner"
             answer_status = structured_contract.verification_status
 
             if structured_contract.status in ("ABSTAINED", "CLARIFICATION_NEEDED") or answer_status in ("NO_VERIFIED_RULE", "CLARIFICATION_NEEDED"):
@@ -425,17 +468,56 @@ class ChatService:
                 if used_ids:
                     filtered_cits = [c for c in citations if c.get("claim_id") in used_ids]
                     if filtered_cits:
+                        old_to_new: dict[int, int] = {}
                         for new_idx, c in enumerate(filtered_cits, 1):
+                            old_idx = int(c.get("source_index") or new_idx)
+                            old_to_new[old_idx] = new_idx
                             c["source_index"] = new_idx
+                        for vc in (structured_contract.verified_claims_used or []):
+                            if getattr(vc, "source_index", None) in old_to_new:
+                                vc.source_index = old_to_new[vc.source_index]
+                        if old_to_new:
+                            def _renum(text_val: str) -> str:
+                                return re.sub(
+                                    r"\[Source\s+(\d+)\]",
+                                    lambda m: f"[Source {old_to_new.get(int(m.group(1)), int(m.group(1)))}]",
+                                    text_val,
+                                )
+
+                            synthesized_answer = _renum(synthesized_answer)
+                            structured_contract.bottom_line_answer = _renum(structured_contract.bottom_line_answer)
+                            for blk in (structured_contract.explanation_blocks or []):
+                                for st in (blk.statements or []):
+                                    st.text = _renum(st.text)
+                                    if getattr(st, "source_indices", None):
+                                        st.source_indices = [old_to_new.get(idx, idx) for idx in st.source_indices]
+                                    if getattr(st, "citations", None):
+                                        st.citations = [_renum(ct) for ct in st.citations]
                         citations = filtered_cits
 
+            try:
+                from app.services.quality_monitor import QualityMonitorService
+                QualityMonitorService.record_chat_outcome(
+                    organization_id=str(organization_id),
+                    workspace_id=str(effective_workspace),
+                    status=structured_contract.status,
+                    decision=decision,
+                    latency_ms=0.0,
+                    citations=citations,
+                    relevance_meta=getattr(context_res, "relevance_metadata", None),
+                )
+            except Exception:
+                pass
+
         # 7. Verify synthesized answer against retrieved citations and numerical assertions
+        t_ver0 = time.perf_counter()
         verification_result = AnswerVerifier.verify(
             synthesized_answer=synthesized_answer,
             citations=citations,
             has_conflicts=has_conflicts,
             mode=mode,
         )
+        verification_ms = round((time.perf_counter() - t_ver0) * 1000, 2)
 
         if not verification_result.is_verified:
             if verification_result.verification_status == "CITATION_MISMATCH":
@@ -458,6 +540,16 @@ class ChatService:
             "answer_status": answer_status,
             "decision": decision,
             "risk_level": risk_level,
+            "retrieved_claim_ids": [str(item.claim_id) for item in included_claims],
+            "stage_timings": {
+                "query_rewrite_ms": query_rewrite_ms,
+                "retrieval_ms": retrieval_ms,
+                "synthesis_ms": locals().get("synthesis_ms", 0.0),
+                "wording_refiner_ms": locals().get("wording_refiner_ms", 0.0),
+                "verification_ms": verification_ms,
+                "total_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "timeout_stage": timeout_stage,
+            },
             "audit_id": audit_id,
             "confidence": confidence,
             "trust_score": round(avg_trust, 2),

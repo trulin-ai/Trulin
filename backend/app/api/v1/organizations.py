@@ -208,7 +208,7 @@ async def get_my_organizations(
     res = await db.execute(stmt)
     memberships = res.scalars().all()
 
-    return [
+    orgs_out = [
         {
             "id": str(m.organization.id),
             "name": m.organization.name,
@@ -221,6 +221,25 @@ async def get_my_organizations(
         for m in memberships
         if m.organization
     ]
+    if current_user.role == UserRole.ADMIN:
+        seen_ids = {o["id"] for o in orgs_out}
+        extra_res = await db.execute(
+            select(Organization).where(Organization.slug == "trulin-evaluation-llm-v1")
+        )
+        for extra_org in extra_res.scalars().all():
+            if str(extra_org.id) not in seen_ids:
+                orgs_out.append(
+                    {
+                        "id": str(extra_org.id),
+                        "name": extra_org.name,
+                        "slug": extra_org.slug,
+                        "role": "admin",
+                        "setup_completed": bool(getattr(extra_org, "setup_completed", False)),
+                        "governance_config": extra_org.governance_config or {},
+                        "domain_whitelist": extra_org.domain_whitelist or [],
+                    }
+                )
+    return orgs_out
 
 
 @router.get("/my-invitations", response_model=List[InviteResponse])

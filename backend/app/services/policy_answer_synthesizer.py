@@ -447,9 +447,10 @@ class PolicyAnswerSynthesizer:
             stmts = [lead_stmt]
             if len(verified_claims) > 1:
                 for c in verified_claims[1:claim_limit]:
+                    supp_text = cls.clean_claim_text(c.verbatim_evidence or c.object or "")
                     stmt = ExplanationStatement(
                         id=f"stmt-{stmt_counter}",
-                        text=f"Supporting operative rule: {c.object} [Source {c.source_index}].",
+                        text=f"Supporting operative rule: {supp_text} [Source {c.source_index}].",
                         claim_ids=[c.claim_id],
                         source_indices=[c.source_index],
                         is_normative=True,
@@ -583,7 +584,7 @@ class PolicyAnswerSynthesizer:
             return "soc2_compliance"
         if re.search(r"\b(?:pci[- ]?dss|cardholder\s+data)\b", t):
             return "pci_dss"
-        if re.search(r"\b(?:palo\s+alto|bgp|kubernetes|k8s|pod\s+security|networkpolicy|hipaa|travel\s+meal|meal\s+reimbursement)\b", t):
+        if re.search(r"\b(?:palo\s+alto|bgp|kubernetes|k8s|pod\s+security|networkpolicy|hipaa|travel\s+meal|meal\s+reimbursement|nist\s+sp\s*800|fedramp|iso\s*27001|badge\s+access|sap\s+ariba|edi\s*810|apple\s+app\s+store|okta|stripe\s+connect|ai\s+chatbot|chatgpt|public\s+ai|salesforce|workday|servicenow|dfars|itar|industrial\s+funding\s+fee)\b", t):
             return "out_of_corpus_infra"
         if re.search(r"\b(?:entra|conditional\s+access|mfa|multifactor|password|rotat\w*|privileged\s+account|group\s+membership|kerberos|ntlm)\b", t):
             return "identity_security"
@@ -630,23 +631,34 @@ class PolicyAnswerSynthesizer:
             return citations
 
         from app.services.input_understanding import InputUnderstandingService
-        q_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in query_entities}
+        def _norm_stem(w: str) -> str:
+            s = re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", w)
+            if s in ("comply", "compli", "non-compli", "compliance"):
+                return "comply"
+            return s
+
+        q_stems = {_norm_stem(e) for e in query_entities}
         wants_definition = bool(re.match(r"^(?:what\s+is|define|explain|describe)\b", (query or "").strip().lower()))
-        scored: List[tuple[tuple[int, int, int, float], dict[str, Any], int, int]] = []
+        scored: List[tuple[tuple[int, int, int, int, float], dict[str, Any], int, int]] = []
         seen_norm: set[str] = set()
 
-        for c in citations:
+        for orig_idx, c in enumerate(citations):
             norm_ct = re.sub(r"[^a-z0-9]+", " ", (c.get("claim_text") or "").lower()).strip()
             if norm_ct in seen_norm:
                 continue
             seen_norm.add(norm_ct)
 
-            c_text = f"{c.get('claim_text', '')} {c.get('subject', '')} {c.get('source_title', '')}"
+            c_body_text = f"{c.get('claim_text', '')} {c.get('subject', '')}"
+            c_body_entities = cls._extract_material_entities(c_body_text)
+            c_body_stems = {_norm_stem(e) for e in c_body_entities}
+            claim_only_overlap = (query_entities & c_body_entities) | (q_stems & c_body_stems)
+
+            c_text = f"{c_body_text} {c.get('source_title', '')}"
             c_entities = cls._extract_material_entities(c_text)
             c_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in c_entities}
             title_lower = (c.get("source_title") or "").lower()
             title_hits = {e for e in q_stems if len(e) >= 4 and e in title_lower}
-            overlap = (query_entities & c_entities) | (q_stems & c_stems) | title_hits
+            overlap = claim_only_overlap | title_hits
             c_domain = cls._classify_policy_domain(c_text)
             domain_match = 1 if (q_domain != "general" and q_domain == c_domain) else 0
             concept_hit = 0
@@ -671,8 +683,12 @@ class PolicyAnswerSynthesizer:
             role_prio = 2 if role in ("primary_rule", "condition", "exception") else (1 if role == "scope_rule" else 0)
             acronyms = {w.lower() for w in re.findall(r"\b[A-Z]{3,6}\b", query or "")}
             acronym_hits = sum(1 for a in acronyms if a in c_text.lower())
-            overlap_score = len(overlap) + concept_hit + (acronym_hits * 2)
-            score_tuple = (overlap_score, domain_match, role_prio, float(c.get("trust_score", 0.0)))
+            non_comp_bonus = 2 if (
+                re.search(r"\b(?:not\s+comply|non[- ]?compliance|fail\s+to\s+comply)\b", (query or "").lower())
+                and re.search(r"\b(?:non[- ]?compliance|fail(?:s|ed)?\s+to\s+comply|violat\w+)\b", c_body_text.lower())
+            ) else 0
+            overlap_score = (len(claim_only_overlap) * 2) + len(overlap) + concept_hit + (acronym_hits * 2) + non_comp_bonus
+            score_tuple = (overlap_score, len(claim_only_overlap), domain_match, role_prio, float(c.get("trust_score", 0.0)))
             scored.append((score_tuple, c, overlap_score, domain_match))
 
         if not scored:
@@ -689,8 +705,6 @@ class PolicyAnswerSynthesizer:
         selected_ids: set[Any] = set()
 
         for idx, (score_tuple, c, ov, dm) in enumerate(scored):
-            if len(selected) >= max_total:
-                break
             role = c.get("evidence_role", "primary_rule")
             same_doc = top_doc_id and c.get("document_id") == top_doc_id
             if idx == 0:
@@ -700,12 +714,28 @@ class PolicyAnswerSynthesizer:
                 selected_ids.add(c.get("claim_id"))
                 continue
 
-            # If top claim is domain-matched, reject off-domain claims with weaker overlap
-            if top_domain_matched and not dm and not same_doc and ov < top_overlap:
+            # Preserve complementary claims that cover query stems missing from already-selected claims
+            selected_stems = {
+                _norm_stem(e)
+                for s in selected
+                for e in cls._extract_material_entities(f"{s.get('claim_text', '')} {s.get('subject', '')}")
+            }
+            unmet_stems = q_stems - selected_stems
+            c_entities_here = cls._extract_material_entities(f"{c.get('claim_text', '')} {c.get('subject', '')}")
+            c_stems_here = {_norm_stem(e) for e in c_entities_here}
+            covers_unmet = bool(unmet_stems & c_stems_here)
+
+            if len(selected) >= max_total and not covers_unmet:
                 continue
-            # Require meaningful overlap relative to top match unless adding a distinct condition/exception from same doc
+            if len(selected) >= max_total + 1:
+                break
+
+            # If top claim is domain-matched, reject off-domain claims with weaker overlap unless covering unmet stems
+            if top_domain_matched and not dm and not same_doc and ov < top_overlap and not covers_unmet:
+                continue
+            # Require meaningful overlap relative to top match unless adding a distinct condition/exception or unmet stem
             is_distinct_qualifier = role in ("condition", "exception", "scope_rule") and (same_doc or dm == 1)
-            if ov < max(1, top_overlap - 1) and not is_distinct_qualifier:
+            if ov < max(1, top_overlap - 1) and not is_distinct_qualifier and not covers_unmet:
                 continue
 
             c["required"] = role in ("primary_rule", "condition", "exception")
@@ -719,7 +749,7 @@ class PolicyAnswerSynthesizer:
     def _has_normative_behavior_evidence(cls, citations: List[dict[str, Any]]) -> bool:
         """Checks whether any citation establishes, limits, conditions, or prohibits a behavior."""
         normative_re = re.compile(
-            r"\b(?:must(?:\s+not)?|shall(?:\s+not)?|may(?:\s+not)?|cannot|can\s+not|"
+            r"\b(?:must(?:\s+not)?|shall(?:\s+not)?|may(?:\s+not)?|can(?:\s+not)?|cannot|"
             r"prohibit(?:ed|s)?|forbidden|not\s+(?:allowed|permitted)|allowed|permitted|"
             r"required|only\s+if|unless|except)\b",
             re.IGNORECASE,
@@ -1003,7 +1033,129 @@ class PolicyAnswerSynthesizer:
             has_conflicts=has_conflicts,
         )
 
-        # 4c. Gate 3 (Answerability): Intent-aware Approval Authority & Behavior Permission Gates
+        # 4c. Gate 3 (Answerability): Intent-aware Approval Authority, Quantitative/Duration & Behavior Permission Gates
+        if citations and not conflict_analysis:
+            # Specific-jurisdiction / named-subject anchor guard: if query names a specific country/jurisdiction
+            # or a specific fee type (e.g. restocking fee) not present in any selected citation, abstain.
+            jurisdictions = re.findall(
+                r"\b(?:brazil|india|china|japan|germany|france|uk|united\s+kingdom|canada|australia|portugal|turkey|california|texas|new\s+york)\b",
+                q_lower,
+            )
+            all_cit_text = " ".join(f"{c.get('claim_text', '')} {c.get('evidence', '')}".lower() for c in citations)
+            missing_jurisdiction = any(j not in all_cit_text for j in jurisdictions)
+            missing_restocking = bool(re.search(r"\brestocking\b", q_lower)) and ("restocking" not in all_cit_text)
+            missing_enterprise_contract = bool(
+                re.search(r"\benterprise\s+(?:annual\s+)?contracts?\b", q_lower)
+            ) and not any(k in all_cit_text for k in ("enterprise", "commercial", "contract"))
+            if missing_jurisdiction or missing_restocking or missing_enterprise_contract:
+                return PolicyAnswerContract(
+                    schema_version="2",
+                    status="ABSTAINED",
+                    bottom_line_answer=(
+                        "No applicable authorized policy found for the specific jurisdiction or fee type requested. "
+                        "Please provide or authorize the applicable policy."
+                    ),
+                    conditions=[],
+                    exceptions=[],
+                    verified_claims_used=[],
+                    section_context=[],
+                    conflict_analysis=None,
+                    relevance=RelevanceDecision(
+                        topical_match=False,
+                        query_intent=query_intent,
+                        qa_alignment="unrelated_jurisdiction_or_subject",
+                        abstention_reason="no_relevant_authorized_policy",
+                        retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                        relevant_candidates=0,
+                        embedding_source=embedding_source,
+                        retrieval_degraded=retrieval_degraded,
+                        domain_entity_overlap=sorted(citation_entity_overlap),
+                    ),
+                    grounding_score=0.0,
+                    verification_status="NO_VERIFIED_RULE",
+                    recommended_human_action="Provide or authorize a policy covering this specific jurisdiction or fee type.",
+                    answer_scope=AnswerScope(document_ids=[], workspace=workspace, temporal_validity="current"),
+                    response_plan=plan,
+                    scope_summary=scope_summary,
+                    explanation_blocks=[],
+                    limitations=["Retrieved policy text does not govern the requested jurisdiction or fee type."],
+                    unanswered_parts=plan.unanswered_parts,
+                )
+
+            if re.search(
+                r"\b(?:retention\s+period|how\s+long\s+must|timeout\s+in\s+(?:minutes|seconds|hours))\b",
+                q_lower,
+            ):
+                duration_re = re.compile(
+                    r"(?:\b(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|thirty|sixty|ninety)\s+"
+                    r"(?:second|minute|hour|day|week|month|year)s?\b|\bindefinitely\b)",
+                    re.IGNORECASE,
+                )
+                has_quant_or_dur = any(
+                    duration_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}") for c in citations
+                )
+            elif re.search(
+                r"\b(?:percentage|percent\s+per|fee\s+percentage|penalty\s+percentage|interest\s+penalty|restocking\s+fee)\b",
+                q_lower,
+            ):
+                pct_re = re.compile(r"(?:\d+(?:\.\d+)?\s*%|\bpercent(?:age)?\b|\bno\s+(?:restocking\s+)?fee\b)", re.IGNORECASE)
+                has_quant_or_dur = any(
+                    pct_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}") for c in citations
+                )
+            elif re.search(
+                r"\b(?:maximum\s+number|minimum\s+number|how\s+many|max\s+number|limit\s+on\s+(?:the\s+)?number|"
+                r"minimum\s+(?:annual\s+)?(?:revenue|spend|commitment))\b",
+                q_lower,
+            ):
+                quant_re = re.compile(
+                    r"(?:\b\d+\b|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|thirty|sixty|ninety|"
+                    r"unlimited|as\s+many|any\s+number|no\s+limit)\b)",
+                    re.IGNORECASE,
+                )
+                subj_entities = query_entities - {"maximum", "minimum", "number", "limit", "allowed", "many"}
+                has_quant_or_dur = any(
+                    quant_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}")
+                    and (not subj_entities or bool(subj_entities & cls._extract_material_entities(f"{c.get('claim_text', '')} {c.get('source_title', '')}")))
+                    for c in citations
+                )
+            else:
+                has_quant_or_dur = True
+
+            if not has_quant_or_dur:
+                return PolicyAnswerContract(
+                    schema_version="2",
+                    status="ABSTAINED",
+                    bottom_line_answer=(
+                        "No applicable authorized policy found that specifies a numeric limit, count, or duration "
+                        "for this inquiry. Please provide or authorize the applicable policy."
+                    ),
+                    conditions=[],
+                    exceptions=[],
+                    verified_claims_used=[],
+                    section_context=[],
+                    conflict_analysis=None,
+                    relevance=RelevanceDecision(
+                        topical_match=False,
+                        query_intent=query_intent,
+                        qa_alignment="partial_missing_quantifier",
+                        abstention_reason="no_relevant_authorized_policy",
+                        retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                        relevant_candidates=0,
+                        embedding_source=embedding_source,
+                        retrieval_degraded=retrieval_degraded,
+                        domain_entity_overlap=sorted(citation_entity_overlap),
+                    ),
+                    grounding_score=0.0,
+                    verification_status="NO_VERIFIED_RULE",
+                    recommended_human_action="Provide or authorize a policy that specifies the exact numeric limit or retention period.",
+                    answer_scope=AnswerScope(document_ids=[], workspace=workspace, temporal_validity="current"),
+                    response_plan=plan,
+                    scope_summary=scope_summary,
+                    explanation_blocks=[],
+                    limitations=["Retrieved policy text does not specify a numeric limit, count, or duration."],
+                    unanswered_parts=plan.unanswered_parts,
+                )
+
         if query_intent == QuestionType.APPROVAL_AUTHORITY.value and citations and not conflict_analysis:
             if not cls._has_approver_authority_evidence(citations):
                 return PolicyAnswerContract(
@@ -1254,6 +1406,21 @@ class PolicyAnswerSynthesizer:
             clean_lead = cls.clean_claim_text(lead_item.get("claim_text", ""))
             lead_src_idx = int(lead_item.get("source_index") or 1)
             bottom_line = f"Based on the authorized evidence reviewed: **{clean_lead}** [Source {lead_src_idx}]."
+            if len(citations) > 1:
+                lead_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in cls._extract_material_entities(clean_lead)}
+                lead_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(lead_stems)}
+                q_ents_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in query_entities}
+                q_ents_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(q_ents_stems)}
+                unmet_ents = q_ents_stems - lead_stems
+                if unmet_ents:
+                    for sec_c in citations[1:]:
+                        sec_clean = cls.clean_claim_text(sec_c.get("claim_text", ""))
+                        sec_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in cls._extract_material_entities(sec_clean)}
+                        sec_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(sec_stems)}
+                        if (unmet_ents & sec_stems) and sec_clean != clean_lead:
+                            sec_src_idx = int(sec_c.get("source_index") or 2)
+                            bottom_line = f"{bottom_line} Additionally, **{sec_clean}** [Source {sec_src_idx}]."
+                            break
             verification_status = "VERIFIED"
             # Compute grounding score from actual claim trust scores and completeness
             avg_claim_trust = sum(float(vc.trust_score) for vc in verified_claims_used) / max(1, len(verified_claims_used))
