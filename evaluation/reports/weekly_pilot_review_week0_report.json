@@ -1,0 +1,336 @@
+{
+  "generated_at": "2026-12-01T06:02:08.220129+00:00",
+  "total_queue_items": 138,
+  "labeled_items": 0,
+  "pending_sme_label": 138,
+  "claim_review_backlog": 800,
+  "counts": {
+    "negative_feedback": 0,
+    "partial_or_low_confidence": 0,
+    "conflicts_disputed": 0,
+    "abstentions": 0,
+    "timeouts_and_provider_errors": 0,
+    "answered_total": 102,
+    "answered_random_sample": 15
+  },
+  "review_buckets": {
+    "negative_feedback": [],
+    "partial_or_low_confidence": [],
+    "conflicts_disputed": [],
+    "abstentions": [],
+    "timeouts_and_provider_errors": [],
+    "answered_random_sample": [
+      {
+        "question_id": "pq_6ec09999e5be",
+        "question": "During an MCA billing migration, what can happen to subscriptions associated with Marketplace Private Offers during a country/region change?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:08:57.393770+00:00",
+        "response_id": "28753929-6ebf-4ddc-9655-8f547e4464e5",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "623376dc-2656-5fb0-bf77-c1a71730e270",
+          "d02d333f-c924-569c-be97-8d4aeb9668e2",
+          "16fe0607-4838-5724-90ab-58de24d12b9a"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_e6d58a9ab31f",
+        "question": "Can the Invoice Reader role be assigned or removed by another VL Administrator in Microsoft volume licensing?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:13:37.538509+00:00",
+        "response_id": "7c33884a-aee4-43c2-a402-18947bc80288",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "07eb9b3a-2992-510c-bd22-c5dd03104c98",
+          "82822765-94fd-5d20-bddc-5c980943b02f",
+          "00bfac76-7431-5441-893b-9da8a438be20"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_e9ae65bad20c",
+        "question": "When setting up an MCA billing account in Azure, what must happen with Azure subscriptions from an Enterprise Agreement enrollment?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:14:09.888988+00:00",
+        "response_id": "35a0311a-6915-43c7-9ec4-a31a810d5638",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "c632af2f-d0b9-52f4-9ad7-7f8dfd0a1474",
+          "d02d333f-c924-569c-be97-8d4aeb9668e2"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_85b25b61cbb6",
+        "question": "How can each party use the other party's Pre-existing Work under the Microsoft Customer Agreement?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:08:27.617330+00:00",
+        "response_id": "e3d37ee1-8bc1-4002-9cfd-c88105cf2957",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "5cb0139c-a7c4-5f83-838f-ff2195887400",
+          "4a2ef232-a382-5102-bfa1-1ba8543d0593",
+          "8b5a557d-31a0-5a74-bb7f-3adb94291071"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_6ff2f18e0e71",
+        "question": "If an EA or EAS customer wants to access volume licensing invoices, what role must they have?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:11:44.532371+00:00",
+        "response_id": "1e076e7e-73ab-4b24-99f2-5c2d732399f8",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "82822765-94fd-5d20-bddc-5c980943b02f",
+          "c4ef4b72-abab-51fa-8f44-6cb0420e95d1",
+          "00bfac76-7431-5441-893b-9da8a438be20"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_03f2394535d0",
+        "question": "Can Microsoft answer questions related to a developer or publisher specific tax circumstances?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:11:54.229394+00:00",
+        "response_id": "6ffc0e2c-f753-4de3-ac8f-5958a949f8c6",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "2a392bee-144b-5620-8f25-e3e43e5a5db4"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_6d916d5b9311",
+        "question": "Where can a customer request a return or exchange on devices bought from Microsoft?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:12:06.967483+00:00",
+        "response_id": "799f456c-f067-45df-91f1-71039cfa9b78",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "f53754df-ebed-5343-9f5e-25550f778dea",
+          "5cc2d863-9443-578e-b75f-8a8f4c57e3f3",
+          "d5365e93-eaca-5d1e-a7bf-d99492cad9eb"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_f57b2535f3a1",
+        "question": "Under the Enterprise Agreement, under what condition may Customer deduct withholding taxes from payments made to Microsoft?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:13:25.346817+00:00",
+        "response_id": "2c678987-a19d-4dc2-9f60-7b32cc226a78",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "24c621bc-aa61-558b-b150-f90ef6b19338",
+          "df7a5d7d-0c4b-56fa-bdbd-c41cfed42999",
+          "2d371e89-68a6-567e-a026-99ef8cec88c9",
+          "39f68994-a24a-595c-b51b-ff1ed7ea2948"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_f2974d4966e3",
+        "question": "In which countries mentioned in the Microsoft subscription refund policy may a customer be entitled to a prorated refund?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:13:40.409220+00:00",
+        "response_id": "a3ae2ddd-fce5-4cc8-acfb-73eae3bc6e4f",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "16fe0607-4838-5724-90ab-58de24d12b9a",
+          "cc1fc4b5-58fb-567c-89a0-c456af962acd",
+          "27063e57-6fb8-5385-8867-6fa666674e22"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_7e3d777d6ff9",
+        "question": "What taxes is Microsoft responsible for paying under the Enterprise Agreement?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:08:45.363110+00:00",
+        "response_id": "e4598fa4-a021-4331-9f1e-963c402f5026",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "5747ec9e-3c13-544d-be2e-dc82496d5e78",
+          "df7a5d7d-0c4b-56fa-bdbd-c41cfed42999",
+          "2d371e89-68a6-567e-a026-99ef8cec88c9",
+          "39f68994-a24a-595c-b51b-ff1ed7ea2948"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_c616b09ef86e",
+        "question": "Which Microsoft Entra ID role can add or remove themselves as Billing Account Administrators for the MCA billing account?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:09:26.163815+00:00",
+        "response_id": "761e0c73-bc8f-463a-88cb-77ba5c79c844",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "f20adb2c-e166-5e64-8ce6-448ba17c5c06",
+          "d02d333f-c924-569c-be97-8d4aeb9668e2",
+          "04289a07-8ec9-5a2e-9abb-50619711e1a7"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_f86fa4a65195",
+        "question": "From which environments can developers manage APIs and their configurations in the Azure API Management architecture?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:13:46.523102+00:00",
+        "response_id": "2cd5f343-7be9-4909-bd20-e75f585934e0",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "25b8e71e-fc82-5848-9d59-55bb083f1527",
+          "68331fa3-3869-5932-880f-37118e7fd781"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_c185a96416d5",
+        "question": "Under the Microsoft Business and Services Agreement, within how many days must Customer order sufficient licenses if verification reveals unlicensed use?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:09:12.441367+00:00",
+        "response_id": "98bafd06-1fac-4004-9562-9cf0fc4b4412",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "245edeaa-8980-5a38-ba87-510ff2825b9d",
+          "5cb0139c-a7c4-5f83-838f-ff2195887400"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_5bf75a6bf2ca",
+        "question": "Under the Supplier Security and Privacy Assurance (SSPA) program, when must a supplier provide independent verification of compliance?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:10:15.931513+00:00",
+        "response_id": "46683ed8-2d8b-4e0c-b83e-e88e31143541",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "80756d12-34b8-5c82-8a36-f250bba094be",
+          "0e08e70f-bc71-5527-8678-0a4cee639906",
+          "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      },
+      {
+        "question_id": "pq_60ee9c6927d3",
+        "question": "Which Azure API replaced the previous API for getting billing transactions for reservation purchases?",
+        "organization_id": "e7a10000-0000-4000-8000-000000000010",
+        "workspace_id": "microsoft_llm_v1",
+        "source": "chat_logs",
+        "captured_at": "2026-12-01T05:14:07.009552+00:00",
+        "response_id": "416c6f4e-edbd-49c3-83b5-113886acf611",
+        "agent_status": "VERIFIED",
+        "agent_decision": "ANSWERED",
+        "cited_claim_ids": [
+          "aeb9a6e7-3cee-561d-8cb2-fa2c3f02a6cf",
+          "68331fa3-3869-5932-880f-37118e7fd781"
+        ],
+        "user_feedback": null,
+        "label_status": "PENDING_SME_LABEL",
+        "expected_status": null,
+        "expected_claim_ids": [],
+        "reviewer_notes": ""
+      }
+    ]
+  }
+}

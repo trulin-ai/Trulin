@@ -1,4 +1,5 @@
 import decimal
+import asyncio
 import logging
 import math
 import re
@@ -81,7 +82,13 @@ def _extract_domain_entities(text: str) -> set[str]:
     return {t for t in tokens if t not in STOP_WORDS and t not in _GENERIC_QUERY_WORDS}
 
 
-def _compute_lexical_score(claim_text: str, subject: str | None, query: str, domain: str | None) -> float:
+def _compute_lexical_score(
+    claim_text: str,
+    subject: str | None,
+    query: str,
+    domain: str | None,
+    doc_title: str | None = None,
+) -> float:
     claim_lower = claim_text.lower()
     q_lower = query.lower()
     raw_words = [w.strip("?.,!$₹£€()[]\"'") for w in q_lower.split() if len(w) > 1]
@@ -116,9 +123,13 @@ def _compute_lexical_score(claim_text: str, subject: str | None, query: str, dom
         if gt in q_words and gt in claim_lower:
             score += 6.0
 
-    # 5. Subject entity match
+    # 5. Subject entity & document title match
     if subject and any(w in subject.lower() for w in q_words):
         score += 4.0
+    if doc_title:
+        title_lower = doc_title.lower()
+        title_hits = sum(1 for w in q_words if len(w) >= 3 and w in title_lower)
+        score += min(8.0, title_hits * 2.0)
 
     # 6. Domain alignment bonus
     if domain and domain not in ("global", "all"):
@@ -320,7 +331,7 @@ class ContextRetrievalEngine:
         t_emb_q0 = _time.perf_counter()
         query_emb: list[float] = []
         try:
-            query_emb = await self.llm.get_embedding(request_in.query)
+            query_emb = await asyncio.wait_for(self.llm.get_embedding(request_in.query), timeout=5.0)
         except Exception as q_err:
             logger.warning('Query embedding calculation failed (%s); falling back to lexical search', q_err)
         emb_q_ms = round((_time.perf_counter() - t_emb_q0) * 1000, 2)
@@ -378,7 +389,14 @@ class ContextRetrievalEngine:
         # 2c. Compute Lexical & Semantic Scores for each candidate claim
         claim_scores: list[dict[str, Any]] = []
         for claim in all_claims:
-            lex_score = _compute_lexical_score(claim.claim_text, claim.subject, request_in.query, target_domain)
+            c_doc_title = None
+            if claim.evidence:
+                ev0 = claim.evidence[0]
+                if getattr(ev0, "document", None) and getattr(ev0.document, "title", None):
+                    c_doc_title = ev0.document.title
+            lex_score = _compute_lexical_score(
+                claim.claim_text, claim.subject, request_in.query, target_domain, doc_title=c_doc_title
+            )
             claim_emb = _EMBEDDING_CACHE.get(claim.claim_text, [])
             sem_score = _cosine_similarity(query_emb, claim_emb) if query_emb and claim_emb else 0.0
             claim_scores.append({

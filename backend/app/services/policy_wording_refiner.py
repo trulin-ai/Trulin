@@ -12,6 +12,7 @@ A strictly constrained, optional wording layer that polishes deterministic polic
 7. Fail-safe: if LLM fails, times out, or fails verification, immediately returns deterministic Markdown.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -43,6 +44,29 @@ WORDING_REFINER_SYSTEM_PROMPT = (
 class PolicyWordingRefiner:
     """Constrained post-synthesis wording refiner with automated fail-safe fallbacks."""
 
+    @staticmethod
+    def _find_omitted_key_terms(
+        original_text: str,
+        rewritten_text: str,
+        required_terms: Optional[List[str]] = None,
+    ) -> List[str]:
+        """Detect required terms, proper nouns, negations, numbers, or key policy terms omitted in rewritten_text."""
+        orig_ents = PolicyAnswerSynthesizer._extract_material_entities(original_text)
+        orig_lower = (original_text or "").lower()
+        rew_lower = (rewritten_text or "").lower()
+        proper = re.findall(r"\b[A-Z][a-z]{2,}\b", original_text or "")
+        numbers = re.findall(r"\b\d+(?:\.\d+)?%?\b", original_text or "")
+        negations = [n for n in ("not", "cannot", "never", "unless", "except", "prohibited") if re.search(rf"\b{n}\b", orig_lower)]
+        explicit_req = [t for t in (required_terms or []) if t and t.lower() in orig_lower]
+        candidates = sorted(
+            {t for t in proper if t.lower() not in {"the", "this", "that", "upon", "based", "additionally"}}
+            | {e for e in orig_ents if len(e) >= 6}
+            | set(numbers)
+            | set(negations)
+            | set(explicit_req)
+        )
+        return [c for c in candidates if c.lower() not in rew_lower]
+
     @classmethod
     async def refine_contract(
         cls,
@@ -51,6 +75,8 @@ class PolicyWordingRefiner:
         has_conflicts: bool = False,
         llm_provider: Optional[BaseLLMProvider] = None,
         enabled: Optional[bool] = None,
+        required_terms: Optional[List[str]] = None,
+        required_claim_ids: Optional[List[str]] = None,
     ) -> Tuple[PolicyAnswerContract, str]:
         """
         Refines the wording of a PolicyAnswerContract.
@@ -100,11 +126,14 @@ class PolicyWordingRefiner:
 
                 try:
                     if hasattr(llm_provider, "generate_completion"):
-                        raw_completion = await llm_provider.generate_completion(
-                            prompt=user_prompt,
-                            system_prompt=WORDING_REFINER_SYSTEM_PROMPT,
-                            max_tokens=400,
-                            temperature=0.0,
+                        raw_completion = await asyncio.wait_for(
+                            llm_provider.generate_completion(
+                                prompt=user_prompt,
+                                system_prompt=WORDING_REFINER_SYSTEM_PROMPT,
+                                max_tokens=400,
+                                temperature=0.0,
+                            ),
+                            timeout=8.0,
                         )
                     elif hasattr(llm_provider, "mock_completion_text"):
                         raw_completion = getattr(llm_provider, "mock_completion_text")
@@ -147,13 +176,39 @@ class PolicyWordingRefiner:
                         if not new_text:
                             continue
 
+                        omitted = cls._find_omitted_key_terms(stmt.text, new_text, required_terms=required_terms)
+                        if omitted and hasattr(llm_provider, "generate_completion"):
+                            try:
+                                retry_prompt = (
+                                    f"Rewrite this single policy statement while STRICTLY preserving these required terms: {', '.join(omitted[:6])}.\n"
+                                    f"Original: {stmt.text}\n"
+                                    "Return ONLY JSON: {\"text\": \"...\"}"
+                                )
+                                retry_raw = await asyncio.wait_for(
+                                    llm_provider.generate_completion(
+                                        prompt=retry_prompt,
+                                        system_prompt=WORDING_REFINER_SYSTEM_PROMPT,
+                                        max_tokens=200,
+                                        temperature=0.0,
+                                    ),
+                                    timeout=8.0,
+                                )
+                                rm = re.search(r"\{[\s\S]*\"text\"[\s\S]*\}", retry_raw)
+                                if rm:
+                                    retry_obj = json.loads(rm.group(0))
+                                    if retry_obj.get("text"):
+                                        new_text = str(retry_obj["text"])
+                                        omitted = cls._find_omitted_key_terms(stmt.text, new_text, required_terms=required_terms)
+                            except Exception:
+                                pass
+
                         is_safe, reason = AnswerVerifier.verify_statement_mutation(
                             original_text=stmt.text,
                             rewritten_text=new_text,
                             required_modality=stmt.modality,
                         )
 
-                        if is_safe:
+                        if is_safe and not omitted:
                             stmt.text = new_text
                             applied_count += 1
                             # If stmt-1 was bottom-line, update bottom-line too

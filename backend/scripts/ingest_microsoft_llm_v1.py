@@ -59,6 +59,48 @@ PRIORITY_DOCS = [
     "Invoices or forms/Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn.pdf",
 ]
 
+BATCH2_DOCS = [
+    "Technical documentation/Microsoft Entra deployment plans - Microsoft Entra _ Microsoft Learn.pdf",
+    "Technical documentation/Microsoft Entra operations reference guide - Microsoft Entra _ Microsoft Learn.pdf",
+    "Technical documentation/Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn.pdf",
+    "Technical documentation/Security Copilot in Microsoft Entra _ Microsoft Learn.pdf",
+    "Technical documentation/What is Microsoft Entra_ - Microsoft Entra _ Microsoft Learn.pdf",
+    "Refund and return policies/Can't get a refund on apps and games from Microsoft Store _ Microsoft Support.pdf",
+    "Refund and return policies/Cancel a Microsoft 365 subscription _ Microsoft Support.pdf",
+    "Refund and return policies/Check the status of your Microsoft Store return or refund _ Microsoft Support.pdf",
+    "Refund and return policies/Get a refund for apps and games purchased from Microsoft Store _ Microsoft Support.pdf",
+    "Refund and return policies/Get an exchange or refund on devices bought from Microsoft _ Microsoft Support.pdf",
+    "Refund and return policies/How to get a refund on a Microsoft subscription _ Microsoft Support.pdf",
+    "Invoices or forms/Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn.pdf",
+    "Invoices or forms/Microsoft volume licensing invoices _ Microsoft Learn.pdf",
+    "Invoices or forms/Understand IRS tax forms issued by Microsoft - Marketplace publisher _ Microsoft Learn.pdf",
+    "Invoices or forms/View or download your invoice in the Microsoft 365 admin center _ Microsoft Learn.pdf",
+    "Invoices or forms/View your Microsoft Store order history _ Microsoft Support.pdf",
+]
+
+BATCH3_DOCS = [
+    "Contracts/Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products.pdf",
+    "Contracts/Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn.pdf",
+    "Contracts/Enterprise Subscription Enrollment (Indirect).pdf",
+    "Contracts/Microsoft Business and Services Agreement.pdf",
+    "Contracts/Microsoft Partner Agreement (Direct).docx",
+    "Contracts/Microsoft Partner Agreement (Indirect).docx",
+    "Contracts/Migrate EA to Microsoft Customer Agreement APIs - Azure - Microsoft Cost Management _ Microsoft Learn.pdf",
+    "Contracts/Modern-Work-Plan-Comparison-SMB.pdf",
+    "Contracts/Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn.pdf",
+    "Contracts/Software Licensing Terms - English _ Microsoft Learn.pdf",
+    "Contracts/Transfer Azure product billing ownership to a Microsoft Customer Agreement - Microsoft Cost Management _ Microsoft Learn.pdf",
+    "Hr Policies/How-Microsoft-is-reinventing-HR-with-Microsoft-Copilot.pdf",
+    "Hr Policies/Privacy in Microsoft Cloud Services.pdf",
+]
+
+BATCH_MAP = {
+    "priority": PRIORITY_DOCS,
+    "batch2": BATCH2_DOCS,
+    "batch3": BATCH3_DOCS,
+    "all": PRIORITY_DOCS + BATCH2_DOCS + BATCH3_DOCS,
+}
+
 VALID_MODALITIES = {"MUST", "MUST_NOT", "CANNOT", "CAN", "MAY", "SHOULD", "IS", "UNSPECIFIED"}
 
 
@@ -179,10 +221,11 @@ async def ensure_llm_org_and_doc(
     return ver_uuid
 
 
-async def run_ingestion(resume: bool, doc_timeout: float, max_retries: int) -> None:
+async def run_ingestion(resume: bool, doc_timeout: float, max_retries: int, batch: str = "priority") -> None:
     from sqlalchemy import text
     from app.db.database import AsyncSessionLocal
 
+    target_docs = BATCH_MAP[batch]
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     EXTRACTION_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
@@ -194,17 +237,17 @@ async def run_ingestion(resume: bool, doc_timeout: float, max_retries: int) -> N
     if resume and CLAIMS_PINNED_PATH.exists():
         existing_claims = json.loads(CLAIMS_PINNED_PATH.read_text(encoding="utf-8"))
 
-    manifest_docs: List[Dict[str, Any]] = []
+    manifest_docs_by_path: Dict[str, Dict[str, Any]] = dict(checkpoint.get("completed", {})) if resume else {}
     pinned_claims: List[Dict[str, Any]] = list(existing_claims)
     total_valid = total_quarantined = total_span_valid = total_extracted = 0
 
-    for idx, rel_path in enumerate(PRIORITY_DOCS, 1):
+    for idx, rel_path in enumerate(target_docs, 1):
         fpath = CORPUS_ROOT / rel_path
         doc_id = slugify_doc_id(rel_path)
 
         if resume and rel_path in checkpoint.get("completed", {}):
-            print(f"[{idx}/{len(PRIORITY_DOCS)}] RESUME_SKIP {rel_path} (already PERSISTED)", flush=True)
-            manifest_docs.append(checkpoint["completed"][rel_path])
+            print(f"[{idx}/{len(target_docs)}] RESUME_SKIP {rel_path} (already PERSISTED)", flush=True)
+            manifest_docs_by_path[rel_path] = checkpoint["completed"][rel_path]
             continue
 
         raw_bytes = fpath.read_bytes()
@@ -232,7 +275,7 @@ async def run_ingestion(resume: bool, doc_timeout: float, max_retries: int) -> N
         last_err: Optional[str] = None
         for attempt in range(1, max_retries + 2):
             doc_entry["status"] = "EXTRACTING"
-            print(f"[{idx}/{len(PRIORITY_DOCS)}] EXTRACTING (attempt {attempt}) {rel_path} ...", flush=True)
+            print(f"[{idx}/{len(target_docs)}] EXTRACTING (attempt {attempt}) {rel_path} ...", flush=True)
             try:
                 source_id = uuid.uuid5(uuid.NAMESPACE_URL, f"trulin-llm-v1:{rel_path}")
                 async with AsyncSessionLocal() as db_session:
@@ -337,9 +380,10 @@ async def run_ingestion(resume: bool, doc_timeout: float, max_retries: int) -> N
             doc_entry["error"] = last_err
             checkpoint["failed"][rel_path] = doc_entry
 
-        manifest_docs.append(doc_entry)
+        manifest_docs_by_path[rel_path] = doc_entry
         CHECKPOINT_PATH.write_text(json.dumps(checkpoint, indent=2), encoding="utf-8")
 
+    manifest_docs = list(manifest_docs_by_path.values())
     now_iso = datetime.now(timezone.utc).isoformat()
     manifest_payload = {
         "corpus_version": CORPUS_VERSION,
@@ -379,8 +423,9 @@ def main() -> None:
     parser.add_argument("--resume", action="store_true", help="Resume from checkpoint.json")
     parser.add_argument("--doc-timeout", type=float, default=180.0, help="Per-document timeout in seconds")
     parser.add_argument("--max-retries", type=int, default=2, help="Retries per document with exponential backoff")
+    parser.add_argument("--batch", choices=list(BATCH_MAP.keys()), default="priority", help="Document batch to ingest")
     args = parser.parse_args()
-    asyncio.run(run_ingestion(resume=args.resume, doc_timeout=args.doc_timeout, max_retries=args.max_retries))
+    asyncio.run(run_ingestion(resume=args.resume, doc_timeout=args.doc_timeout, max_retries=args.max_retries, batch=args.batch))
 
 
 if __name__ == "__main__":

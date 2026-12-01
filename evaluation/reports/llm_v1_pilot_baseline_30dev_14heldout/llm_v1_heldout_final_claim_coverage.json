@@ -1,0 +1,74 @@
+[
+  {
+    "claim_id": "dbba85a0-1e50-5646-9573-4287681e25ce",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "All enrolled suppliers must complete an annual self-attestation of DPR compliance.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0e08e70f-bc71-5527-8678-0a4cee639906",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "Suppliers that are on a published Microsoft subprocessor list must also provide independent verification of compliance.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "80756d12-34b8-5c82-8a36-f250bba094be",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "Newly enrolled suppliers must complete issued requirements to secure an SSPA status of Green (compliant) before engagements can begin.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "If Customer does not approve of a new Subprocessor for Software, and Customer cannot reasonably avoid use of the Subprocessor by restricting Microsoft from processing data as set forth in the documentation or this DPA, then Customer may terminate any license for the affected software product without penalty by providing, before the end of the relevant notice period, written notice of termination.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e7a7893e-eff8-5976-a287-0523aa039b3b",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Failure to enforce any provision of this Agreement will not constitute a waiver.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "86cb2bbc-4e55-5293-999f-c47c2959cc53",
+    "document_title": "SupplierComm Refresh July 2024 WebVersion",
+    "claim_text": "Non-Compliance with these requirements may affect your ability to do business with Microsoft.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "334375cc-ef21-5b3e-81c3-34c5f95cea48",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "Before you begin You must be at least a Billing Administrator to do the steps described in this article.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "You can't add a PO number to an existing invoice.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  }
+]
