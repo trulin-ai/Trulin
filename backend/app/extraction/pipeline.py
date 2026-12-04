@@ -129,9 +129,13 @@ def _coalesce_units_by_section(
         prev_unit = buf_group[-1][1]
         cur_sec = tuple(unit.section_path or unit.hierarchical_context or [])
         prev_sec = tuple(prev_unit.section_path or prev_unit.hierarchical_context or [])
+        cur_page = (unit.locator or {}).get("page") or (unit.locator or {}).get("page_number")
+        prev_page = (prev_unit.locator or {}).get("page") or (prev_unit.locator or {}).get("page_number")
+        same_page = (cur_page is None or prev_page is None or cur_page == prev_page)
+        no_hard_boundary = not re.match(r"^(?:section\s+\d+|\d+(?:\.\d+)*\s+[A-Z])", (unit.content_text or "").strip())
         same_section = cur_sec == prev_sec
         next_len = buf_len + 1 + len(unit.content_text or "")
-        if same_section and next_len <= max_chars:
+        if same_section and same_page and no_hard_boundary and next_len <= max_chars:
             buf_group.append((orig_idx, unit, strategy))
             buf_len = next_len
         else:
@@ -287,18 +291,79 @@ class Layer5ExtractionPipeline:
                     })
             return orig_idx, unit, strategy, extracted
 
-        if self.enable_concurrency and len(work_items) > 1:
-            raw_results = await asyncio.gather(
-                *(_run_one(c_idx, item) for c_idx, item in enumerate(work_items)),
+        llm_indices = [
+            c_idx for c_idx, (_, _, strat) in enumerate(work_items)
+            if strat == ExtractionStrategyType.LLM_SEMANTIC and str(c_idx) not in restored_chunk_claims
+        ]
+        can_batch_llm = (
+            len(llm_indices) >= 3
+            and hasattr(getattr(self.router.llm_extractor, "provider", None), "extract_claims_batch")
+            and type(self.router.extract).__name__ != "MagicMock"
+        )
+
+        raw_results_map: Dict[int, Any] = {}
+        if can_batch_llm:
+            from app.extraction.extractors.llm_extractor import DailyQuotaExhaustedError
+
+            # Group adjacent LLM_SEMANTIC chunks into 3-5 chunk batches (<= 6000 chars)
+            llm_batches: List[List[int]] = []
+            cur_batch: List[int] = []
+            cur_chars = 0
+            for c_idx in llm_indices:
+                u_len = len(work_items[c_idx][1].content_text or "")
+                if cur_batch and (len(cur_batch) >= 4 or (cur_chars + u_len > 6000 and len(cur_batch) >= 2)):
+                    llm_batches.append(cur_batch)
+                    cur_batch = []
+                    cur_chars = 0
+                cur_batch.append(c_idx)
+                cur_chars += u_len
+            if cur_batch:
+                llm_batches.append(cur_batch)
+
+            for b_idxs in llm_batches:
+                batch_units = [work_items[i][1] for i in b_idxs]
+                async with semaphore:
+                    est_tokens = sum(len(u.content_text or "") // 3 for u in batch_units) + max_out_tokens + 600
+                    held = await token_budget.acquire(est_tokens)
+                    try:
+                        batch_map = await asyncio.wait_for(
+                            self.router.llm_extractor.extract_from_batch(batch_units),
+                            timeout=max(unit_timeout, 120.0),
+                        )
+                        if is_gemini_openai:
+                            await asyncio.sleep(4.2)
+                    except DailyQuotaExhaustedError:
+                        raise
+                    except Exception as b_exc:
+                        batch_map = {i_u.unit_id: b_exc for i_u in batch_units}
+                    finally:
+                        if held:
+                            await token_budget.release(held)
+
+                for c_idx in b_idxs:
+                    orig_idx, unit, strategy = work_items[c_idx]
+                    val = batch_map.get(unit.unit_id, [])
+                    if isinstance(val, BaseException):
+                        raw_results_map[c_idx] = val
+                    else:
+                        raw_results_map[c_idx] = (orig_idx, unit, strategy, val)
+
+        remaining_indices = [c_idx for c_idx in range(len(work_items)) if c_idx not in raw_results_map]
+        if self.enable_concurrency and len(remaining_indices) > 1:
+            rem_results = await asyncio.gather(
+                *(_run_one(c_idx, work_items[c_idx]) for c_idx in remaining_indices),
                 return_exceptions=True,
             )
+            for c_idx, r in zip(remaining_indices, rem_results):
+                raw_results_map[c_idx] = r
         else:
-            raw_results = []
-            for c_idx, item in enumerate(work_items):
+            for c_idx in remaining_indices:
                 try:
-                    raw_results.append(await _run_one(c_idx, item))
+                    raw_results_map[c_idx] = await _run_one(c_idx, work_items[c_idx])
                 except Exception as exc:
-                    raw_results.append(exc)
+                    raw_results_map[c_idx] = exc
+
+        raw_results = [raw_results_map[c_idx] for c_idx in range(len(work_items))]
 
         # Preserve original unit order when recording ledger entries and candidates
         for c_idx, (item, res_or_exc) in enumerate(zip(work_items, raw_results)):

@@ -60,6 +60,35 @@ class CandidateDiscoveryEngine:
             )
         )
 
+    @staticmethod
+    def _is_non_operative_boilerplate(text: str) -> str | None:
+        """Fast pre-filter for navigation, dates/version history, CTA text, and short non-policy fragments."""
+        s = (text or "").strip()
+        if not s:
+            return "Empty text unit."
+        low = s.lower()
+        words = s.split()
+        # Navigation / breadcrumbs / accordions
+        if (
+            low.startswith(("back to ", "skip to main content", "expand all", "previous versions of "))
+            or (low.count("http") >= 3 and len(words) < 55)
+            or (low.count("(/terms/") >= 2 and len(words) < 80)
+        ):
+            return "Early triage: navigation, version-history links, or accordion boilerplate."
+        # Standalone dates / metadata timestamps
+        if len(words) <= 12 and re.match(
+            r"^(?:last\s+(?:modified|updated)|effective\s+date|published\s+on|version\s+\d)\b",
+            low,
+        ):
+            return "Early triage: standalone date or version metadata."
+        # Pure CTA text
+        if len(words) <= 12 and re.search(
+            r"\b(?:contact\s+sales|start\s+free\s+trial|get\s+started|sign\s+in|learn\s+more|read\s+more)\b",
+            low,
+        ):
+            return "Early triage: CTA button or link text."
+        return None
+
     @classmethod
     def is_candidate(cls, unit: ParsedEvidenceUnit) -> Tuple[bool, ExtractionStrategyType, str]:
         """
@@ -69,6 +98,14 @@ class CandidateDiscoveryEngine:
         b_type = unit.block_type
         text = unit.content_text or ""
         s_data = unit.structured_data or {}
+
+        # Early triage for non-structured prose/list units
+        if b_type in ("paragraph", "clause", "list_item"):
+            skip_reason = cls._is_non_operative_boilerplate(text)
+            if skip_reason and not cls.MODAL_PATTERN.search(text) and not cls._is_policy_relevant_descriptive_prose(text):
+                return False, ExtractionStrategyType.LLM_SEMANTIC, skip_reason
+            if len(text.strip()) < 30 and not cls.MODAL_PATTERN.search(text) and not cls.THRESHOLD_PATTERN.search(text):
+                return False, ExtractionStrategyType.LLM_SEMANTIC, "Early triage: short non-policy fragment."
 
         # 1. Structured Database & BSON Records -> Deterministic Schema Extraction
         if b_type in ("database_record", "record_row", "structured_record"):

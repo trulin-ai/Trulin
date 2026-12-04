@@ -372,3 +372,141 @@ def test_evidence_locator_controlled_normalization_and_fuzzy_matching():
         "Enterprise charges $500 USD per seat annually for Workspace Enterprise Plus.", src
     )
     assert ok_bad is False and mode_bad == "unmatched"
+
+
+@pytest.mark.asyncio
+async def test_llm_extractor_batch_traceability_and_chunk_cache():
+    from app.extraction.extractors.llm_extractor import _CHUNK_EXTRACTION_CACHE
+
+    _CHUNK_EXTRACTION_CACHE.clear()
+    provider = MagicMock()
+
+    async def fake_batch(document_title, chunks):
+        assert len(chunks) == 3
+        return {
+            c["chunk_id"]: SimpleNamespace(
+                extraction_model="gemini-3.5-flash-lite",
+                claims=[
+                    SimpleNamespace(
+                        claim_text=f"Google must comply with {c['chunk_id']} terms.",
+                        subject="Google",
+                        predicate="must_comply_with",
+                        object=f"{c['chunk_id']} terms",
+                        claim_type="policy",
+                        modality="OBLIGATION",
+                        evidence_text_span=c["content"],
+                    )
+                ],
+            )
+            for c in chunks
+        }
+
+    provider.model = "gemini-3.5-flash-lite"
+    provider.extract_claims_batch = AsyncMock(side_effect=fake_batch)
+    extractor = LLMSemanticExtractor(provider=provider)
+
+    u1 = ParsedEvidenceUnit(
+        unit_id="u_b1",
+        envelope_id=uuid.uuid4(),
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Google must protect Customer Data under Section 1.",
+        content_hash="hb1",
+        content_role=ContentRole.POLICY_RULE,
+    )
+    u2 = ParsedEvidenceUnit(
+        unit_id="u_b2",
+        envelope_id=u1.envelope_id,
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Google may terminate Pre-GA Offerings with written notice.",
+        content_hash="hb2",
+        content_role=ContentRole.POLICY_RULE,
+    )
+    u3 = ParsedEvidenceUnit(
+        unit_id="u_b3",
+        envelope_id=u1.envelope_id,
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Customer must not use Services for High Risk Activities.",
+        content_hash="hb3",
+        content_role=ContentRole.POLICY_RULE,
+    )
+
+    out1 = await extractor.extract_from_batch([u1, u2, u3])
+    assert provider.extract_claims_batch.await_count == 1
+    assert out1["u_b1"][0].unit_id == "u_b1"
+    assert out1["u_b2"][0].unit_id == "u_b2"
+    assert out1["u_b3"][0].unit_id == "u_b3"
+    assert extractor.telemetry["batch_calls"] == 1
+
+    # Second call with identical text should hit chunk-hash cache (0 extra LLM calls)
+    out2 = await extractor.extract_from_batch([u1, u2, u3])
+    assert provider.extract_claims_batch.await_count == 1
+    assert extractor.telemetry["cache_hits"] == 3
+    assert len(out2["u_b1"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_llm_extractor_batch_malformed_json_isolates_failure():
+    from app.extraction.extractors.llm_extractor import _CHUNK_EXTRACTION_CACHE
+
+    _CHUNK_EXTRACTION_CACHE.clear()
+    provider = MagicMock()
+    provider.model = "gemini-3.5-flash-lite"
+    provider.extract_claims_batch = AsyncMock(side_effect=ValueError("Malformed batch JSON"))
+    extractor = LLMSemanticExtractor(provider=provider)
+
+    u1 = ParsedEvidenceUnit(
+        unit_id="u_m1",
+        envelope_id=uuid.uuid4(),
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Customer must notify Google within 30 days of any unauthorized use.",
+        content_hash="hm1",
+        content_role=ContentRole.POLICY_RULE,
+    )
+    out = await extractor.extract_from_batch([u1])
+    assert extractor.telemetry["fallback_events"] == 1
+    assert all(c.is_ambiguous and c.review_reason == "llm_fallback" for c in out["u_m1"])
+
+
+def test_candidate_discovery_early_triage_skips_boilerplate_and_keeps_policy():
+    env_id = uuid.uuid4()
+    nav = ParsedEvidenceUnit(
+        unit_id="u_nav",
+        envelope_id=env_id,
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Back to Google Cloud Terms Directory",
+        content_hash="hnav",
+        content_role=ContentRole.INTRODUCTORY_CONTEXT,
+    )
+    ok_nav, _, reason_nav = CandidateDiscoveryEngine.is_candidate(nav)
+    assert ok_nav is False
+    assert "triage" in reason_nav.lower()
+
+    cta = ParsedEvidenceUnit(
+        unit_id="u_cta",
+        envelope_id=env_id,
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Contact sales Start Free Trial",
+        content_hash="hcta",
+        content_role=ContentRole.NON_RULE_CONTEXT,
+    )
+    ok_cta, _, _ = CandidateDiscoveryEngine.is_candidate(cta)
+    assert ok_cta is False
+
+    pol = ParsedEvidenceUnit(
+        unit_id="u_pol",
+        envelope_id=env_id,
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Google must not use Customer Data to train generative AI models without prior permission.",
+        content_hash="hpol",
+        content_role=ContentRole.POLICY_RULE,
+    )
+    ok_pol, strat_pol, _ = CandidateDiscoveryEngine.is_candidate(pol)
+    assert ok_pol is True
+    assert strat_pol == ExtractionStrategyType.LLM_SEMANTIC
