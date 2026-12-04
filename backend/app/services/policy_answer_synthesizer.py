@@ -918,6 +918,113 @@ class PolicyAnswerSynthesizer:
         return reason, msg
 
     @classmethod
+    def _check_specific_fact_grounding(
+        cls, query: str, citations: List[dict[str, Any]]
+    ) -> Optional[Tuple[str, str]]:
+        """
+        General specific-fact grounding gate for:
+          1. Exact price / fee
+          2. SLA / uptime percentage
+          3. Data-center location / physical street address
+          4. Future product / release date
+          5. Numerical security-control value
+        """
+        pricing_gap = cls._check_exact_pricing_grounding(query, citations)
+        if pricing_gap is not None:
+            return pricing_gap
+
+        q_lower = (query or "").lower()
+
+        # 2. SLA / uptime percentage
+        if re.search(r"\b(?:sla|uptime|service\s+level)\b", q_lower) and re.search(
+            r"\b(?:percentage|percent|threshold|credit|exact|monthly|annual)\b|%", q_lower
+        ):
+            pct_re = re.compile(r"\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\s*percent\b", re.IGNORECASE)
+            sla_re = re.compile(r"\b(?:sla|uptime|availability|service\s+level)\b", re.IGNORECASE)
+            req_monthly = bool(re.search(r"\bmonthly\b", q_lower))
+            req_annual = bool(re.search(r"\bannual(?:ly)?|yearly\b", q_lower))
+            req_ws = "google workspace" in q_lower
+            any_sla_pct = False
+            any_prod = False
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+                has_prod = ("google workspace" in ctext or "workspace" in ctext) if req_ws else True
+                has_pct = bool(pct_re.search(ctext) and sla_re.search(ctext))
+                has_period = (
+                    ("monthly" in ctext or "per month" in ctext) if req_monthly else True
+                ) and (
+                    ("annual" in ctext or "per year" in ctext or "yearly" in ctext) if req_annual else True
+                )
+                if has_prod:
+                    any_prod = True
+                if has_pct:
+                    any_sla_pct = True
+                if has_prod and has_pct and has_period:
+                    return None
+            reason = "missing_product_match" if (req_ws and not any_prod) else ("missing_measurement_period" if any_sla_pct else "missing_exact_value")
+            logger.warning("Specific-fact abstention triggered (%s) for query=%r", reason, query)
+            return reason, "The available sources do not state the exact SLA uptime percentage or credit threshold for this service."
+
+        # 3. Data-center location / physical street address
+        if re.search(
+            r"\b(?:street\s+address|physical\s+address|exact\s+(?:address|location)|"
+            r"data\s+center\s+(?:address|location)|tier[- ]?[1-4]\s+data\s+center)\b",
+            q_lower,
+        ):
+            loc_candidates = re.findall(
+                r"\b(?:frankfurt|london|tokyo|singapore|dublin|virginia|oregon|iowa|belgium|netherlands|zurich|sydney|mumbai|seoul)\b",
+                q_lower,
+            )
+            addr_re = re.compile(r"\b(?:street|ave|avenue|road|rd|blvd|boulevard|suite|postal|zip|\d{3,5}\s+[a-z]+)\b", re.IGNORECASE)
+            any_loc = False
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+                has_loc = all(loc in ctext for loc in loc_candidates) if loc_candidates else True
+                has_addr = bool(addr_re.search(ctext)) if "address" in q_lower else ("data center" in ctext or "region" in ctext)
+                if has_loc:
+                    any_loc = True
+                if has_loc and has_addr:
+                    return None
+            reason = "missing_location_match" if (loc_candidates and not any_loc) else "missing_exact_value"
+            logger.warning("Specific-fact abstention triggered (%s) for query=%r", reason, query)
+            return reason, "The available sources do not state the exact data-center street address or physical facility location requested."
+
+        # 4. Future product / unreleased release date
+        if re.search(
+            r"\bwhen\s+will\b.*\b(?:release|launch|ship|announce|available|ga)\b"
+            r"|\b(?:release\s+date|launch\s+date|upcoming\s+(?:release|version|edition)|roadmap)\b",
+            q_lower,
+        ):
+            m_prod = re.search(r"\b(gemini\s+\d+(?:\.\d+)?(?:\s+\w+){0,3}|workspace\s+\w+\s+edition)\b", q_lower)
+            prod_phrase = m_prod.group(1) if m_prod else None
+            rel_re = re.compile(r"\b(?:release[ds]?|launch(?:ed|es)?|available|roadmap|q[1-4]\s+20\d{2}|20\d{2})\b", re.IGNORECASE)
+            any_prod = False
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+                has_prod = (prod_phrase in ctext) if prod_phrase else True
+                has_rel = bool(rel_re.search(ctext))
+                if has_prod:
+                    any_prod = True
+                if has_prod and has_rel:
+                    return None
+            reason = "unsupported_future_product" if (prod_phrase and not any_prod) else "missing_release_status"
+            logger.warning("Specific-fact abstention triggered (%s) for query=%r", reason, query)
+            return reason, "The available sources do not contain an official release date or availability statement for that product or feature."
+
+        # 5. Numerical security-control value
+        if re.search(r"\b(?:maximum|minimum|exact)\b.*\b(?:rsa|aes|key\s+(?:size|length|bit)|bits?|encryption|tls)\b", q_lower):
+            num_re = re.compile(r"\b\d+(?:\.\d+)?\s*(?:bits?|bytes?|bit)?\b", re.IGNORECASE)
+            sec_re = re.compile(r"\b(?:rsa|aes|tls|key|encryption|cipher)\b", re.IGNORECASE)
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')}".lower()
+                if sec_re.search(ctext) and re.search(r"\b\d{2,4}\b", ctext):
+                    return None
+            logger.warning("Specific-fact abstention triggered (missing_exact_value) for query=%r", query)
+            return "missing_exact_value", "The available sources do not state the exact numerical security-control value requested."
+
+        return None
+
+    @classmethod
     def synthesize_structured(
         cls,
         query: str,
@@ -1220,7 +1327,7 @@ class PolicyAnswerSynthesizer:
                     unanswered_parts=plan.unanswered_parts,
                 )
 
-            pricing_gap = cls._check_exact_pricing_grounding(query, citations)
+            pricing_gap = cls._check_specific_fact_grounding(query, citations)
             if pricing_gap is not None:
                 p_reason, p_msg = pricing_gap
                 return PolicyAnswerContract(

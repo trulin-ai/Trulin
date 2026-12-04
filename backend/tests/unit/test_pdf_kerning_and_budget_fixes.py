@@ -510,3 +510,96 @@ def test_candidate_discovery_early_triage_skips_boilerplate_and_keeps_policy():
     ok_pol, strat_pol, _ = CandidateDiscoveryEngine.is_candidate(pol)
     assert ok_pol is True
     assert strat_pol == ExtractionStrategyType.LLM_SEMANTIC
+
+
+@pytest.mark.parametrize(
+    "query,cits,expected_reason",
+    [
+        (
+            "What is the exact monthly uptime SLA percentage credit threshold for Google Workspace Core Services?",
+            [{
+                "claim_id": "s1",
+                "claim_text": "Google's total liability arising out of or relating to these terms is limited to US $500 or 125% of the fees paid.",
+                "evidence": "Google's total liability arising out of or relating to these terms is limited to US $500 or 125% of the fees paid.",
+                "source_title": "Google Terms of Service",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_product_match",
+        ),
+        (
+            "What is the exact monthly uptime SLA percentage credit threshold for Google Workspace Core Services?",
+            [{
+                "claim_id": "s2",
+                "claim_text": "Google Workspace Core Services are governed by the Google Workspace Specific Terms and acceptable use policies.",
+                "evidence": "Google Workspace Core Services are governed by the Google Workspace Specific Terms and acceptable use policies.",
+                "source_title": "Google Workspace – Specific Terms",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_exact_value",
+        ),
+        (
+            "What is the exact street address of Google's Frankfurt Tier-4 data center?",
+            [{
+                "claim_id": "d1",
+                "claim_text": "Google will provide appropriate transparency and control over the use of Customer Data.",
+                "evidence": "Google will provide appropriate transparency and control over the use of Customer Data.",
+                "source_title": "AI Principles",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_location_match",
+        ),
+        (
+            "When will Google release Gemini 5 Ultra Enterprise Workspace edition?",
+            [{
+                "claim_id": "f1",
+                "claim_text": "Google may suspend or terminate a user's access to services if the user materially breaches terms.",
+                "evidence": "Google may suspend or terminate a user's access to services if the user materially breaches terms.",
+                "source_title": "Google Terms of Service",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "unsupported_future_product",
+        ),
+        (
+            "What is the exact maximum RSA key bit length mandated by Google Cloud for customer-managed encryption keys?",
+            [{
+                "claim_id": "n1",
+                "claim_text": "Google Cloud must encrypt Customer Data at rest using industry-standard encryption algorithms and managed keys.",
+                "evidence": "Google Cloud must encrypt Customer Data at rest using industry-standard encryption algorithms and managed keys.",
+                "source_title": "Google Cloud Security",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_exact_value",
+        ),
+    ],
+)
+def test_specific_fact_grounding_abstains_on_unsupported_sla_location_future_and_security(query, cits, expected_reason):
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    contract = PolicyAnswerSynthesizer.synthesize_structured(query=query, citations=cits)
+    assert contract.status == "ABSTAINED"
+    assert contract.verification_status == "NO_VERIFIED_RULE"
+    assert contract.relevance.abstention_reason == expected_reason
+
+
+def test_specific_fact_grounding_answers_when_sla_percentage_explicit():
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    q = "What is the exact monthly uptime SLA percentage credit threshold for Google Workspace Core Services?"
+    cits = [
+        {
+            "claim_id": "s_ok",
+            "claim_text": "Google Workspace Core Services provide a 99.9% monthly uptime SLA percentage commitment with service credits below 99.9%.",
+            "evidence": "Google Workspace Core Services provide a 99.9% monthly uptime SLA percentage commitment with service credits below 99.9%.",
+            "source_title": "Google Workspace SLA",
+            "trust_score": 0.95,
+            "is_canonical": True,
+        }
+    ]
+    contract = PolicyAnswerSynthesizer.synthesize_structured(query=q, citations=cits)
+    assert contract.status != "ABSTAINED"
+    assert "99.9%" in contract.bottom_line_answer
