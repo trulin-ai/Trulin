@@ -312,8 +312,13 @@ class SharedGovernanceGateEngine:
                     reasons.append("Evidence grounding failure: Evidence span contains no lexical tokens.")
                     codes.append(GateFailureCode.ERR_EVIDENCE_MISSING.value)
                 else:
-                    pat = r"\s+".join([re.escape(t) for t in ev_tokens])
-                    if not re.search(pat, req.document_text, re.IGNORECASE) and not re.search(pat, doc_clean, re.IGNORECASE):
+                    from app.services.evidence_locator_service import EvidenceLocatorService
+
+                    matched, _, _, _, _ = EvidenceLocatorService.match_evidence_in_text(
+                        quote=evidence_str,
+                        source_content=req.document_text,
+                    )
+                    if not matched:
                         res.evidence_grounding = False
                         reasons.append(f"Evidence grounding failure: Asserted span '{evidence_str[:60]}' not found in source document text.")
                         codes.append(GateFailureCode.ERR_EVIDENCE_FABRICATED.value)

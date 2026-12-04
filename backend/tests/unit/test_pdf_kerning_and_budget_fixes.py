@@ -346,3 +346,29 @@ async def test_pipeline_paces_gemini_15_rpm_and_respects_sequential_concurrency(
     assert res.ledger_summary["concurrency_used"] == 1
     gemini_sleeps = [c.args[0] for c in sleep_mock.await_args_list if c.args and c.args[0] == 4.2]
     assert len(gemini_sleeps) == 2
+
+
+def test_evidence_locator_controlled_normalization_and_fuzzy_matching():
+    from app.services.evidence_locator_service import EvidenceLocatorService
+
+    src = "We will not use Customer Data to train generative AI models without prior written permission."
+
+    ok_exact, mode_exact, _, _, _ = EvidenceLocatorService.match_evidence_in_text(
+        "We will not use Customer Data to train generative AI models", src
+    )
+    assert ok_exact is True and mode_exact == "exact"
+
+    ok_norm, mode_norm, _, _, _ = EvidenceLocatorService.match_evidence_in_text(
+        "Enterprise will not use Customer Data to train generative AI models without prior written permission", src
+    )
+    assert ok_norm is True and mode_norm == "normalized"
+
+    ok_sem, mode_sem, score_sem, _, _ = EvidenceLocatorService.match_evidence_in_text(
+        "Google must not use Customer Data for training generative AI models without permission.", src
+    )
+    assert ok_sem is True and mode_sem == "semantic_verified" and score_sem >= 0.65
+
+    ok_bad, mode_bad, _, _, _ = EvidenceLocatorService.match_evidence_in_text(
+        "Enterprise charges $500 USD per seat annually for Workspace Enterprise Plus.", src
+    )
+    assert ok_bad is False and mode_bad == "unmatched"

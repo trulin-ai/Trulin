@@ -511,8 +511,8 @@ class MeaningEvaluator:
                 for w in subj_words
             )
             is_pronoun_grounded = bool(
-                {'you', 'your', 'we', 'our', 'us', 'company', 'agreement'}.intersection(ev_words)
-                and any(w in {'customer', 'customers', 'admin', 'admins', 'vendor', 'microsoft', 'supplier', 'parties', 'employer', 'employee'} for w in subj_words)
+                {'you', 'your', 'we', 'our', 'us', 'company', 'agreement', 'enterprise', 'organization', 'google'}.intersection(ev_words)
+                and any(w in {'customer', 'customers', 'admin', 'admins', 'vendor', 'microsoft', 'google', 'enterprise', 'organization', 'provider', 'company', 'supplier', 'parties', 'employer', 'employee'} for w in subj_words)
             )
             is_doc_meta_subj = any(w in {'policy', 'governance', 'document'} for w in subj_words) and ('policy' in ev_lower or 'guideline' in ev_lower or 'policy' in loc_headings)
             if not matched_subj and not is_doc_meta_subj and not is_pronoun_grounded:

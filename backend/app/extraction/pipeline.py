@@ -330,9 +330,21 @@ class Layer5ExtractionPipeline:
 
                 claim.verification_plugin = plugin_name
                 claim.verification_details = details
+                sv = dict(claim.structured_values or {})
+                ev_match = (details or {}).get("evidence_match")
+                if ev_match:
+                    sv["evidence_match"] = ev_match
+                    sv["evidence_match_score"] = (details or {}).get("match_score")
+                if (details or {}).get("raw_evidence"):
+                    sv["raw_evidence"] = details["raw_evidence"]
+                claim.structured_values = sv
 
                 if is_valid:
                     claim.status = "verified"
+                    if ev_match == "semantic_verified" and float((details or {}).get("match_score", 1.0)) < 0.85:
+                        claim.is_ambiguous = True
+                        claim.ambiguity_reason = claim.ambiguity_reason or "SEMANTIC_EVIDENCE_MATCH"
+                        claim.review_reason = claim.review_reason or "semantic_evidence_match"
                     claims_verified_count += 1
                 else:
                     claim.status = "rejected"

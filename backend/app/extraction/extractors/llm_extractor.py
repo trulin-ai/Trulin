@@ -204,7 +204,11 @@ class LLMSemanticExtractor:
                             is_canonical=claim_canon,
                             extraction_strategy=ExtractionStrategyType.LLM_SEMANTIC,
                             locator=unit.locator,
-                            structured_values={"llm_extracted": True, "model": extraction_result.extraction_model},
+                            structured_values={
+                                "llm_extracted": True,
+                                "model": extraction_result.extraction_model,
+                                "raw_evidence": getattr(c, "evidence_text_span", None),
+                            },
                             confidence=0.94,
                         )
                         claims.append(cand)
