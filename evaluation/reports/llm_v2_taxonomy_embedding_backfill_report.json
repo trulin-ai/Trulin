@@ -1,0 +1,28 @@
+{
+  "generated_at": "2026-12-03T05:15:10.582130+00:00",
+  "corpus_version": "microsoft_llm_v2_taxonomy",
+  "organization_id": "e7a10000-0000-4000-8000-000000000020",
+  "provider": "OpenAIProvider",
+  "embedding_model": "text-embedding-3-small",
+  "embedding_source": "unknown",
+  "expected_dim": 1536,
+  "newly_embedded": 4,
+  "failed": 0,
+  "verification": {
+    "total_eligible": 375,
+    "embedded": 375,
+    "missing": 0,
+    "model_dim_breakdown": [
+      {
+        "model": "nomic-embed-text",
+        "dim": 1536,
+        "count": 347
+      },
+      {
+        "model": "text-embedding-3-small",
+        "dim": 1536,
+        "count": 28
+      }
+    ]
+  }
+}

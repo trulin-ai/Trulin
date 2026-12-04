@@ -767,15 +767,12 @@ class TableCellCoverageAuditor:
         reconciled = list(claims)
         for col_name in missing_cols:
             cell_val = str(cols.get(col_name, "")).strip()
-            # If the cell is explicitly empty/dash, emit a typed empty cell record
+            # Suppress empty/not-applicable table cells instead of emitting noisy unmapped-cell claims
             if cell_val in ("", "-", "—", "N/A", "n/a", "None", "none", "nil"):
-                disposition = "EMPTY_OR_NOT_APPLICABLE"
-                ambig_reason = "CELL_EXPLICITLY_EMPTY"
-                is_canonical = False
-            else:
-                disposition = "REVIEW"
-                ambig_reason = "CELL_DROPPED_WITHOUT_DISPOSITION"
-                is_canonical = False
+                continue
+            disposition = "REVIEW"
+            ambig_reason = "CELL_DROPPED_WITHOUT_DISPOSITION"
+            is_canonical = False
 
             review_claim = CandidateClaim.create(
                 envelope_id=unit.envelope_id,

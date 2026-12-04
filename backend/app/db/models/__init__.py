@@ -13,6 +13,7 @@ from app.db.models.decision_evaluation import DecisionEvaluation
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
+from app.db.models.ingestion_job import IngestionJob
 from app.db.models.human_review import HumanReview
 from app.db.models.organization import Organization
 from app.db.models.organization_invite import OrganizationInvite
@@ -31,6 +32,7 @@ __all__ = [
     "Document",
     "DocumentVersion",
     "Folder",
+    "IngestionJob",
     "Claim",
     "ClaimEvidence",
     "ClaimValidity",

@@ -15,6 +15,35 @@ from app.llm.schemas import (
 
 logger = logging.getLogger(__name__)
 
+PROVIDER_TELEMETRY: dict[str, int] = {
+    "calls": 0,
+    "provider_402": 0,
+    "timeout": 0,
+    "rate_limit": 0,
+    "truncated": 0,
+    "fallback": 0,
+}
+
+
+def get_provider_telemetry() -> dict[str, int]:
+    return dict(PROVIDER_TELEMETRY)
+
+
+def reset_provider_telemetry() -> None:
+    for k in PROVIDER_TELEMETRY:
+        PROVIDER_TELEMETRY[k] = 0
+
+
+def _record_provider_error(exc: Exception) -> None:
+    msg = str(exc).lower()
+    if "402" in msg or "in_flight_budget" in msg or "credits" in msg:
+        PROVIDER_TELEMETRY["provider_402"] += 1
+    elif "429" in msg or "rate" in msg:
+        PROVIDER_TELEMETRY["rate_limit"] += 1
+    elif "timeout" in msg or "timed out" in msg:
+        PROVIDER_TELEMETRY["timeout"] += 1
+    PROVIDER_TELEMETRY["fallback"] += 1
+
 
 class LLMClaimExtractionOutput(BaseModel):
     claims: list[ExtractedClaim]
@@ -107,6 +136,9 @@ class OpenAIProvider(BaseLLMProvider):
                 '"numeric_value": 14.0, "numeric_unit": "days", "scope": "...", "confidence": 0.95, '
                 '"evidence_text_span": "exact verbatim substring"}]}'
             )
+            from app.core.config import settings
+            max_toks = int(getattr(settings, "llm_extraction_max_tokens", 2048))
+            PROVIDER_TELEMETRY["calls"] += 1
             response = await self.client.chat.completions.create(
                 model=self.model,
                 messages=[
@@ -115,7 +147,12 @@ class OpenAIProvider(BaseLLMProvider):
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.0,
+                max_tokens=max_toks,
             )
+            finish_reason = getattr(response.choices[0], "finish_reason", None)
+            if finish_reason == "length":
+                PROVIDER_TELEMETRY["truncated"] += 1
+                raise ValueError("TRUNCATED_EXTRACTION: response reached max_tokens limit")
             content = response.choices[0].message.content or "{}"
             data = json.loads(content)
             raw_claims = data.get("claims", [])
@@ -131,6 +168,19 @@ class OpenAIProvider(BaseLLMProvider):
                 extraction_method="openai_json_mode",
             )
         except Exception as json_err:
+            err_low = str(json_err).lower()
+            if (
+                "TRUNCATED_EXTRACTION" in str(json_err)
+                or "402" in err_low
+                or "in_flight_budget_exhausted" in err_low
+                or "exceed your available credits" in err_low
+                or "429" in err_low
+                or "rate limit" in err_low
+                or "timeout" in err_low
+            ):
+                _record_provider_error(json_err)
+                raise
+            _record_provider_error(json_err)
             logger.warning("JSON mode extraction failed (%s); falling back to rule extractor", json_err)
             from app.llm.mock_provider import MockLLMProvider
             return await MockLLMProvider().extract_claims(document_title, section_title, section_content)
@@ -223,6 +273,7 @@ class OpenAIProvider(BaseLLMProvider):
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.0,
+                max_tokens=512,
             )
             content = response.choices[0].message.content or "{}"
             data = json.loads(content)

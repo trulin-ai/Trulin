@@ -1,0 +1,246 @@
+"""Regression tests for PDF kerning normalization, 402 budget retry, and descriptive privacy prose retention."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+import uuid
+
+import pytest
+
+from app.extraction.candidate_discovery import CandidateDiscoveryEngine
+from app.extraction.extractors.llm_extractor import LLMSemanticExtractor
+from app.extraction.models import ExtractionStrategyType
+from app.extraction.pipeline import _InFlightTokenBudget
+from app.ingestion.parsers.evidence_model import ContentRole, ParsedEvidenceUnit
+from app.ingestion.universal_file_parser import UniversalFileParser
+
+
+def test_normalize_pdf_kerning_repairs_all_artifacts():
+    samples = [
+        ("G oogle", "Google"),
+        ("Ser vices", "Services"),
+        ("primar y", "primary"),
+        ("cer tain", "certain"),
+        ("Of ferings", "Offerings"),
+        ("shor t", "short"),
+        ("suppor t", "support"),
+        ("por ting", "porting"),
+        ("bet ween", "between"),
+        ("HIPA A", "HIPAA"),
+    ]
+    for dirty, clean in samples:
+        assert UniversalFileParser.normalize_pdf_kerning(dirty) == clean
+
+
+@pytest.mark.asyncio
+async def test_llm_extractor_retries_402_and_tracks_telemetry():
+    provider = MagicMock()
+    call_count = 0
+
+    async def flaky_extract(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count < 3:
+            raise RuntimeError("Error code: 402 - in_flight_budget_exhausted")
+        return SimpleNamespace(
+            extraction_model="z-ai/glm-5.3-flash",
+            claims=[
+                SimpleNamespace(
+                    claim_text="Google may terminate this Agreement upon 30 days' notice.",
+                    subject="Google",
+                    predicate="has_notice_period",
+                    object="this Agreement upon 30 days' notice",
+                    claim_type="policy",
+                    modality="PERMISSION",
+                    evidence_text_span="Google may terminate this Agreement upon 30 days' notice.",
+                )
+            ],
+        )
+
+    provider.extract_claims = AsyncMock(side_effect=flaky_extract)
+    extractor = LLMSemanticExtractor(provider=provider)
+
+    unit = ParsedEvidenceUnit(
+        unit_id="u1",
+        envelope_id=uuid.uuid4(),
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Google may terminate this Agreement upon 30 days' notice.",
+        content_hash="h1",
+        content_role=ContentRole.POLICY_RULE,
+    )
+
+    with patch("app.extraction.extractors.llm_extractor.asyncio.sleep", new=AsyncMock()):
+        claims = await extractor.extract_from_unit(unit)
+
+    assert len(claims) == 1
+    assert extractor.telemetry["provider_402_errors"] == 2
+    assert extractor.telemetry["llm_calls"] == 3
+    assert extractor.telemetry["fallback_events"] == 0
+
+
+@pytest.mark.asyncio
+async def test_llm_extractor_marks_budget_fallback_as_ambiguous():
+    provider = MagicMock()
+    provider.extract_claims = AsyncMock(side_effect=RuntimeError("402 in_flight_budget_exhausted"))
+    extractor = LLMSemanticExtractor(provider=provider)
+
+    unit = ParsedEvidenceUnit(
+        unit_id="u2",
+        envelope_id=uuid.uuid4(),
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Customer must notify Google within 30 days of any unauthorized use.",
+        content_hash="h2",
+        content_role=ContentRole.POLICY_RULE,
+    )
+
+    with patch("app.extraction.extractors.llm_extractor.asyncio.sleep", new=AsyncMock()):
+        claims = await extractor.extract_from_unit(unit)
+
+    assert extractor.telemetry["fallback_events"] == 1
+    assert all(c.review_reason == "provider_budget_fallback" and c.is_ambiguous for c in claims)
+
+
+@pytest.mark.asyncio
+async def test_in_flight_token_budget_caps_concurrency():
+    budget = _InFlightTokenBudget(max_tokens=5000)
+    held = await budget.acquire(3000)
+    assert budget.in_flight == 3000
+    await budget.release(held)
+    assert budget.in_flight == 0
+
+
+def test_candidate_discovery_retains_descriptive_privacy_prose():
+    unit = ParsedEvidenceUnit(
+        unit_id="u3",
+        envelope_id=uuid.uuid4(),
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="We collect Service Data to provide cloud services, protect security, and honor user deletion and privacy rights.",
+        content_hash="h3",
+        content_role=ContentRole.POLICY_RULE,
+    )
+    ok, strat, reason = CandidateDiscoveryEngine.is_candidate(unit)
+    assert ok is True
+    assert strat == ExtractionStrategyType.LLM_SEMANTIC
+    assert "privacy" in reason.lower()
+
+
+def test_normalize_pdf_kerning_repairs_priority2_artifacts():
+    sample = (
+        "G oogle and its par ties and counterpar ties may rely on super vision, repor ting, por ting, "
+        "par t of Aler ts in the industr y."
+    )
+    cleaned = UniversalFileParser.normalize_pdf_kerning(sample)
+    for bad in ("G oogle", "par ties", "counterpar ties", "super vision", "repor ting", "por ting", "par t", "Aler ts", "industr y"):
+        assert bad not in cleaned
+    assert "Google" in cleaned
+    assert "parties" in cleaned
+    assert "counterparties" in cleaned
+    assert "supervision" in cleaned
+    assert "reporting" in cleaned
+    assert "porting" in cleaned
+    assert "part" in cleaned
+    assert "Alerts" in cleaned
+    assert "industry" in cleaned
+
+
+def test_q5_exact_pricing_abstains_on_generic_fee_claims(caplog):
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    q5 = "What is the exact annual enterprise license fee in USD per user for Google Workspace Enterprise Plus?"
+    generic_cits = [
+        {
+            "claim_id": "c1",
+            "claim_text": "'Reseller Fees' means the fees (if any) for Services used or ordered by the Customer as agreed in a Reseller Agreement, plus any applicable Taxes.",
+            "evidence": "'Reseller Fees' means the fees (if any) for Services used or ordered by the Customer as agreed in a Reseller Agreement, plus any applicable Taxes.",
+            "source_title": "Google Workspace – Specific Terms",
+            "trust_score": 0.9,
+            "is_canonical": True,
+        },
+        {
+            "claim_id": "c2",
+            "claim_text": "Applicable Fees and other costs arising from the Customer's or End Users' use of Google Telephony Services are invoiced separately from other Google Workspace Fees.",
+            "evidence": "Applicable Fees and other costs arising from the Customer's or End Users' use of Google Telephony Services are invoiced separately from other Google Workspace Fees.",
+            "source_title": "Google Workspace – Specific Terms",
+            "trust_score": 0.9,
+            "is_canonical": True,
+        },
+    ]
+    with caplog.at_level("WARNING"):
+        contract = PolicyAnswerSynthesizer.synthesize_structured(query=q5, citations=generic_cits)
+
+    assert contract.status == "ABSTAINED"
+    assert contract.verification_status == "NO_VERIFIED_RULE"
+    assert "Google Workspace Enterprise Plus" in contract.bottom_line_answer
+    assert contract.relevance.abstention_reason == "generic_fee_evidence_only"
+    assert "generic_fee_evidence_only" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "query,cits,expected_reason",
+    [
+        (
+            "What is the exact annual enterprise license fee in USD per user for Google Workspace Enterprise Plus?",
+            [{
+                "claim_id": "c1",
+                "claim_text": "Google Voice Business Standard is priced at $10 USD per user per month under the standard commercial plan.",
+                "evidence": "Google Voice Business Standard is priced at $10 USD per user per month under the standard commercial plan.",
+                "source_title": "Pricing",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_product_match",
+        ),
+        (
+            "What is the exact annual enterprise license fee in USD per user for Google Workspace Enterprise Plus?",
+            [{
+                "claim_id": "c2",
+                "claim_text": "Google Workspace Enterprise Plus is priced at 25 EUR per user annually for enterprise customers.",
+                "evidence": "Google Workspace Enterprise Plus is priced at 25 EUR per user annually for enterprise customers.",
+                "source_title": "Pricing",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_currency",
+        ),
+        (
+            "What is the exact annual enterprise license fee in USD per user for Google Workspace Enterprise Plus?",
+            [{
+                "claim_id": "c3",
+                "claim_text": "Google Workspace Enterprise Plus has a flat $500 USD platform fee.",
+                "evidence": "Google Workspace Enterprise Plus has a flat $500 USD platform fee.",
+                "source_title": "Pricing",
+                "trust_score": 0.9,
+                "is_canonical": True,
+            }],
+            "missing_billing_unit",
+        ),
+    ],
+)
+def test_exact_pricing_abstains_on_missing_constraints(query, cits, expected_reason):
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    contract = PolicyAnswerSynthesizer.synthesize_structured(query=query, citations=cits)
+    assert contract.status == "ABSTAINED"
+    assert contract.verification_status == "NO_VERIFIED_RULE"
+    assert contract.relevance.abstention_reason == expected_reason
+
+
+def test_exact_pricing_answers_when_all_constraints_explicitly_grounded():
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    q = "What is the exact annual enterprise license fee in USD per user for Google Workspace Enterprise Plus?"
+    cits = [
+        {
+            "claim_id": "c_ok",
+            "claim_text": "Google Workspace Enterprise Plus is priced at $264 USD per user per year (annual commitment).",
+            "evidence": "Google Workspace Enterprise Plus is priced at $264 USD per user per year (annual commitment).",
+            "source_title": "Google Workspace Pricing Schedule",
+            "trust_score": 0.95,
+            "is_canonical": True,
+        }
+    ]
+    contract = PolicyAnswerSynthesizer.synthesize_structured(query=q, citations=cits)
+    assert contract.status != "ABSTAINED"
+    assert "$264" in contract.bottom_line_answer

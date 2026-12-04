@@ -106,6 +106,41 @@ def load_pinned_claims_index(corpus_dir: Path) -> Tuple[Dict[str, Dict[str, Any]
     return claims_idx, corpus_version
 
 
+def load_claim_map(claim_map_path: Path) -> Dict[str, Dict[str, Any]]:
+    payload = json.loads(claim_map_path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict) and "mappings" in payload:
+        return dict(payload["mappings"])
+    if isinstance(payload, dict):
+        return dict(payload)
+    raise ValueError(f"Unsupported claim-map format in {claim_map_path}")
+
+
+def resolve_case_claim_ids(case: Dict[str, Any], claim_map: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    resolved = dict(case)
+    map_statuses: Dict[str, str] = {}
+    for field in ("expected_claim_ids", "must_cite_claim_ids", "must_not_cite_claim_ids", "supporting_claim_ids"):
+        orig_ids = case.get(field)
+        if not orig_ids:
+            continue
+        new_ids: List[str] = []
+        for cid in orig_ids:
+            m = claim_map.get(cid)
+            if not m:
+                new_ids.append(cid)
+                continue
+            ms = str(m.get("match_status") or "").upper()
+            map_statuses[cid] = ms
+            v2_id = m.get("v2_claim_id")
+            if ms in ("EXACT", "EQUIVALENT", "REVIEW") and v2_id:
+                new_ids.append(str(v2_id))
+            else:
+                new_ids.append(cid)
+        resolved[field] = new_ids
+    if map_statuses:
+        resolved["_claim_map_statuses"] = map_statuses
+    return resolved
+
+
 def check_case_readiness(case: Dict[str, Any], pinned_claims: Dict[str, Dict[str, Any]]) -> str:
     if case.get("expected_status") != "ANSWERED":
         return "READY"
@@ -457,6 +492,10 @@ async def run_evaluation(args: argparse.Namespace) -> int:
         return 1
 
     pinned_claims, corpus_version = load_pinned_claims_index(corpus_dir)
+    if args.claim_map:
+        claim_map = load_claim_map(Path(args.claim_map))
+        cases = [resolve_case_claim_ids(c, claim_map) for c in cases]
+        print(f"Loaded claim map from {args.claim_map} ({len(claim_map)} mappings)")
     print(f"Loaded {len(cases)} golden cases (corpus version: {corpus_version}, org: {org_id})")
 
     results: List[Dict[str, Any]] = []
@@ -824,6 +863,7 @@ def main() -> None:
     parser.add_argument("--golden-glob", type=str, default="*.jsonl", help="Glob pattern in golden dir")
     parser.add_argument("--case-ids", type=str, default=None, help="Comma-separated case_ids to run")
     parser.add_argument("--corpus-dir", type=str, default=None, help="Path to corpus dir containing manifest.json & claims_pinned.json")
+    parser.add_argument("--claim-map", type=str, default=None, help="Optional v1-to-v2 claim UUID map JSON (resolves IDs in memory without editing golden files)")
     parser.add_argument("--org-id", type=str, default=None, help="Organization UUID to query")
     parser.add_argument("--workspace-id", type=str, default=None, help="Workspace ID to query")
     parser.add_argument("--report-prefix", type=str, default="", help="Prefix for output report files")

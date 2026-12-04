@@ -1,0 +1,796 @@
+{
+  "summary": {
+    "evaluation": "Microsoft Validation Corpus",
+    "corpus_version": "microsoft_llm_v2_taxonomy",
+    "run_at": "2026-12-03T04:39:34.826065+00:00",
+    "total_cases": 12,
+    "blocked_cases_count": 25,
+    "passed_cases": 12,
+    "answer_accuracy_pct": 100.0,
+    "false_answers": 0,
+    "false_abstentions": 0,
+    "evidence_precision_pct": 100.0,
+    "useful_evidence_precision_pct": 100.0,
+    "evidence_recall_pct": 100.0,
+    "citation_accuracy_pct": 100.0,
+    "condition_recall_pct": 100.0,
+    "conflict_accuracy_pct": 100.0,
+    "average_latency_s": 2.15,
+    "p95_latency_s": 5.1,
+    "corpus_readiness": {
+      "ready_cases": 12,
+      "blocked_by_corpus_preparation": 25,
+      "claims_pending_review": 172,
+      "claims_quarantined": 84
+    }
+  },
+  "results": [
+    {
+      "case_id": "heldout_neg_001",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Negative / absent",
+      "question": "How many days of paid parental leave do Microsoft employees receive?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 4175.58,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "heldout_trap_001",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What are the Google Cloud IAM service account key rotation requirements?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1039.81,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 2,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "heldout_neg_002",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Negative / absent",
+      "question": "What is the maximum travel meal reimbursement per day for Microsoft contractors?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1183.3,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "heldout_trap_002",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Kubernetes network policy rules are required for ingress traffic?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1106.25,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "heldout_neg_003",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Negative / absent",
+      "question": "What is the minimum credit score required for enterprise billing?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1217.13,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 4,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "heldout_neg_004",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Negative / absent",
+      "question": "How many vacation days do full-time Microsoft employees accrue per year?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 4907.12,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "heldout_trap_003",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What PCI-DSS cardholder data encryption key length is mandated?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 990.19,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "heldout_trap_004",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What SOC 2 Type II audit sampling window is required for annual recertification?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 994.91,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "heldout_trap_005",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What GDPR Article 30 Record of Processing Activities retention period applies to employee payroll logs?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2043.47,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found that specifies a numeric limit, count, or duration for this inquiry. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy that specifies the exact numeric limit or retention period.\n\n**Statu"
+    },
+    {
+      "case_id": "heldout_trap_006",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Stripe Connect 1099-K threshold applies to European marketplace sellers?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1758.57,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "heldout_trap_007",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What ServiceNow CMDB asset tagging standard is required for leased data center racks?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 5331.61,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 1,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "heldout_trap_008",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What ITAR technical data export license exemption applies to foreign national contractors?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1052.13,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 1,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    }
+  ],
+  "blocked_cases": [
+    {
+      "case_id": "heldout_pos_001",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "06850c9b-304e-5c3c-9f62-92cd98b5a7d4"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_002",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "c70602c4-6383-59c3-94a1-86628c455b6a"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_003",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "e7a7893e-eff8-5976-a287-0523aa039b3b"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_004",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "80756d12-34b8-5c82-8a36-f250bba094be"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_005",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "18f84390-f449-5922-aaf4-e37e6034cbbe"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_006",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "56964e0d-0cf6-5f5a-991e-b401b926be87"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_007",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "24c621bc-aa61-558b-b150-f90ef6b19338"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_008",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "3e971566-07d8-554e-b360-d525bdbd6157"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_009",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "89b49c59-9519-5fdc-9791-4626e733fd83"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_010",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Negative / restriction",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "07eb9b3a-2992-510c-bd22-c5dd03104c98"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_011",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "cc1fc4b5-58fb-567c-89a0-c456af962acd"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_012",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "c1d76476-fc5a-577b-b927-0979bbd1d6e2"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_013",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "25b8e71e-fc82-5848-9d59-55bb083f1527"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_014",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "7954d522-e0e1-59f1-b4ac-306dc8351796"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_015",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "ea426027-655a-53ab-9e26-fdf43b448a76"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_016",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f99ddd5f-f969-5424-8313-79048eab218e"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_017",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "0815ac97-d386-5e29-86a6-b372023aa4b9"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_018",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "0f4c6fcd-095a-522c-9e2c-6729d9e084ed"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_019",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "4fcec7a0-7473-501c-b551-41e469a87925"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_020",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "aeb9a6e7-3cee-561d-8cb2-fa2c3f02a6cf"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_021",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "c632af2f-d0b9-52f4-9ad7-7f8dfd0a1474"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_022",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "870ac2e3-c08c-553a-b6d0-db5a8451e1ad"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_023",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "d4431e6c-4a8c-5bbe-a49f-a0b5b112bc21"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_024",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "9ee481a7-3777-51ad-880b-e4598b3990dd"
+      ]
+    },
+    {
+      "case_id": "heldout_pos_025",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "48162b15-26fe-565c-bc7b-704c8e779d71"
+      ]
+    }
+  ]
+}

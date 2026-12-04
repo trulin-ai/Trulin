@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import DocumentReader from './DocumentReader';
+import { pollDocumentIngestionStatus, formatIngestionStage } from '../utils/ingestionPolling';
 import {
   Folder,
   FolderPlus,
@@ -1166,12 +1167,28 @@ export default function DocumentWorkspaceExplorer({
 
       if (res.ok) {
         const result = await res.json();
-        showToast?.(`Uploaded & extracted '${uploadFile.name}' successfully.`);
+        const docId = result.document_id || result.document?.id;
+        if ((res.status === 202 || result.async_mode) && docId) {
+          showToast?.(`Queued '${uploadFile.name}' for background ingestion…`);
+          const finalStatus = await pollDocumentIngestionStatus(docId, {
+            token,
+            onProgress: (st) => {
+              showToast?.(`${uploadFile.name}: ${formatIngestionStage(st)}`);
+            },
+          });
+          if (finalStatus.status === 'FAILED' || finalStatus.status === 'QUARANTINED') {
+            showToast?.(finalStatus.error || `Ingestion ${finalStatus.status.toLowerCase()}`, 'error');
+            return;
+          }
+          showToast?.(`Ready: '${uploadFile.name}' (${finalStatus.claims_extracted || 0} claims).`);
+        } else {
+          showToast?.(`Uploaded & extracted '${uploadFile.name}' successfully.`);
+        }
         setShowUploadModal(false);
         setUploadFile(null);
         await fetchData();
-        if (result.document?.id) {
-          setSelectedDocId(result.document.id);
+        if (docId) {
+          setSelectedDocId(docId);
         }
         onClaimExtracted?.();
         onDocumentUploaded?.(result);

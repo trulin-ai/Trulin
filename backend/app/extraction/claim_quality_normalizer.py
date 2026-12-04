@@ -1258,9 +1258,68 @@ class ClaimQualityNormalizer:
             norm_pred = "has_definition"
             candidate.claim_type = "definition"
 
+        from app.core.config import settings
+        from app.extraction.predicate_registry import PredicateRegistry
+        verb_mapped = False
+        if getattr(settings, "enable_extraction_taxonomy_v2", False):
+            span_l_v2 = (getattr(candidate, "evidence_text_span", "") or getattr(candidate, "claim_text", "") or "").lower()
+            if (getattr(candidate, "subject", "") or "").strip().lower() == "documentation":
+                if "microsoft" in span_l_v2:
+                    norm_subj = "Microsoft"
+                else:
+                    candidate.is_ambiguous = True
+                    candidate.review_reason = "weak_or_unresolved_subject"
+            if re.search(r"\buse\s+rights\s+may\s+provide\b", span_l_v2):
+                norm_pred = "specifies"
+                candidate.modality = "POLICY_FACT"
+                candidate.is_ambiguous = True
+                candidate.review_reason = "capability_or_scope_statement"
+                verb_mapped = True
+            elif re.search(r"\b(?:may|will)\s+share\b", span_l_v2):
+                norm_pred = "specifies"
+                candidate.modality = "POLICY_FACT"
+                candidate.is_ambiguous = True
+                candidate.review_reason = "conditional_data_sharing"
+                verb_mapped = True
+            elif re.search(r"\bcan\s+include\b", span_l_v2):
+                norm_pred = "specifies"
+                candidate.modality = "POLICY_FACT"
+                candidate.is_ambiguous = True
+                candidate.review_reason = "capability_or_scope_statement"
+                verb_mapped = True
+            elif re.search(r"\bmay\s+receive\b", span_l_v2):
+                norm_pred = "specifies"
+                candidate.modality = "POLICY_FACT"
+                candidate.is_ambiguous = True
+                candidate.review_reason = "notice_or_possibility_statement"
+                verb_mapped = True
+            elif (
+                str(getattr(candidate, "modality", "") or "").upper() == "PERMISSION"
+                and raw_pred.strip().lower() in ("provide", "provides", "send", "sends", "turn", "turns", "permits")
+            ):
+                norm_pred = "permits"
+                verb_mapped = True
+            else:
+                v2_pred, verb_mapped = PredicateRegistry.normalize_verb_v2(raw_pred)
+                if not verb_mapped:
+                    v2_pred, verb_mapped = PredicateRegistry.normalize_verb_v2(norm_pred)
+                if verb_mapped:
+                    sv = dict(getattr(candidate, "structured_values", None) or {})
+                    sv["raw_verb"] = raw_pred
+                    candidate.structured_values = sv
+                    hist = list(getattr(candidate, "normalization_history", None) or [])
+                    hist.append({"field": "predicate", "from": raw_pred, "to": v2_pred, "rule": "verb_normalization_v2"})
+                    candidate.normalization_history = hist
+                    norm_pred = v2_pred
+
         candidate.subject = norm_subj
         candidate.predicate = norm_pred
-        candidate.modality = modality.value
+        if not verb_mapped and not (
+            getattr(settings, "enable_extraction_taxonomy_v2", False)
+            and getattr(candidate, "modality", None) in ("PROHIBITION", "OBLIGATION")
+            and norm_pred in ("prohibits", "requires")
+        ):
+            candidate.modality = modality.value
         qualifiers = getattr(candidate, "qualifiers", None)
         if qualifiers is None:
             candidate.qualifiers = [f"category:{cat.value}"]

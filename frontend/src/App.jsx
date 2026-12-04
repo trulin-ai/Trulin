@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { pollDocumentIngestionStatus, formatIngestionStage } from './utils/ingestionPolling';
 import {
   Home,
   Bot,
@@ -2292,7 +2293,17 @@ export default function App() {
       if (resDoc.ok) {
         const docData = await resDoc.json();
         setIngestedDoc(docData.document || docData);
-        if (docData.claims && Array.isArray(docData.claims) && docData.claims.length > 0) {
+        const docId = docData.document_id || docData.document?.id;
+        if ((resDoc.status === 202 || docData.async_mode) && docId) {
+          showToast(`Queued document for background ingestion…`);
+          const finalSt = await pollDocumentIngestionStatus(docId, {
+            onProgress: (st) => showToast(`Ingestion: ${formatIngestionStage(st)}`),
+          });
+          if (finalSt.status === 'FAILED' || finalSt.status === 'QUARANTINED') {
+            showToast(finalSt.error || `Ingestion ${finalSt.status.toLowerCase()}`, 'error');
+            return;
+          }
+        } else if (docData.claims && Array.isArray(docData.claims) && docData.claims.length > 0) {
           setExtractedClaims(docData.claims);
         } else {
           const versionId = docData?.current_version?.id || docData?.version?.id;

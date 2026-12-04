@@ -277,7 +277,7 @@ class UniversalFileParser:
                 source_sha256=content_hash,
                 parser_version="v3.4",
                 parser_config_hash=config_hash,
-                normalizer_version="v1.3",
+                normalizer_version="v1.8",
             )
             cached_doc = default_pipeline_cache.get_model("universal_parser", cache_key, ParsedDocument)
             if cached_doc is not None:
@@ -461,7 +461,7 @@ class UniversalFileParser:
                 except Exception:
                     page_text = page.extract_text() or ""
 
-                clean_page_text = page_text.strip()
+                clean_page_text = cls.normalize_pdf_kerning(page_text.strip())
                 char_count = len(clean_page_text)
                 total_chars += char_count
                 raw_digital_text = clean_page_text
@@ -674,10 +674,62 @@ class UniversalFileParser:
                 ))
             return full_text, [], blocks, [], warnings
 
+    @staticmethod
+    def normalize_pdf_kerning(text: str) -> str:
+        """Repair common PDF kerning splits and collapse excessive inline whitespace."""
+        if not text:
+            return ""
+        kerning_fixes = [
+            (r"(?<![a-z])G\s+oogle", "Google"),
+            (r"\bG\s+enerative\b", "Generative"),
+            (r"\bSer\s+vice", "Service"),
+            (r"\bser\s+vice", "service"),
+            (r"\bcer\s+tain\b", "certain"),
+            (r"\bOf\s+fering", "Offering"),
+            (r"\bof\s+fering", "offering"),
+            (r"\bProper\s+ty", "Property"),
+            (r"\bAf\s+filiate", "Affiliate"),
+            (r"\bDirector\s+y", "Directory"),
+            (r"\bshor\s+t\b", "short"),
+            (r"\bsuppor\s+t", "support"),
+            (r"por\s+ting\b", "porting"),
+            (r"\bbet\s+ween\b", "between"),
+            (r"\bprimar\s+y\b", "primary"),
+            (r"\bHIPA\s+A\b", "HIPAA"),
+            (r"\bpar\s+ty\b", "party"),
+            (r"\bpar\s+ties\b", "parties"),
+            (r"\bpar\s+t\b", "part"),
+            (r"\bsur\s+vive", "survive"),
+            (r"\bexpir\s+y\b", "expiry"),
+            (r"\bStar\s+ter\b", "Starter"),
+            (r"\breser\s+ves\b", "reserves"),
+            (r"\bregulator\s+y\b", "regulatory"),
+            (r"\bsuper\s+vision\b", "supervision"),
+            (r"\bSuper\s+vision\b", "Supervision"),
+            (r"\bAler\s+ts\b", "Alerts"),
+            (r"\baler\s+ts\b", "alerts"),
+            (r"\baler\s+t\b", "alert"),
+            (r"\bindustr\s+y\b", "industry"),
+            (r"\bIndustr\s+y\b", "Industry"),
+            (r"\bter\s+minat", "terminat"),
+            (r"\bter\s+feit", "terfeit"),
+            (r"\bdif\s+ferent", "different"),
+            (r"\bcountr\s+y", "country"),
+            (r"\bnet\s+work", "network"),
+            (r"\bar\s+tificial\b", "artificial"),
+            (r"\btemporar\s+y\b", "temporary"),
+            (r"\bworks\s+pace\.", "workspace."),
+        ]
+        out = text
+        for pat, rep_str in kerning_fixes:
+            out = re.sub(pat, rep_str, out)
+        out = re.sub(r"[ \t]{2,}", " ", out)
+        return out
+
     @classmethod
     def _parse_pdf(cls, raw_bytes: bytes, title: str, filename: str) -> str:
         text, _, _, _, _, _, _ = cls._parse_pdf_structured(raw_bytes, title, filename)
-        return text
+        return cls.normalize_pdf_kerning(text)
 
     @classmethod
     def _parse_docx(cls, raw_bytes: bytes, title: str, filename: str) -> str:

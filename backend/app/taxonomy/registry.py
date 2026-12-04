@@ -79,6 +79,13 @@ class PredicateRegistryService:
     @classmethod
     def is_banned(cls, predicate_id: str) -> bool:
         pid = (predicate_id or "").strip().lower()
+        try:
+            from app.core.config import settings
+            from app.extraction.predicate_registry import PredicateRegistry
+            if getattr(settings, "enable_extraction_taxonomy_v2", False) and pid in PredicateRegistry.GOVERNED_V2_PREDICATES:
+                return False
+        except Exception:
+            pass
         inst = cls.get_instance()
         if pid in inst._banned:
             return True
@@ -87,6 +94,13 @@ class PredicateRegistryService:
     @classmethod
     def exists(cls, predicate_id: str) -> bool:
         pid = (predicate_id or "").strip().lower()
+        try:
+            from app.core.config import settings
+            from app.extraction.predicate_registry import PredicateRegistry
+            if getattr(settings, "enable_extraction_taxonomy_v2", False) and pid in PredicateRegistry.GOVERNED_V2_PREDICATES:
+                return True
+        except Exception:
+            pass
         if pid in cls.get_instance()._predicates:
             return True
         try:

@@ -1,0 +1,1816 @@
+{
+  "summary": {
+    "evaluation": "Microsoft Validation Corpus",
+    "corpus_version": "microsoft_llm_v2_taxonomy",
+    "run_at": "2026-12-03T04:53:07.540663+00:00",
+    "total_cases": 24,
+    "blocked_cases_count": 78,
+    "passed_cases": 24,
+    "answer_accuracy_pct": 100.0,
+    "false_answers": 0,
+    "false_abstentions": 0,
+    "evidence_precision_pct": 100.0,
+    "useful_evidence_precision_pct": 100.0,
+    "evidence_recall_pct": 100.0,
+    "citation_accuracy_pct": 100.0,
+    "condition_recall_pct": 100.0,
+    "conflict_accuracy_pct": 100.0,
+    "average_latency_s": 2.7,
+    "p95_latency_s": 4.61,
+    "corpus_readiness": {
+      "ready_cases": 24,
+      "blocked_by_corpus_preparation": 78,
+      "claims_pending_review": 777,
+      "claims_quarantined": 741
+    }
+  },
+  "results": [
+    {
+      "case_id": "ms_contract_neg_001",
+      "source_file": "contracts.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What is the maximum liquidated damages cap percentage for SLA downtime under a Microsoft Business and Services Agreement?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 6352.52,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found that specifies a numeric limit, count, or duration for this inquiry. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy that specifies the exact numeric limit or retention period.\n\n**Statu"
+    },
+    {
+      "case_id": "ms_contract_neg_002",
+      "source_file": "contracts.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What minimum annual revenue commitment is required to qualify as a Direct Microsoft Partner under MPA?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 3087.36,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found that specifies a numeric limit, count, or duration for this inquiry. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy that specifies the exact numeric limit or retention period.\n\n**Statu"
+    },
+    {
+      "case_id": "ms_contract_trap_001",
+      "source_file": "contracts.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Salesforce Master Subscription Agreement uptime SLA credit tier applies to sandbox orgs?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 3118.88,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "ms_gsa_neg_001",
+      "source_file": "contracts.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What GSA Schedule 70 Industrial Funding Fee percentage is remitted to GSA quarterly?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2051.15,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "ms_gsa_trap_001",
+      "source_file": "contracts.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What DFARS 252.204-7012 cyber incident reporting window in hours applies to contractor unclassified systems?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1897.31,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "entra_neg_001",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Negative / absent",
+      "question": "Are employees allowed to paste confidential source code into public AI chatbots?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2101.49,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "entra_neg_002",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Negative / absent",
+      "question": "How many days must pass before employees are forced to rotate their Entra passwords?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1912.67,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 2,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_trap_001",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Cross-domain trap",
+      "question": "Which TCP/UDP ports must be opened on a Palo Alto perimeter firewall for BGP peering?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2074.76,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "entra_trap_002",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What are the AWS IAM root account MFA requirements?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1951.22,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "entra_neg_004",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Negative / absent",
+      "question": "Are employees allowed to copy company files onto personal USB flash drives?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2378.6,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 1,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_neg_005",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Negative / absent",
+      "question": "What is the mandatory screen lock timeout in minutes for Windows devices?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2764.25,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 1,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_trap_003",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Cross-domain trap",
+      "question": "How long must HIPAA-covered medical records be retained under federal law?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 3245.03,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 1,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_trap_004",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Kubernetes Pod Security Standard level is enforced for production clusters?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2039.99,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 1,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_neg_006",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What is the maximum number of Conditional Access policies allowed per tenant in Microsoft Entra?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2248.07,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found that specifies a numeric limit, count, or duration for this inquiry. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy that specifies the exact numeric limit or retention period.\n\n**Statu"
+    },
+    {
+      "case_id": "entra_trap_005",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What NIST SP 800-53 control family governs physical badge access to Microsoft data centers?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2442.5,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_neg_007",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What is the maximum BGP ASN range supported by Azure ExpressRoute Direct?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2746.01,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 7,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "entra_trap_006",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Okta Workflows webhook retry backoff interval is enforced for failed user deprovisioning?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2562.32,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "ms_hr_neg_001",
+      "source_file": "hr_policies.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "How many weeks of bereavement leave are Microsoft full-time employees granted?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 3311.51,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "ms_hr_neg_002",
+      "source_file": "hr_policies.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What is the maximum 401(k) employer matching percentage for US Microsoft employees?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2564.05,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "ms_hr_trap_001",
+      "source_file": "hr_policies.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Workday compensation band approval workflow is required for L65 promotions?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 3245.81,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 0,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for this inquiry. Please provide or authorize the applicable governing policy. No policy determination made.\n\n**What I need:** Provide or authorize an applicable governing policy for this topic before relying on any decision.\n\n**Status:"
+    },
+    {
+      "case_id": "ms_inv_neg_001",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What is the late payment interest penalty percentage per month on overdue Azure invoices in Brazil?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2001.48,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 5,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for the specific jurisdiction or fee type requested. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy covering this specific jurisdiction or fee type.\n\n**Status:** No policy determinatio"
+    },
+    {
+      "case_id": "ms_inv_trap_001",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What SAP Ariba EDI 810 invoice field mapping is required for Microsoft vendor payouts?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 1879.38,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    },
+    {
+      "case_id": "ms_refund_neg_001",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Negative / out-of-corpus",
+      "question": "What restocking fee percentage does Microsoft Store charge for opened Surface laptops?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 4836.97,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found for the specific jurisdiction or fee type requested. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy covering this specific jurisdiction or fee type.\n\n**Status:** No policy determinatio"
+    },
+    {
+      "case_id": "ms_refund_trap_001",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What Apple App Store refund arbitration window applies to in-app purchases?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 2076.56,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nI could not find an authorized policy in the available documents that establishes a rule for this request. The retrieved records concern a different subject domain and will not be treated as operative.\n\n**What I need:** Provide or authorize the applicable governing policy f"
+    }
+  ],
+  "blocked_cases": [
+    {
+      "case_id": "ms_contract_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "51d1217c-70ff-59ff-b4f6-dd9141d295b1"
+      ]
+    },
+    {
+      "case_id": "ms_contract_002",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "efcc55c6-9519-57a9-97ed-de8ced67fbb1"
+      ]
+    },
+    {
+      "case_id": "ms_contract_003",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "a31d5aab-b430-5d0b-80e5-58b09f556e77"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "b266f6b8-5499-54d1-ba2c-5dac5d600b4d"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_004",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "eaaca1b2-814c-58b0-9edf-2f9ed4697a89"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_002",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "5cb0139c-a7c4-5f83-838f-ff2195887400"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_003",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "87363cd6-7b44-55e2-ab55-dcb9a7929ed5"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_004",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "4a2ef232-a382-5102-bfa1-1ba8543d0593"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_003",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "660b2779-2a71-53b6-8170-25be7b1fcd1e"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_011",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "e1a7c75b-1444-5c47-b7e6-f0be029d2986",
+        "3174808c-0859-55d9-a869-e69d9ba6690e"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_005",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "59d2280e-56b4-54ce-9e19-188f2191abc4",
+        "ffeabf64-cc2f-5239-87c8-ed0fb98efdd1"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_006",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "3ff55071-112d-5b54-bc4f-597b5dc0053c"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_007",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "6f13a12c-cf66-510f-9c33-228d30bd0390"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_008",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "ad5fa9e1-4144-51a0-8bae-564c006ffebe"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_009",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "0e5c3abb-df74-5db5-94ff-8af3b13596c3"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ea_010",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "5747ec9e-3c13-544d-be2e-dc82496d5e78"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_005",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "8a5bb575-1bdd-5742-9af5-8d2ec712bfc4"
+      ]
+    },
+    {
+      "case_id": "ms_contract_lease_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "0c25d34b-7d94-571d-bf0d-9dfb13e8765a"
+      ]
+    },
+    {
+      "case_id": "ms_contract_lease_002",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "216b224b-b061-5942-adf8-0ecd0b662a06"
+      ]
+    },
+    {
+      "case_id": "ms_contract_lease_003",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "42e98906-69a6-5bfc-9130-bf92baf3e1ff"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mig_001",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "623376dc-2656-5fb0-bf77-c1a71730e270"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mig_002",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "9d705586-9dc9-5ed6-b3c8-3c5fef039b86"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mig_003",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "7dea90aa-c967-5111-a2e4-d90d36aa4a67"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ese_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "e01d5a8f-f571-510c-9fc2-45dbc29e9a4f"
+      ]
+    },
+    {
+      "case_id": "ms_contract_ese_002",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "aaa99a31-f9d5-5cd4-b4ce-1c1c449cb5ee"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mbsa_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "3a88fc0c-1d8c-5f54-800d-21b27926729b"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mbsa_002",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "245edeaa-8980-5a38-ba87-510ff2825b9d"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mpa_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "5b2dab6a-34e4-5596-8cf7-adeef1707625"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mpa_002",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f6d04a23-ed5a-5b78-961a-d376226d23d4"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mpa_003",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "ab4e5956-1245-5a5d-93f3-fbcd7e44aeae"
+      ]
+    },
+    {
+      "case_id": "ms_contract_smb_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "758d6dfe-0dca-5d3a-a243-609d7dffb52e"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_setup_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "39f68994-a24a-595c-b51b-ff1ed7ea2948"
+      ]
+    },
+    {
+      "case_id": "ms_contract_mca_setup_002",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f20adb2c-e166-5e64-8ce6-448ba17c5c06"
+      ]
+    },
+    {
+      "case_id": "ms_contract_slt_001",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f047f1c0-13a0-5edf-97ca-253beb62cdac"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_001",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "c8f781f1-f03e-52a5-bd6c-a1cc867e737a"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_002",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "961f4ded-1a63-582a-a6be-f88c48e090bc"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_003",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "b88590c2-3b58-5b9b-b745-647f1b4b35f5"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_004",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "33f20c31-b5bf-535d-8174-6d77900bb183"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_005",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "00bfac76-7431-5441-893b-9da8a438be20"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_006",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "86c4090a-d404-5d55-b7ea-0de57dbb31f1"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_007",
+      "source_file": "contracts.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f5ce9f5e-1c63-5560-97a8-4dede9f498a7"
+      ]
+    },
+    {
+      "case_id": "ms_gsa_008",
+      "source_file": "contracts.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "56eb81cd-189a-5d47-9404-6b1a6fc4fce6",
+        "48162b15-26fe-565c-bc7b-704c8e779d71"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_001",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "87c2d401-62c9-51c4-a60a-4a6e24d674e0"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_002",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "91671398-47cb-50fd-bd16-0fb4948ff269"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_003",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "a9b3d5db-9617-5c82-9ce9-09a3c92419d9"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_004",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f041b53a-3ca0-5742-af45-6bcf7b162559"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_005",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "c0198c03-89fa-5973-a893-99e4ca35a434"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_007",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "0e08e70f-bc71-5527-8678-0a4cee639906"
+      ]
+    },
+    {
+      "case_id": "ms_dpa_008",
+      "source_file": "dpa_sspa.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "dbba85a0-1e50-5646-9573-4287681e25ce"
+      ]
+    },
+    {
+      "case_id": "entra_ca_001",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "58dfe842-3ef6-5893-9245-8a4b61c0a220"
+      ]
+    },
+    {
+      "case_id": "entra_tech_001",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "4d4196c9-1b44-54bf-8eb4-0eaaab514344"
+      ]
+    },
+    {
+      "case_id": "entra_tech_002",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "26f48085-58ea-511d-9ae6-1c0d51f23b92"
+      ]
+    },
+    {
+      "case_id": "entra_tech_003",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "d2fccaae-f14c-580f-939f-77bdbd3bc004"
+      ]
+    },
+    {
+      "case_id": "entra_tech_004",
+      "source_file": "entra_conditional_access.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "0d603efe-6a81-5c94-84f9-53ac64ee91a1"
+      ]
+    },
+    {
+      "case_id": "entra_priv_002",
+      "source_file": "entra_privileged_accounts.jsonl",
+      "category": "Approval / authority",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "8ccc38d1-6e05-5619-bb19-e62ccba0e020"
+      ]
+    },
+    {
+      "case_id": "entra_priv_005",
+      "source_file": "entra_privileged_accounts.jsonl",
+      "category": "Fragment",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "8ccc38d1-6e05-5619-bb19-e62ccba0e020"
+      ]
+    },
+    {
+      "case_id": "ms_hr_scoc_001",
+      "source_file": "hr_policies.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "86cb2bbc-4e55-5293-999f-c47c2959cc53"
+      ]
+    },
+    {
+      "case_id": "ms_hr_priv_001",
+      "source_file": "hr_policies.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "85019176-34e7-56ea-ab96-07ac5347d629"
+      ]
+    },
+    {
+      "case_id": "ms_hr_priv_002",
+      "source_file": "hr_policies.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "255cda95-2568-56fd-b555-e01185a44b45"
+      ]
+    },
+    {
+      "case_id": "ms_hr_priv_003",
+      "source_file": "hr_policies.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "19ec0853-c46d-5dcd-8ca0-8f2e7aa9ab5b"
+      ]
+    },
+    {
+      "case_id": "ms_inv_001",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "4ec6539e-da87-5189-bbb7-47459a5981c9"
+      ]
+    },
+    {
+      "case_id": "ms_inv_mosa_002",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36"
+      ]
+    },
+    {
+      "case_id": "ms_inv_002",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Negative / role restriction",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "77b9c605-7bdc-5676-94b3-d3db05faf426"
+      ]
+    },
+    {
+      "case_id": "ms_inv_003",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "68331fa3-3869-5932-880f-37118e7fd781"
+      ]
+    },
+    {
+      "case_id": "ms_inv_004",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "66163670-48f4-5fe5-97c0-c8a95747564f"
+      ]
+    },
+    {
+      "case_id": "ms_inv_005",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "c4ef4b72-abab-51fa-8f44-6cb0420e95d1"
+      ]
+    },
+    {
+      "case_id": "ms_inv_006",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "82822765-94fd-5d20-bddc-5c980943b02f"
+      ]
+    },
+    {
+      "case_id": "ms_inv_007",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Negative / restriction",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "cd5717bf-41e0-55c7-b67a-c7e812da3668"
+      ]
+    },
+    {
+      "case_id": "ms_inv_008",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "2278906b-ce8d-557a-9118-efe9268eb417"
+      ]
+    },
+    {
+      "case_id": "ms_inv_009",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "d2504baa-0d00-5a81-bc43-f2ab82b35ce1"
+      ]
+    },
+    {
+      "case_id": "ms_inv_010",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "2a392bee-144b-5620-8f25-e3e43e5a5db4"
+      ]
+    },
+    {
+      "case_id": "ms_inv_011",
+      "source_file": "invoices_forms.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "a2786d19-078e-5dda-a53d-f55ef824af6d"
+      ]
+    },
+    {
+      "case_id": "ms_refund_004",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "da158cfc-05d0-5a02-9e72-5b935e686314"
+      ]
+    },
+    {
+      "case_id": "ms_refund_005",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "f53754df-ebed-5343-9f5e-25550f778dea"
+      ]
+    },
+    {
+      "case_id": "ms_refund_006",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "77ecb28d-65d0-53a7-95d4-b443cf5c360e"
+      ]
+    },
+    {
+      "case_id": "ms_refund_007",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "eca519da-2003-5f96-a51c-d2165baa9df8"
+      ]
+    },
+    {
+      "case_id": "ms_refund_008",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Conditional",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "b1d4706a-68cf-5f4a-99fa-8b7a3aa3ef70"
+      ]
+    },
+    {
+      "case_id": "ms_refund_009",
+      "source_file": "refunds_returns.jsonl",
+      "category": "Direct lookup",
+      "readiness_state": "BLOCKED_CLAIM_NOT_PERSISTED",
+      "expected_claim_ids": [
+        "928ee0f1-8114-5258-8ca1-9c3abed7e3b9"
+      ]
+    }
+  ]
+}

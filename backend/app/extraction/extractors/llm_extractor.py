@@ -6,9 +6,11 @@ Includes automatic fallback to DomainRuleExtractor for resilience.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import List
+from typing import Any, Dict, List
 
+from app.core.config import settings
 from app.extraction.extractors.domain_rule_extractor import DomainRuleExtractor
 from app.extraction.models import CandidateClaim, ExtractionStrategyType
 from app.ingestion.parsers.evidence_model import ParsedEvidenceUnit
@@ -26,6 +28,24 @@ class LLMSemanticExtractor:
             self.provider = provider or get_llm_provider()
         except Exception:
             self.provider = None
+        self.reset_telemetry()
+
+    def reset_telemetry(self) -> None:
+        self.telemetry: Dict[str, Any] = {
+            "llm_calls": 0,
+            "provider_402_errors": 0,
+            "timeouts": 0,
+            "rate_limits": 0,
+            "truncations": 0,
+            "fallback_events": 0,
+            "fallback_reasons": {},
+        }
+
+    def get_telemetry(self) -> Dict[str, Any]:
+        return {
+            **self.telemetry,
+            "fallback_reasons": dict(self.telemetry["fallback_reasons"]),
+        }
 
     async def extract_from_unit(self, unit: ParsedEvidenceUnit) -> List[CandidateClaim]:
         claims: List[CandidateClaim] = []
@@ -37,14 +57,47 @@ class LLMSemanticExtractor:
         if not text:
             return claims
 
-        # Try LLM extraction if provider available
+        # Try LLM extraction if provider available (with 402 in-flight budget backoff retry)
         if self.provider is not None:
             try:
-                extraction_result = await self.provider.extract_claims(
-                    document_title=doc_title,
-                    section_title=section_title,
-                    section_content=text,
-                )
+                extraction_result = None
+                for attempt_402 in range(4):
+                    try:
+                        self.telemetry["llm_calls"] += 1
+                        extraction_result = await self.provider.extract_claims(
+                            document_title=doc_title,
+                            section_title=section_title,
+                            section_content=text,
+                        )
+                        break
+                    except ValueError as trunc_err:
+                        if "TRUNCATED_EXTRACTION" in str(trunc_err):
+                            self.telemetry["truncations"] += 1
+                            if len(text) > 800:
+                                self.telemetry["llm_calls"] += 1
+                                extraction_result = await self.provider.extract_claims(
+                                    document_title=doc_title,
+                                    section_title=section_title,
+                                    section_content=text[: len(text) // 2],
+                                )
+                                break
+                        raise
+                    except Exception as call_err:
+                        err_low = f"{type(call_err).__name__}: {call_err}".lower()
+                        is_402 = "402" in err_low or "in_flight_budget_exhausted" in err_low
+                        if is_402:
+                            self.telemetry["provider_402_errors"] += 1
+                            if attempt_402 < 3:
+                                await asyncio.sleep(2.0 * (attempt_402 + 1))
+                                continue
+                        elif "429" in err_low or "rate limit" in err_low:
+                            self.telemetry["rate_limits"] += 1
+                            if attempt_402 < 2:
+                                await asyncio.sleep(2.0 * (attempt_402 + 1))
+                                continue
+                        elif "timeout" in err_low or isinstance(call_err, asyncio.TimeoutError):
+                            self.telemetry["timeouts"] += 1
+                        raise
                 if extraction_result and extraction_result.claims:
                     from app.extraction.deontic_classifier import DeonticClassifier
                     from app.extraction.subject_normalizer import SubjectNormalizer
@@ -54,14 +107,19 @@ class LLMSemanticExtractor:
                     unit_role = getattr(unit, "content_role", ContentRole.POLICY_RULE)
                     unit_canonical = getattr(unit, "is_canonical", True)
 
+                    from app.ingestion.universal_file_parser import UniversalFileParser
+
                     for idx, c in enumerate(extraction_result.claims):
-                        evidence_span = getattr(c, "evidence_text_span", None) or (c.evidence.exact_quote if hasattr(c, "evidence") and c.evidence else text)
+                        evidence_span = UniversalFileParser.normalize_pdf_kerning(
+                            getattr(c, "evidence_text_span", None)
+                            or (c.evidence.exact_quote if hasattr(c, "evidence") and c.evidence else text)
+                        )
                         modality, modal_op, is_decision_eligible = DeonticClassifier.classify_text(c.claim_text)
                         if not is_decision_eligible or modality == "DESCRIPTIVE":
                             continue
 
                         # Check case study / example / contact / summary boundaries
-                        clean_text = DeonticClassifier.strip_markdown(c.claim_text)
+                        clean_text = UniversalFileParser.normalize_pdf_kerning(DeonticClassifier.strip_markdown(c.claim_text))
                         s_lower = clean_text.lower()
                         context_str = f"{doc_title} > {section_title}"
                         is_case = (
@@ -80,8 +138,8 @@ class LLMSemanticExtractor:
                             claim_role = ContentRole.CONTACT_INFO
                             claim_canon = False
                             claim_type_out = "CONTACT_INFORMATION"
-                        elif unit_role == ContentRole.SUMMARY or "summary" in (c.claim_type or "").lower():
-                            claim_role = ContentRole.SUMMARY
+                        elif "summary" in (c.claim_type or "").lower():
+                            claim_role = ContentRole.NON_RULE_CONTEXT
                             claim_canon = False
                             claim_type_out = "SUMMARY"
                         else:
@@ -124,6 +182,8 @@ class LLMSemanticExtractor:
                                 raw_modal=modal_op or "specifies",
                                 current_modality=modality,
                             )
+                        if settings.enable_extraction_taxonomy_v2 and (norm_pred or "").strip().lower() == "has_validity_rule":
+                            norm_pred = "specifies"
 
                         cand = CandidateClaim.create(
                             envelope_id=unit.envelope_id,
@@ -147,10 +207,28 @@ class LLMSemanticExtractor:
                         claims.append(cand)
                     return claims
             except Exception as e:
-                logger.warning("LLM extraction failed, engaging DomainRuleExtractor fallback: %s", str(e))
+                err_str = f"{type(e).__name__}: {e}"
+                err_low = err_str.lower()
+                is_truncated = "TRUNCATED_EXTRACTION" in err_str
+                is_402 = "402" in err_low or "in_flight_budget_exhausted" in err_low
+                fb_key = "truncated" if is_truncated else ("provider_402" if is_402 else ("timeout" if "timeout" in err_low else "other_error"))
+                self.telemetry["fallback_events"] += 1
+                self.telemetry["fallback_reasons"][fb_key] = self.telemetry["fallback_reasons"].get(fb_key, 0) + 1
+                logger.warning("LLM extraction failed (%s), engaging DomainRuleExtractor fallback: %s", fb_key, str(e))
+                fallback_claims = DomainRuleExtractor.extract_from_unit(unit)
+                for fc in fallback_claims:
+                    fc.extraction_strategy = ExtractionStrategyType.LLM_SEMANTIC
+                    if settings.enable_extraction_taxonomy_v2 and (fc.predicate or "").strip().lower() == "has_validity_rule":
+                        fc.predicate = "specifies"
+                    fc.is_ambiguous = True
+                    fc.ambiguity_reason = "TRUNCATED_EXTRACTION" if is_truncated else ("PROVIDER_BUDGET_FALLBACK" if is_402 else "LLM_FALLBACK")
+                    fc.review_reason = "truncated_extraction" if is_truncated else ("provider_budget_fallback" if is_402 else "llm_fallback")
+                return fallback_claims
 
         # Fallback to deterministic domain rule extraction
         fallback_claims = DomainRuleExtractor.extract_from_unit(unit)
         for fc in fallback_claims:
             fc.extraction_strategy = ExtractionStrategyType.LLM_SEMANTIC
+            if settings.enable_extraction_taxonomy_v2 and (fc.predicate or "").strip().lower() == "has_validity_rule":
+                fc.predicate = "specifies"
         return fallback_claims

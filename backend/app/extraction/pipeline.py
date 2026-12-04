@@ -1,22 +1,146 @@
 """
 Layer 5: Candidate Extraction & Source-Aware Verification Pipeline.
-Orchestrates Layer 4 Evidence -> Candidate Discovery -> Strategy Routing -> Plugin Verification -> Completeness Ledger.
+Orchestrates Layer 4 Evidence -> Candidate Discovery -> Section Coalescing -> Bounded Concurrent Extraction -> Plugin Verification -> Completeness Ledger.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any, List
+import time
+from typing import Any, List, Optional, Tuple
 
+from app.core.config import settings
 from app.extraction.candidate_discovery import CandidateDiscoveryEngine
 from app.extraction.completeness_ledger import CompletenessLedger
-from app.extraction.models import CandidateClaim, Layer5ExtractionResult, UnitOutcome
+from app.extraction.models import CandidateClaim, ExtractionStrategyType, Layer5ExtractionResult, UnitOutcome
 from app.extraction.plugins import VerificationPluginManager
 from app.extraction.strategy_router import StrategyRouter
 from app.ingestion.envelope import CanonicalSourceEnvelope
-from app.ingestion.parsers.evidence_model import ParsedEvidenceResult
+from app.ingestion.parsers.evidence_model import ParsedEvidenceResult, ParsedEvidenceUnit
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_extraction_concurrency(override: Optional[int] = None) -> int:
+    if override is not None and override >= 1:
+        return override
+    cfg_val = getattr(settings, "extraction_concurrency", None)
+    if cfg_val is not None and int(cfg_val) >= 1:
+        return int(cfg_val)
+    prov = (getattr(settings, "llm_provider", "ollama") or "ollama").lower().strip()
+    if prov in ("openai", "openrouter", "ox-alpha", "ox_alpha", "oxalpha"):
+        return max(1, int(getattr(settings, "openrouter_extraction_concurrency", 3)))
+    return 3
+
+
+class _InFlightTokenBudget:
+    """Async token-budget semaphore to prevent exceeding OpenRouter in-flight token limits."""
+
+    def __init__(self, max_tokens: int):
+        self.max_tokens = max(4096, int(max_tokens))
+        self.in_flight = 0
+        self._cond = asyncio.Condition()
+
+    async def acquire(self, est_tokens: int) -> int:
+        tokens = min(self.max_tokens, max(512, est_tokens))
+        async with self._cond:
+            while self.in_flight + tokens > self.max_tokens and self.in_flight > 0:
+                await self._cond.wait()
+            self.in_flight += tokens
+            return tokens
+
+    async def release(self, tokens: int) -> None:
+        async with self._cond:
+            self.in_flight = max(0, self.in_flight - tokens)
+            self._cond.notify_all()
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError)):
+        return True
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    return any(tok in msg for tok in ("timeout", "timed out", "temporarily unavailable", "rate limit", "429", "402", "in_flight_budget_exhausted", "502", "503"))
+
+
+def _coalesce_units_by_section(
+    eligible_items: List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]],
+    max_chars: int = 2000,
+) -> List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]]:
+    """
+    Coalesce adjacent short LLM_SEMANTIC prose units sharing the same section heading into ~1,500-2,500 char chunks
+    while keeping tables, lists, headings, and non-LLM strategies separate and preserving constituent provenance.
+    """
+    if not eligible_items:
+        return []
+
+    coalesced: List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]] = []
+    buf_group: List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]] = []
+    buf_len = 0
+
+    def _flush() -> None:
+        nonlocal buf_group, buf_len
+        if not buf_group:
+            return
+        if len(buf_group) == 1:
+            coalesced.append(buf_group[0])
+        else:
+            first_idx, first_unit, first_strat = buf_group[0]
+            merged_text = "\n".join(u.content_text.strip() for _, u, _ in buf_group if u.content_text)
+            provenance = [
+                {
+                    "unit_id": u.unit_id,
+                    "page_number": (u.locator or {}).get("page") or (u.locator or {}).get("page_number"),
+                    "section_path": list(u.section_path or u.hierarchical_context or []),
+                    "char_start": u.char_start,
+                    "char_end": u.char_end,
+                }
+                for _, u, _ in buf_group
+            ]
+            merged_meta = dict(first_unit.metadata or {})
+            merged_meta["coalesced_units"] = provenance
+            merged_unit = first_unit.model_copy(
+                update={
+                    "content_text": merged_text,
+                    "char_end": buf_group[-1][1].char_end,
+                    "metadata": merged_meta,
+                }
+            )
+            coalesced.append((first_idx, merged_unit, first_strat))
+        buf_group = []
+        buf_len = 0
+
+    for orig_idx, unit, strategy in eligible_items:
+        is_mergeable = (
+            strategy == ExtractionStrategyType.LLM_SEMANTIC
+            and unit.block_type not in ("table_row", "list_item", "heading", "json_object", "sql_ddl")
+            and len(unit.content_text or "") < max_chars
+        )
+        if not is_mergeable:
+            _flush()
+            coalesced.append((orig_idx, unit, strategy))
+            continue
+
+        if not buf_group:
+            buf_group.append((orig_idx, unit, strategy))
+            buf_len = len(unit.content_text or "")
+            continue
+
+        prev_unit = buf_group[-1][1]
+        cur_sec = tuple(unit.section_path or unit.hierarchical_context or [])
+        prev_sec = tuple(prev_unit.section_path or prev_unit.hierarchical_context or [])
+        same_section = cur_sec == prev_sec
+        next_len = buf_len + 1 + len(unit.content_text or "")
+        if same_section and next_len <= max_chars:
+            buf_group.append((orig_idx, unit, strategy))
+            buf_len = next_len
+        else:
+            _flush()
+            buf_group.append((orig_idx, unit, strategy))
+            buf_len = len(unit.content_text or "")
+
+    _flush()
+    return coalesced
 
 
 class Layer5ExtractionPipeline:
@@ -26,16 +150,43 @@ class Layer5ExtractionPipeline:
         self,
         strategy_router: StrategyRouter | None = None,
         plugin_manager: VerificationPluginManager | None = None,
+        enable_concurrency: bool = True,
+        enable_coalescing: bool = True,
+        concurrency_override: Optional[int] = None,
     ):
         self.router = strategy_router or StrategyRouter()
         self.plugin_manager = plugin_manager or VerificationPluginManager()
+        self.enable_concurrency = enable_concurrency
+        self.enable_coalescing = enable_coalescing
+        self.concurrency_override = concurrency_override
+
+    async def _extract_with_retry(
+        self,
+        unit: ParsedEvidenceUnit,
+        strategy: ExtractionStrategyType,
+        unit_timeout: float,
+    ) -> List[CandidateClaim]:
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                return await asyncio.wait_for(self.router.extract(unit, strategy), timeout=unit_timeout)
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0 and _is_transient_error(exc):
+                    await asyncio.sleep(0.5)
+                    continue
+                raise
+        raise last_exc  # pragma: no cover
 
     async def process_envelope(
         self,
         envelope: CanonicalSourceEnvelope,
         evidence_result: ParsedEvidenceResult,
+        resume_checkpoint: Optional[dict] = None,
+        on_chunk_progress=None,
     ) -> Layer5ExtractionResult:
         """Processes an evidence result through Layer 5 extraction and verification."""
+        t0 = time.perf_counter()
         ledger = CompletenessLedger(envelope.envelope_id, envelope.asset_id)
         all_candidates: List[CandidateClaim] = []
 
@@ -45,9 +196,19 @@ class Layer5ExtractionPipeline:
         claims_verified_count = 0
         claims_rejected_count = 0
 
-        for unit in evidence_result.units:
+        self.router.llm_extractor.reset_telemetry()
+        eligible_items: List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]] = []
+        descriptive_retained = 0
+        descriptive_discarded = 0
+        for idx, unit in enumerate(evidence_result.units):
             is_eligible, strategy, reason = CandidateDiscoveryEngine.is_candidate(unit)
-
+            if reason == "Policy-relevant descriptive privacy/data-use prose routed to LLM semantic extraction.":
+                descriptive_retained += 1
+            elif not is_eligible and reason in (
+                "Informational prose without normative constraints.",
+                "Prose unit classified as non-rule context (hedging, capability, promotional).",
+            ):
+                descriptive_discarded += 1
             if not is_eligible:
                 ledger.record_entry(
                     unit_id=unit.unit_id,
@@ -58,29 +219,102 @@ class Layer5ExtractionPipeline:
                     failure_reason=reason,
                 )
                 continue
-
             candidates_found += 1
+            eligible_items.append((idx, unit, strategy))
 
-            # 2. Extract Claims using selected strategy
-            try:
-                extracted_claims = await self.router.extract(unit, strategy)
-            except Exception as e:
-                logger.error("Extraction failed for unit %s: %s", unit.unit_id, str(e))
+        work_items = (
+            _coalesce_units_by_section(eligible_items)
+            if self.enable_coalescing
+            else eligible_items
+        )
+
+        unit_timeout = float(getattr(settings, "extraction_unit_timeout_seconds", 45.0))
+        if (getattr(settings, "llm_provider", "ollama") or "ollama").lower().strip() == "ollama":
+            unit_timeout = max(unit_timeout, 120.0)
+        concurrency = _resolve_extraction_concurrency(self.concurrency_override) if self.enable_concurrency else 1
+        semaphore = asyncio.Semaphore(concurrency)
+        token_budget = _InFlightTokenBudget(
+            int(getattr(settings, "openrouter_max_in_flight_tokens", 50000))
+        )
+        max_out_tokens = int(getattr(settings, "llm_extraction_max_tokens", 2048))
+
+        cp = resume_checkpoint or {}
+        restored_chunk_claims: dict[str, list[dict]] = dict(cp.get("completed_chunk_claims") or {})
+        failed_chunks: list[dict] = list(cp.get("failed_chunks") or [])
+        completed_units_count = int(cp.get("units_completed") or 0)
+        chunks_total = len(work_items)
+        chunks_completed = len(restored_chunk_claims)
+        progress_lock = asyncio.Lock()
+
+        async def _run_one(chunk_idx: int, item: Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]):
+            orig_idx, unit, strategy = item
+            key = str(chunk_idx)
+            if key in restored_chunk_claims:
+                claims = [CandidateClaim.model_validate(cd) for cd in restored_chunk_claims[key]]
+                return orig_idx, unit, strategy, claims
+
+            async with semaphore:
+                est_tokens = (len(unit.content_text or "") // 3) + max_out_tokens + 600
+                held = await token_budget.acquire(est_tokens) if strategy == ExtractionStrategyType.LLM_SEMANTIC else 0
+                try:
+                    extracted = await self._extract_with_retry(unit, strategy, unit_timeout)
+                finally:
+                    if held:
+                        await token_budget.release(held)
+
+            if on_chunk_progress is not None:
+                async with progress_lock:
+                    nonlocal chunks_completed, completed_units_count
+                    chunks_completed += 1
+                    constituent = (unit.metadata or {}).get("coalesced_units")
+                    completed_units_count += len(constituent) if isinstance(constituent, list) else 1
+                    restored_chunk_claims[key] = [c.model_dump(mode="json") for c in extracted]
+                    await on_chunk_progress({
+                        "chunks_total": chunks_total,
+                        "chunks_completed": chunks_completed,
+                        "last_completed_chunk": chunk_idx + 1,
+                        "units_total": total_units,
+                        "units_completed": min(completed_units_count, total_units),
+                        "claims_extracted": sum(len(v) for v in restored_chunk_claims.values()),
+                        "failed_chunks": failed_chunks,
+                        "completed_chunk_claims": restored_chunk_claims,
+                    })
+            return orig_idx, unit, strategy, extracted
+
+        if self.enable_concurrency and len(work_items) > 1:
+            raw_results = await asyncio.gather(
+                *(_run_one(c_idx, item) for c_idx, item in enumerate(work_items)),
+                return_exceptions=True,
+            )
+        else:
+            raw_results = []
+            for c_idx, item in enumerate(work_items):
+                try:
+                    raw_results.append(await _run_one(c_idx, item))
+                except Exception as exc:
+                    raw_results.append(exc)
+
+        # Preserve original unit order when recording ledger entries and candidates
+        for c_idx, (item, res_or_exc) in enumerate(zip(work_items, raw_results)):
+            orig_idx, unit, strategy = item
+            if isinstance(res_or_exc, BaseException):
+                logger.error("Extraction failed for unit %s: %s", unit.unit_id, str(res_or_exc))
+                failed_chunks.append({"chunk_idx": c_idx, "unit_id": unit.unit_id, "error": str(res_or_exc)})
                 ledger.record_entry(
                     unit_id=unit.unit_id,
                     block_type=unit.block_type,
                     candidate_status="failed",
                     outcome=UnitOutcome.FAILED_RETRYABLE,
                     extractor_used=strategy.value,
-                    failure_reason=str(e),
+                    failure_reason=str(res_or_exc),
                 )
                 continue
 
+            _, unit, strategy, extracted_claims = res_or_exc
             claims_extracted_count += len(extracted_claims)
             unit_verified_all = True
             unit_failure_reason = None
 
-            # 3. Source-Aware Plugin Verification
             for claim in extracted_claims:
                 is_valid, plugin_name, v_reason, details = self.plugin_manager.verify_candidate(
                     candidate=claim,
@@ -103,7 +337,6 @@ class Layer5ExtractionPipeline:
 
                 all_candidates.append(claim)
 
-            # Record in Completeness Ledger with 6 explicit states
             if not extracted_claims:
                 outcome = UnitOutcome.PROCESSED_NO_CLAIMS
                 status_str = "no_claims"
@@ -131,6 +364,24 @@ class Layer5ExtractionPipeline:
             )
 
         summary = ledger.get_summary()
+        summary["extraction_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        summary["coalesced_chunks"] = len(work_items)
+        llm_tel = self.router.llm_extractor.get_telemetry()
+        llm_calls = max(1, llm_tel.get("llm_calls", 0))
+        fb_rate = round(llm_tel.get("fallback_events", 0) / llm_calls, 3) if llm_tel.get("llm_calls", 0) else 0.0
+        if fb_rate > 0.5 and llm_tel.get("llm_calls", 0) >= 4:
+            logger.warning(
+                "High LLM fallback rate (%.1f%%, 402=%d, trunc=%d) for asset=%s",
+                fb_rate * 100,
+                llm_tel.get("provider_402_errors", 0),
+                llm_tel.get("truncations", 0),
+                envelope.asset_id,
+            )
+        summary["concurrency_used"] = concurrency
+        summary["llm_telemetry"] = llm_tel
+        summary["llm_fallback_rate"] = fb_rate
+        summary["descriptive_units_retained"] = descriptive_retained
+        summary["descriptive_units_discarded"] = descriptive_discarded
 
         return Layer5ExtractionResult(
             envelope_id=envelope.envelope_id,

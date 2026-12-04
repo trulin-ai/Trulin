@@ -206,6 +206,46 @@ class PredicateRegistry:
 
     CANONICAL_PREDICATES: Set[str] = {p.value for p in CanonicalPredicate}
 
+    GOVERNED_V2_PREDICATES: Set[str] = {
+        "requires",
+        "prohibits",
+        "permits",
+        "specifies",
+        "applies_to",
+        "defines",
+    }
+
+    VERB_NORMALIZATION_MAP_V2: dict[str, str] = {
+        "provide": "specifies",
+        "provides": "specifies",
+        "require": "requires",
+        "requires": "requires",
+        "include": "specifies",
+        "includes": "specifies",
+        "share": "specifies",
+        "shares": "specifies",
+        "ensure": "requires",
+        "ensures": "requires",
+        "send": "specifies",
+        "sends": "specifies",
+        "receive": "specifies",
+        "receives": "specifies",
+        "turn": "specifies",
+        "turns": "specifies",
+        "choose": "permits",
+        "chooses": "permits",
+    }
+
+    @classmethod
+    def normalize_verb_v2(cls, predicate: str) -> tuple[str, bool]:
+        """Normalize supported common action verbs to governed V2 predicates without changing modality."""
+        if not predicate:
+            return predicate, False
+        p_clean = predicate.strip().lower()
+        if p_clean in cls.VERB_NORMALIZATION_MAP_V2:
+            return cls.VERB_NORMALIZATION_MAP_V2[p_clean], True
+        return predicate, False
+
     DISALLOWED_GENERIC_VERBS: Set[str] = {
         "be", "is", "are", "defines", "specifies", "cover", "covers", "return", "returns",
         "issue", "start", "verify", "override", "has_refund", "have", "has",

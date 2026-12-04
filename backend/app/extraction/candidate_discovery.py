@@ -43,6 +43,24 @@ class CandidateDiscoveryEngine:
     )
 
     @classmethod
+    def _is_policy_relevant_descriptive_prose(cls, text: str) -> bool:
+        """Detect privacy, data-use, retention, consent, sharing, and rights prose worth LLM semantic inspection."""
+        if not text or len(text.split()) < 12:
+            return False
+        low = text.lower()
+        # Skip translation-link / navigation lists
+        if low.count("http") >= 3 or "for translations of this" in low and len(text.split()) < 45:
+            return False
+        return bool(
+            re.search(
+                r"\b(?:personal\s+(?:data|information)|service\s+data|customer\s+data|privacy|disclos\w*|"
+                r"retain\w*|retention|consent|user\s+rights|data\s+subject|security\s+measures|"
+                r"shar(?:e|ing)|delet(?:e|ion)|process(?:ing|es)?|collect(?:s|ing|ion)?|subprocessor)\b",
+                low,
+            )
+        )
+
+    @classmethod
     def is_candidate(cls, unit: ParsedEvidenceUnit) -> Tuple[bool, ExtractionStrategyType, str]:
         """
         Evaluates an evidence unit.
@@ -165,6 +183,22 @@ class CandidateDiscoveryEngine:
             # Filter 4O: Orphan Column Index Tables (e.g. col0, col1, col2 or bullet-only headers)
             if cols and all(re.match(r"^(?:col\d+|●+|[\s•●❖\-_|*✓✔✗✘\.]+)$", str(k).strip()) or len(str(k).strip()) <= 2 for k in cols.keys()):
                 return False, ExtractionStrategyType.TABLE_AWARE, "Table row lacks semantic column headers; filtered from normative policy claims."
+
+            # Filter 4P: Empty-only, date-only, or website CTA/version-history rows
+            from app.core.config import settings as _cfg_tbl
+            if getattr(_cfg_tbl, "enable_extraction_taxonomy_v2", False):
+                if not non_empty_cells:
+                    return False, ExtractionStrategyType.TABLE_AWARE, "Table row contains only empty cells."
+                date_only_re = re.compile(
+                    r"^(?:last\s+modified\s+)?(?:\d{1,2}\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{2,4}(?:\s+\d{1,4})?$|^\d{4}[-/]\d{1,2}[-/]\d{1,2}$",
+                    re.IGNORECASE,
+                )
+                if all(date_only_re.match(v) or len(v) <= 4 for v in non_empty_cells):
+                    return False, ExtractionStrategyType.TABLE_AWARE, "Table row contains only dates or version timestamps."
+                if any(k in ("start free trial", "contact sales", "previous versions") for k in col_keys_lower):
+                    return False, ExtractionStrategyType.TABLE_AWARE, "Table row is website CTA or version-history navigation."
+                if any(re.match(r"^col\d+$", k) for k in col_keys_lower):
+                    return False, ExtractionStrategyType.TABLE_AWARE, "Table row contains unresolved colN headers."
 
             # Eligible: Policy Matrix (e.g. Grade Notice Duration Matrix)
             if s_data.get("is_ambiguous"):
@@ -291,7 +325,11 @@ class CandidateDiscoveryEngine:
                 return False, ExtractionStrategyType.LLM_SEMANTIC, "Informational guidance or purpose statement; filtered from decision gate."
 
             # Filter out purely descriptive statements unless unit contains explicit obligation modals
+            # or is policy-relevant privacy/data-use prose under taxonomy v2
+            from app.core.config import settings as _cfg_desc
             if (not is_decision_eligible or modality == "DESCRIPTIVE") and not has_obligations:
+                if getattr(_cfg_desc, "enable_extraction_taxonomy_v2", False) and cls._is_policy_relevant_descriptive_prose(text):
+                    return True, ExtractionStrategyType.LLM_SEMANTIC, "Policy-relevant descriptive privacy/data-use prose routed to LLM semantic extraction."
                 return False, ExtractionStrategyType.LLM_SEMANTIC, "Informational prose without normative constraints."
 
             # Allow macro summary statements for non-canonical derived summary extraction
@@ -325,14 +363,27 @@ class CandidateDiscoveryEngine:
             has_modal = bool(cls.MODAL_PATTERN.search(text))
             has_threshold = bool(cls.THRESHOLD_PATTERN.search(text))
 
+            from app.core.config import settings as _cfg_cd
+            use_v2_llm_routing = getattr(_cfg_cd, "enable_extraction_taxonomy_v2", False)
+            target_prose_strategy = (
+                ExtractionStrategyType.LLM_SEMANTIC
+                if use_v2_llm_routing
+                else ExtractionStrategyType.DOMAIN_RULES
+            )
+
             if modality == "PROHIBITION":
-                return True, ExtractionStrategyType.DOMAIN_RULES, "Strict policy prohibition clause."
+                return True, target_prose_strategy, "Strict policy prohibition clause."
             elif has_modal and has_threshold:
-                return True, ExtractionStrategyType.DOMAIN_RULES, "Strict policy clause with modal obligations and numerical thresholds."
+                return True, target_prose_strategy, "Strict policy clause with modal obligations and numerical thresholds."
             elif has_modal or modality in ("OBLIGATION", "PERMISSION"):
-                return True, ExtractionStrategyType.DOMAIN_RULES, "Normative assertion containing modal requirements or discretionary permissions."
+                return True, target_prose_strategy, "Normative assertion containing modal requirements or discretionary permissions."
             elif has_threshold and len(text.split()) > 4:
                 return True, ExtractionStrategyType.LLM_SEMANTIC, "Factual claim containing quantitative thresholds."
+            elif use_v2_llm_routing and len(text.split()) >= 15 and any(
+                kw in text.lower()
+                for kw in ("data", "privacy", "personal", "customer", "google", "microsoft", "process", "processing", "security", "services", "notice", "addendum")
+            ):
+                return True, ExtractionStrategyType.LLM_SEMANTIC, "Substantive policy/privacy prose routed to LLM semantic extraction."
             return False, ExtractionStrategyType.LLM_SEMANTIC, "Informational prose without normative constraints."
 
         # 7. Headings (context providers, generally not standalone claims)
