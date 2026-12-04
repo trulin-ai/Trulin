@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any, Dict, List
 
 from app.core.config import settings
@@ -90,10 +91,12 @@ class LLMSemanticExtractor:
                             if attempt_402 < 3:
                                 await asyncio.sleep(2.0 * (attempt_402 + 1))
                                 continue
-                        elif "429" in err_low or "rate limit" in err_low:
+                        elif "429" in err_low or "rate limit" in err_low or "resource_exhausted" in err_low:
                             self.telemetry["rate_limits"] += 1
-                            if attempt_402 < 2:
-                                await asyncio.sleep(2.0 * (attempt_402 + 1))
+                            if attempt_402 < 3:
+                                m_retry = re.search(r"retry\s+in\s+(\d+(?:\.\d+)?)s", err_low)
+                                wait_s = min(65.0, float(m_retry.group(1)) + 1.0) if m_retry else (2.0 * (attempt_402 + 1))
+                                await asyncio.sleep(wait_s)
                                 continue
                         elif "timeout" in err_low or isinstance(call_err, asyncio.TimeoutError):
                             self.telemetry["timeouts"] += 1

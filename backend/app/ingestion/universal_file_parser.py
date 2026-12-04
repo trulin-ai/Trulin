@@ -697,7 +697,7 @@ class UniversalFileParser:
             (r"\bprimar\s+y\b", "primary"),
             (r"\bHIPA\s+A\b", "HIPAA"),
             (r"\bpar\s+ty\b", "party"),
-            (r"\bpar\s+ties\b", "parties"),
+            (r"par\s+ties\b", "parties"),
             (r"\bpar\s+t\b", "part"),
             (r"\bsur\s+vive", "survive"),
             (r"\bexpir\s+y\b", "expiry"),

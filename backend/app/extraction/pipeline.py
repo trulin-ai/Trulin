@@ -229,8 +229,12 @@ class Layer5ExtractionPipeline:
         )
 
         unit_timeout = float(getattr(settings, "extraction_unit_timeout_seconds", 45.0))
-        if (getattr(settings, "llm_provider", "ollama") or "ollama").lower().strip() == "ollama":
+        prov_now = (getattr(settings, "llm_provider", "ollama") or "ollama").lower().strip()
+        is_gemini_openai = prov_now == "openai" and "generativelanguage.googleapis.com" in (getattr(settings, "openai_base_url", "") or "").lower()
+        if prov_now == "ollama":
             unit_timeout = max(unit_timeout, 120.0)
+        elif is_gemini_openai:
+            unit_timeout = max(unit_timeout, 95.0)
         concurrency = _resolve_extraction_concurrency(self.concurrency_override) if self.enable_concurrency else 1
         semaphore = asyncio.Semaphore(concurrency)
         token_budget = _InFlightTokenBudget(
@@ -258,6 +262,8 @@ class Layer5ExtractionPipeline:
                 held = await token_budget.acquire(est_tokens) if strategy == ExtractionStrategyType.LLM_SEMANTIC else 0
                 try:
                     extracted = await self._extract_with_retry(unit, strategy, unit_timeout)
+                    if is_gemini_openai and strategy == ExtractionStrategyType.LLM_SEMANTIC:
+                        await asyncio.sleep(4.2)
                 finally:
                     if held:
                         await token_budget.release(held)

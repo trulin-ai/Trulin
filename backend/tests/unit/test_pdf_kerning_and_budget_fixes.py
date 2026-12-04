@@ -244,3 +244,105 @@ def test_exact_pricing_answers_when_all_constraints_explicitly_grounded():
     contract = PolicyAnswerSynthesizer.synthesize_structured(query=q, citations=cits)
     assert contract.status != "ABSTAINED"
     assert "$264" in contract.bottom_line_answer
+
+
+@pytest.mark.asyncio
+async def test_llm_extractor_honors_429_retry_in_delay():
+    provider = MagicMock()
+    call_count = 0
+
+    async def rate_limited_extract(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            raise RuntimeError("Error code: 429 - RESOURCE_EXHAUSTED. Please retry in 12.5s.")
+        return SimpleNamespace(
+            extraction_model="gemini-3.5-flash-lite",
+            claims=[
+                SimpleNamespace(
+                    claim_text="Google may terminate this Agreement upon 30 days' notice.",
+                    subject="Google",
+                    predicate="has_notice_period",
+                    object="this Agreement upon 30 days' notice",
+                    claim_type="policy",
+                    modality="PERMISSION",
+                    evidence_text_span="Google may terminate this Agreement upon 30 days' notice.",
+                )
+            ],
+        )
+
+    provider.extract_claims = AsyncMock(side_effect=rate_limited_extract)
+    extractor = LLMSemanticExtractor(provider=provider)
+    unit = ParsedEvidenceUnit(
+        unit_id="u_429",
+        envelope_id=uuid.uuid4(),
+        asset_id="a1",
+        block_type="paragraph",
+        content_text="Google may terminate this Agreement upon 30 days' notice.",
+        content_hash="h429",
+        content_role=ContentRole.POLICY_RULE,
+    )
+
+    sleep_mock = AsyncMock()
+    with patch("app.extraction.extractors.llm_extractor.asyncio.sleep", new=sleep_mock):
+        claims = await extractor.extract_from_unit(unit)
+
+    assert len(claims) == 1
+    assert extractor.telemetry["rate_limits"] == 1
+    assert extractor.telemetry["fallback_events"] == 0
+    sleep_mock.assert_awaited_once_with(13.5)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_paces_gemini_15_rpm_and_respects_sequential_concurrency():
+    import asyncio
+    from app.core.config import settings
+    from app.extraction.pipeline import Layer5ExtractionPipeline
+
+    units = [
+        ParsedEvidenceUnit(
+            unit_id=f"u_seq_{i}",
+            envelope_id=uuid.uuid4(),
+            asset_id="a1",
+            block_type="paragraph",
+            content_text=f"Google must protect Customer Data under clause {i}. " + ("Additional compliance terms apply. " * 75),
+            content_hash=f"hs{i}",
+            content_role=ContentRole.POLICY_RULE,
+        )
+        for i in range(2)
+    ]
+    envelope = MagicMock()
+    envelope.envelope_id = uuid.uuid4()
+    envelope.asset_id = "a1"
+    evidence_result = MagicMock()
+    evidence_result.units = units
+    evidence_result.assets = []
+
+    active = 0
+    max_active = 0
+    real_sleep = asyncio.sleep
+
+    async def tracked_extract(unit, strategy):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await real_sleep(0)
+        active -= 1
+        return []
+
+    sleep_mock = AsyncMock()
+    pipeline = Layer5ExtractionPipeline(enable_concurrency=True)
+    with (
+        patch.object(settings, "llm_provider", "openai"),
+        patch.object(settings, "openai_base_url", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+        patch.object(settings, "extraction_concurrency", 1),
+        patch("app.extraction.pipeline.CandidateDiscoveryEngine.is_candidate", return_value=(True, ExtractionStrategyType.LLM_SEMANTIC, "test")),
+        patch.object(pipeline.router, "extract", side_effect=tracked_extract),
+        patch("app.extraction.pipeline.asyncio.sleep", new=sleep_mock),
+    ):
+        res = await pipeline.process_envelope(envelope, evidence_result)
+
+    assert max_active == 1
+    assert res.ledger_summary["concurrency_used"] == 1
+    gemini_sleeps = [c.args[0] for c in sleep_mock.await_args_list if c.args and c.args[0] == 4.2]
+    assert len(gemini_sleeps) == 2
