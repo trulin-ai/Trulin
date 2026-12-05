@@ -871,3 +871,59 @@ def test_priority_b_predicates_settlement_gate_and_controlled_remediation():
         "Any settlement requiring the indemnified party to admit liability requires the indemnified party's and indemnifying party's consent.",
     )
     assert new_subj == "Each party"
+
+
+@pytest.mark.parametrize(
+    "pred",
+    [
+        "requires_temporary_access_on_demand_grant",
+        "requires_customer_approval_for_support_access",
+        "requires_security_and_privacy_training",
+        "requires_customer_notification_of_data_requests",
+        "requires_lawful_process_for_data_disclosure",
+        "requires_data_owner_responsibility",
+        "requires_mfa_and_biometric_data_center_access",
+        "requires_accurate_emergency_address_registration",
+        "requires_emergency_address_update_notification",
+        "may_not_support_emergency_alerts",
+        "may_not_support_text_to_emergency_services",
+        "requires_12_month_deprecation_notice",
+    ],
+)
+def test_selective_batch_canonical_predicates_registered(pred):
+    from app.extraction.predicate_registry import PredicateRegistry
+
+    assert PredicateRegistry.get_predicate_class(pred) == "canonical"
+
+
+def test_google_voice_limitation_predicates_enforce_negative_polarity():
+    from app.services.gate_contract import GateFailureCode, SharedGateRequest, SharedGovernanceGateEngine
+
+    ok_res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Emergency Alerts may not be received via Google Voice if devices are set to Wi-Fi only mode.",
+            subject="Emergency Alerts",
+            predicate="may_not_support_emergency_alerts",
+            object_val="if devices are set to Wi-Fi only mode",
+            conditions=["if devices are set to Wi-Fi only mode"],
+            evidence_quote="Emergency Alerts may not be received via Google Voice if devices are set to Wi-Fi only mode.",
+            document_text="Emergency Alerts may not be received via Google Voice if devices are set to Wi-Fi only mode.",
+            claim_type="rule",
+        )
+    )
+    assert ok_res.polarity_consistency is True
+    assert ok_res.condition_preservation is True
+
+    bad_res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Emergency Alerts are always supported via Google Voice.",
+            subject="Emergency Alerts",
+            predicate="may_not_support_emergency_alerts",
+            object_val="Google Voice",
+            evidence_quote="Emergency Alerts are always supported via Google Voice.",
+            document_text="Emergency Alerts are always supported via Google Voice.",
+            claim_type="rule",
+        )
+    )
+    assert bad_res.polarity_consistency is False
+    assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes

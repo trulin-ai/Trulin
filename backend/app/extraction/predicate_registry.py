@@ -215,6 +215,24 @@ class CanonicalPredicate(str, Enum):
     MAY_TERMINATE_FOR_LEGAL_VIOLATION = "may_terminate_for_legal_violation"
     MAY_TERMINATE_FOR_INACTIVITY_AFTER_NOTICE = "may_terminate_for_inactivity_after_notice"
 
+    # Batch 1: Google Security Predicates
+    REQUIRES_TEMPORARY_ACCESS_ON_DEMAND_GRANT = "requires_temporary_access_on_demand_grant"
+    REQUIRES_CUSTOMER_APPROVAL_FOR_SUPPORT_ACCESS = "requires_customer_approval_for_support_access"
+    REQUIRES_SECURITY_AND_PRIVACY_TRAINING = "requires_security_and_privacy_training"
+    REQUIRES_CUSTOMER_NOTIFICATION_OF_DATA_REQUESTS = "requires_customer_notification_of_data_requests"
+    REQUIRES_LAWFUL_PROCESS_FOR_DATA_DISCLOSURE = "requires_lawful_process_for_data_disclosure"
+    REQUIRES_DATA_OWNER_RESPONSIBILITY = "requires_data_owner_responsibility"
+    REQUIRES_MFA_AND_BIOMETRIC_DATA_CENTER_ACCESS = "requires_mfa_and_biometric_data_center_access"
+
+    # Batch 2: Google Voice Emergency-Service Predicates
+    REQUIRES_ACCURATE_EMERGENCY_ADDRESS_REGISTRATION = "requires_accurate_emergency_address_registration"
+    REQUIRES_EMERGENCY_ADDRESS_UPDATE_NOTIFICATION = "requires_emergency_address_update_notification"
+    MAY_NOT_SUPPORT_EMERGENCY_ALERTS = "may_not_support_emergency_alerts"
+    MAY_NOT_SUPPORT_TEXT_TO_EMERGENCY_SERVICES = "may_not_support_text_to_emergency_services"
+
+    # Batch 3: GCP Deprecation Notice Predicate
+    REQUIRES_12_MONTH_DEPRECATION_NOTICE = "requires_12_month_deprecation_notice"
+
 
 class PredicateRegistry:
     """

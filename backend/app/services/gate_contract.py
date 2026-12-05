@@ -170,6 +170,8 @@ class SharedGovernanceGateEngine:
         "prohibits_misrepresentation",
         "prohibits_creation",
         "excludes_indemnification_obligation",
+        "may_not_support_emergency_alerts",
+        "may_not_support_text_to_emergency_services",
     }
 
     OBLIGATION_PREDICATES = {
