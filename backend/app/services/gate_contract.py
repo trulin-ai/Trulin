@@ -145,6 +145,7 @@ class SharedGovernanceGateEngine:
         r"agrees?\s+to|authorizes?|grants?|retains?|warrants?|reserves?|assigns?|requires?|"
         r"(?:is|are|remains)\s+responsible\s+for|has\s+a\b|has\s+the\s+right\s+to\b|"
         r"is\s+limited\s+to\b|is\s+capped\s+at\b|shall\s+be\s+limited\s+to\b|liability\s+is\s+the\b|"
+        r"(?:is|are)\s+subject\s+to\b|"
         r"must\s+not|may\s+not|will\s+not|shall\s+not|neither\s+party\s+will|is\s+not\s+licensed\s+to|prohibited\s+from|"
         r"non-refundable|not\s+refundable|not\s+eligible|never\s+expire|applies|"
         r"(?:is|are)\s+issued|submits?|decides?|refunded|refunds?|receives?|bonus|deducted(?:\s+from)?|"
@@ -167,6 +168,8 @@ class SharedGovernanceGateEngine:
         "prohibits_engagement",
         "prohibits_facilitation",
         "prohibits_misrepresentation",
+        "prohibits_creation",
+        "excludes_indemnification_obligation",
     }
 
     OBLIGATION_PREDICATES = {
@@ -519,10 +522,11 @@ class SharedGovernanceGateEngine:
         has_condition_cue = bool(cls.CONDITION_CUE_PATTERN.search(evidence_lower))
         if has_condition_cue:
             # Ensure conditions are captured in req.conditions, object, or claim_text
+            condition_cues = ("if", "when", "provided", "under", "subject to")
             condition_captured = bool(req.conditions) or any(
-                cue in (req.object_val or "").lower() for cue in ("if", "when", "provided", "under")
+                cue in (req.object_val or "").lower() for cue in condition_cues
             ) or any(
-                cue in (req.claim_text or "").lower() for cue in ("if", "when", "provided", "under")
+                cue in (req.claim_text or "").lower() for cue in condition_cues
             )
             if not condition_captured:
                 res.condition_preservation = False

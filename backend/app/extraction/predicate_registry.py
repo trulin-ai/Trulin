@@ -203,6 +203,14 @@ class CanonicalPredicate(str, Enum):
     PROHIBITS_ENGAGEMENT = "prohibits_engagement"
     PROHIBITS_FACILITATION = "prohibits_facilitation"
     PROHIBITS_MISREPRESENTATION = "prohibits_misrepresentation"
+    PROHIBITS_CREATION = "prohibits_creation"
+    MAY_CREATE = "may_create"
+    REQUIRES_HUMAN_OVERSIGHT_FOR_HIGH_RISK_AUTOMATED_DECISIONS = "requires_human_oversight_for_high_risk_automated_decisions"
+    EXCLUDES_INDEMNIFICATION_OBLIGATION = "excludes_indemnification_obligation"
+    MAY_TERMINATE_FOR_CONVENIENCE = "may_terminate_for_convenience"
+    REQUIRES_SECURE_STORAGE_UNTIL_PHYSICAL_DESTRUCTION = "requires_secure_storage_until_physical_destruction"
+    REQUIRES_SECURE_RECYCLING_OF_RETIRED_STORAGE = "requires_secure_recycling_of_retired_storage"
+    MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY = "may_issue_deletion_requests_automatically"
 
 
 class PredicateRegistry:
@@ -432,6 +440,23 @@ class PredicateRegistry:
         "must not facilitate": CanonicalPredicate.PROHIBITS_FACILITATION.value,
         "must_not_misrepresent": CanonicalPredicate.PROHIBITS_MISREPRESENTATION.value,
         "must not misrepresent": CanonicalPredicate.PROHIBITS_MISREPRESENTATION.value,
+        "must_not_make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "must not make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "cannot_make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "cannot make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "can_make": CanonicalPredicate.MAY_CREATE.value,
+        "can make": CanonicalPredicate.MAY_CREATE.value,
+        "cannot_make_automated_decisions_with_material_detrimental_impact_without_human_supervision_in_high_risk_domains": CanonicalPredicate.REQUIRES_HUMAN_OVERSIGHT_FOR_HIGH_RISK_AUTOMATED_DECISIONS.value,
+        "obligation does not apply": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "will not apply": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "shall not apply": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "no obligation": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "terminate for convenience": CanonicalPredicate.MAY_TERMINATE_FOR_CONVENIENCE.value,
+        "terminate for its convenience": CanonicalPredicate.MAY_TERMINATE_FOR_CONVENIENCE.value,
+        "is stored securely until physical destruction": CanonicalPredicate.REQUIRES_SECURE_STORAGE_UNTIL_PHYSICAL_DESTRUCTION.value,
+        "are recycled at a secure facility": CanonicalPredicate.REQUIRES_SECURE_RECYCLING_OF_RETIRED_STORAGE.value,
+        "can_issue_deletion_requests_automatically": CanonicalPredicate.MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY.value,
+        "can issue deletion requests automatically": CanonicalPredicate.MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY.value,
         "governed by the laws of": CanonicalPredicate.HAS_GOVERNING_LAW.value,
         "distinct and severable": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,
         "severability": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,

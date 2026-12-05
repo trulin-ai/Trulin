@@ -689,3 +689,109 @@ def test_genai_prohibition_predicate_aliases_route_through_validation(raw_pred, 
     assert bad_res.polarity_consistency is False
     assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes
     assert bad_res.all_gates_passed is False
+
+
+def test_excludes_indemnification_obligation_passes_with_negated_evidence_and_blocks_affirmative():
+    from app.services.gate_contract import GateFailureCode, SharedGateRequest, SharedGovernanceGateEngine
+
+    ok_res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Sections 13.1 and 13.2 will not apply to any Services provided to Customer free of charge.",
+            subject="Sections 13.1 and 13.2",
+            predicate="excludes_indemnification_obligation",
+            object_val="free of charge Services",
+            evidence_quote="Sections 13.1 and 13.2 will not apply to any Services provided to Customer free of charge.",
+            document_text="Sections 13.1 and 13.2 will not apply to any Services provided to Customer free of charge.",
+            claim_type="rule",
+        )
+    )
+    assert ok_res.predicate_normativity is True
+    assert ok_res.polarity_consistency is True
+
+    bad_res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Customer will indemnify Google against Third-Party Legal Proceedings.",
+            subject="Customers",
+            predicate="excludes_indemnification_obligation",
+            object_val="Google",
+            evidence_quote="Customer will indemnify Google against Third-Party Legal Proceedings.",
+            document_text="Customer will indemnify Google against Third-Party Legal Proceedings.",
+            claim_type="rule",
+        )
+    )
+    assert bad_res.polarity_consistency is False
+    assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes
+
+
+def test_maps_condition_preservation_and_termination_for_convenience():
+    from app.services.gate_contract import GateFailureCode, SharedGateRequest, SharedGovernanceGateEngine
+
+    # Condition preserved with "subject to"
+    ok_indem = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Google's indemnity obligations are subject to the liability cap in Section 15.1(b).",
+            subject="Google",
+            predicate="has_indemnification_obligation",
+            object_val="subject to the liability cap in Section 15.1(b)",
+            conditions=["subject to the liability cap in Section 15.1(b)"],
+            evidence_quote="Google's indemnity obligations are subject to the liability cap in Section 15.1(b).",
+            document_text="Google's indemnity obligations are subject to the liability cap in Section 15.1(b).",
+            claim_type="rule",
+        )
+    )
+    assert ok_indem.condition_preservation is True
+    assert ok_indem.modality_consistency is True
+
+    # Condition dropped -> ERR_CONDITION_LOST
+    lost_cond = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Google has indemnity obligations.",
+            subject="Google",
+            predicate="has_indemnification_obligation",
+            object_val="Customer",
+            evidence_quote="Google's indemnity obligations are subject to the liability cap in Section 15.1(b).",
+            document_text="Google's indemnity obligations are subject to the liability cap in Section 15.1(b).",
+            claim_type="rule",
+        )
+    )
+    assert lost_cond.condition_preservation is False
+    assert GateFailureCode.ERR_CONDITION_LOST.value in lost_cond.reason_codes
+
+    # Termination for convenience with condition preserved
+    ok_term = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Subject to any financial commitments in an Order Form, Customer may terminate this Agreement for its convenience.",
+            subject="Customers",
+            predicate="may_terminate_for_convenience",
+            object_val="this Agreement for its convenience",
+            conditions=["Subject to any financial commitments in an Order Form"],
+            evidence_quote="Subject to any financial commitments in an Order Form, Customer may terminate this Agreement for its convenience.",
+            document_text="Subject to any financial commitments in an Order Form, Customer may terminate this Agreement for its convenience.",
+            claim_type="rule",
+        )
+    )
+    assert ok_term.predicate_normativity is True
+    assert ok_term.condition_preservation is True
+
+
+@pytest.mark.parametrize(
+    "raw_pred,expected_canonical",
+    [
+        ("must_not_make", "prohibits_creation"),
+        ("cannot_make", "prohibits_creation"),
+        ("can_make", "may_create"),
+        (
+            "cannot_make_automated_decisions_with_material_detrimental_impact_without_human_supervision_in_high_risk_domains",
+            "requires_human_oversight_for_high_risk_automated_decisions",
+        ),
+        ("is stored securely until physical destruction", "requires_secure_storage_until_physical_destruction"),
+        ("are recycled at a secure facility", "requires_secure_recycling_of_retired_storage"),
+        ("can_issue_deletion_requests_automatically", "may_issue_deletion_requests_automatically"),
+    ],
+)
+def test_narrow_genai_oversight_and_deletion_predicate_aliases(raw_pred, expected_canonical):
+    from app.extraction.predicate_registry import PredicateRegistry
+
+    assert PredicateRegistry.get_predicate_class(raw_pred) == "alias"
+    assert PredicateRegistry.RAW_PHRASE_MAPPINGS[raw_pred] == expected_canonical
+    assert PredicateRegistry.get_predicate_class(expected_canonical) == "canonical"

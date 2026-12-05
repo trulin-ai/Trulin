@@ -293,6 +293,8 @@ class DomainRuleExtractor:
             clean_obj = raw_pred_obj.strip().rstrip(".:")
             # Strip dangling introductory relative clause
             clean_obj = re.sub(r"\s+which\s+(?:may\s+)?arise\s+resulting\s+from(?:\s+or\s+by\s+virtue\s+of)?\s*:?$", "", clean_obj, flags=re.IGNORECASE).strip()
+            if re.search(r"\b(?:does\s+not\s+apply|do\s+not\s+apply|will\s+not\s+apply|shall\s+not\s+apply|no\s+obligation)\b", sent_lower):
+                return "excludes_indemnification_obligation", clean_obj, "PROHIBITION"
             return "has_indemnification_obligation", clean_obj, "OBLIGATION"
         if "material change" in sent_lower:
             return "has_material_change_notice_requirement", raw_pred_obj, "OBLIGATION"
@@ -3655,6 +3657,8 @@ class DomainRuleExtractor:
                         predicate = "has_warranty_obligation"
                     elif any(w in clean_s.lower() for w in ("may not assign", "cannot assign", "without prior written consent")):
                         predicate = "restricts_assignment"
+                    elif any(w in clean_s.lower() for w in ("for convenience", "for its convenience")) and "terminate" in clean_s.lower():
+                        predicate = "may_terminate_for_convenience"
                     elif any(w in clean_s.lower() for w in ("material breach", "terminate for breach")):
                         predicate = "may_terminate_for_material_breach_on_30_days_notice"
                     elif any(w in clean_s.lower() for w in ("terminate this agreement without cause", "terminate without cause")):
