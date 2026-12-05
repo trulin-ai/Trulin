@@ -162,7 +162,34 @@ class SharedGovernanceGateEngine:
         "cannot_be_applied_retroactively",
         "prohibits_pay_in_lieu_of_notice",
         "must_not_modify_agreement",
+        "prohibits",
+        "prohibits_generation",
+        "prohibits_engagement",
+        "prohibits_facilitation",
+        "prohibits_misrepresentation",
     }
+
+    OBLIGATION_PREDICATES = {
+        "has_indemnification_obligation",
+        "requires_mutual_indemnification",
+        "has_warranty_obligation",
+        "requires_tax_payment",
+        "requires_record_retention",
+        "requires",
+    }
+
+    NEGATED_PERMISSION_PATTERN = re.compile(
+        r"\b(?:may\s+not|cannot|can't|must\s+not|shall\s+not|will\s+not|"
+        r"is\s+not\s+permitted|are\s+not\s+permitted|prohibited\s+from|"
+        r"not\s+allowed\s+to|not\s+use)\b",
+        re.IGNORECASE,
+    )
+
+    NEGATED_OBLIGATION_PATTERN = re.compile(
+        r"\b(?:does\s+not\s+apply|do\s+not\s+apply|will\s+not\s+apply|"
+        r"shall\s+not\s+apply|not\s+obligated|no\s+obligation|has\s+no\s+obligation)\b",
+        re.IGNORECASE,
+    )
 
     NEGATIVE_POLARITY_PATTERN = re.compile(
         r"\b(not|no|never|cannot|can't|won't|neither|nor|non-refundable|nonrefundable|prohibited|refuse|without)\b",
@@ -199,6 +226,10 @@ class SharedGovernanceGateEngine:
         "will_issue_refund",
         "can_initiate_return",
         "may_receive_store_credit",
+        "has_permitted_use_scope",
+        "permits",
+        "may_use",
+        "can_use",
     }
 
     NON_NORMATIVE_CONTENT_ROLES = {
@@ -353,6 +384,9 @@ class SharedGovernanceGateEngine:
         # ---------------------------------------------------------------------
         pred_clean = (req.predicate or "").strip().lower()
         pred_class = PredicateRegistry.get_predicate_class(pred_clean)
+        if pred_class == "alias" and pred_clean in PredicateRegistry.RAW_PHRASE_MAPPINGS:
+            pred_clean = PredicateRegistry.RAW_PHRASE_MAPPINGS[pred_clean]
+            pred_class = PredicateRegistry.get_predicate_class(pred_clean)
 
         if pred_class == "catch_all":
             res.predicate_normativity = False
@@ -411,12 +445,27 @@ class SharedGovernanceGateEngine:
         # ---------------------------------------------------------------------
         # Polarity check
         combined_text = f"{req.claim_text} {evidence_str}".strip()
+        ev_or_claim = evidence_str or req.claim_text or ""
         has_negative_polarity = bool(cls.NEGATIVE_POLARITY_PATTERN.search(combined_text))
 
         if pred_clean in cls.PROHIBITION_PREDICATES and not has_negative_polarity:
             res.polarity_consistency = False
             reasons.append(
                 f"Polarity inversion failure: Prohibition predicate '{req.predicate}' contradicts affirmative phrasing lacking negation."
+            )
+            codes.append(GateFailureCode.ERR_POLARITY_INVERSION.value)
+        elif pred_clean in cls.AFFIRMATIVE_PERMISSION_PREDICATES and cls.NEGATED_PERMISSION_PATTERN.search(ev_or_claim):
+            res.polarity_consistency = False
+            reasons.append(
+                f"Polarity inversion failure: Evidence contains negated permission ('may not'/'cannot'/'prohibited'), "
+                f"contradicting affirmative permission predicate '{req.predicate}'."
+            )
+            codes.append(GateFailureCode.ERR_POLARITY_INVERSION.value)
+        elif pred_clean in cls.OBLIGATION_PREDICATES and cls.NEGATED_OBLIGATION_PATTERN.search(ev_or_claim):
+            res.polarity_consistency = False
+            reasons.append(
+                f"Polarity inversion failure: Evidence states obligation does not apply ('will not apply'/'does not apply'), "
+                f"contradicting affirmative obligation predicate '{req.predicate}'."
             )
             codes.append(GateFailureCode.ERR_POLARITY_INVERSION.value)
         else:

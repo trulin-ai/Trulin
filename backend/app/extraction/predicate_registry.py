@@ -198,6 +198,12 @@ class CanonicalPredicate(str, Enum):
     MAY_CHOOSE_ALTERNATIVE_OFFERING = "may_choose_alternative_offering"
     HAS_GOVERNING_LAW = "has_governing_law"
 
+    # GenAI & Policy Prohibition Predicates
+    PROHIBITS_GENERATION = "prohibits_generation"
+    PROHIBITS_ENGAGEMENT = "prohibits_engagement"
+    PROHIBITS_FACILITATION = "prohibits_facilitation"
+    PROHIBITS_MISREPRESENTATION = "prohibits_misrepresentation"
+
 
 class PredicateRegistry:
     """
@@ -418,6 +424,14 @@ class PredicateRegistry:
         "confidentiality obligations survive": CanonicalPredicate.HAS_CONFIDENTIALITY_SURVIVAL.value,
         "survives termination": CanonicalPredicate.HAS_CONFIDENTIALITY_SURVIVAL.value,
         "governed by the laws": CanonicalPredicate.HAS_GOVERNING_LAW.value,
+        "must_not_generate": CanonicalPredicate.PROHIBITS_GENERATION.value,
+        "must not generate": CanonicalPredicate.PROHIBITS_GENERATION.value,
+        "must_not_engage_in": CanonicalPredicate.PROHIBITS_ENGAGEMENT.value,
+        "must not engage in": CanonicalPredicate.PROHIBITS_ENGAGEMENT.value,
+        "must_not_facilitate": CanonicalPredicate.PROHIBITS_FACILITATION.value,
+        "must not facilitate": CanonicalPredicate.PROHIBITS_FACILITATION.value,
+        "must_not_misrepresent": CanonicalPredicate.PROHIBITS_MISREPRESENTATION.value,
+        "must not misrepresent": CanonicalPredicate.PROHIBITS_MISREPRESENTATION.value,
         "governed by the laws of": CanonicalPredicate.HAS_GOVERNING_LAW.value,
         "distinct and severable": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,
         "severability": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,

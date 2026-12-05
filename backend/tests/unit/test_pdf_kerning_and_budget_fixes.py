@@ -603,3 +603,89 @@ def test_specific_fact_grounding_answers_when_sla_percentage_explicit():
     contract = PolicyAnswerSynthesizer.synthesize_structured(query=q, citations=cits)
     assert contract.status != "ABSTAINED"
     assert "99.9%" in contract.bottom_line_answer
+
+
+@pytest.mark.parametrize(
+    "predicate,subject,claim_text,evidence_quote",
+    [
+        (
+            "has_indemnification_obligation",
+            "Sections 13.1 and 13.2",
+            "Sections 13.1 and 13.2 will not apply to any Services provided to Customer free of charge.",
+            "Sections 13.1 and 13.2 will not apply to any Services provided to Customer free of charge in the case of Google or any of its Affiliates as the indemnifying party.",
+        ),
+        (
+            "has_permitted_use_scope",
+            "Customers",
+            "US or other government customers may not use test or experimental data with Pre-GA Offerings.",
+            "US or other government customers, including federal, national, state, provincial or local government or regulatory entities or agencies, may not use test or experimental data with Pre-GA Offerings.",
+        ),
+    ],
+)
+def test_polarity_inversion_blocks_negated_obligation_and_permission(predicate, subject, claim_text, evidence_quote):
+    from app.services.gate_contract import GateFailureCode, SharedGateRequest, SharedGovernanceGateEngine
+
+    res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text=claim_text,
+            subject=subject,
+            predicate=predicate,
+            object_val="Pre-GA Offerings or free Services",
+            evidence_quote=evidence_quote,
+            document_text=evidence_quote,
+            claim_type="rule",
+        )
+    )
+    assert res.polarity_consistency is False
+    assert GateFailureCode.ERR_POLARITY_INVERSION.value in res.reason_codes
+    assert res.all_gates_passed is False
+    assert res.certification_tier == "REVIEW_REQUIRED"
+
+
+@pytest.mark.parametrize(
+    "raw_pred,expected_canonical",
+    [
+        ("must_not_generate", "prohibits_generation"),
+        ("must_not_engage_in", "prohibits_engagement"),
+        ("must_not_facilitate", "prohibits_facilitation"),
+        ("must_not_misrepresent", "prohibits_misrepresentation"),
+    ],
+)
+def test_genai_prohibition_predicate_aliases_route_through_validation(raw_pred, expected_canonical):
+    from app.extraction.predicate_registry import PredicateRegistry
+    from app.services.gate_contract import GateFailureCode, SharedGateRequest, SharedGovernanceGateEngine
+
+    assert PredicateRegistry.get_predicate_class(raw_pred) == "alias"
+    assert PredicateRegistry.RAW_PHRASE_MAPPINGS[raw_pred] == expected_canonical
+    assert PredicateRegistry.get_predicate_class(expected_canonical) == "canonical"
+
+    # Valid prohibition phrasing passes predicate normativity & polarity
+    ok_res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Users are prohibited from generating hatred or hate speech.",
+            subject="User",
+            predicate=raw_pred,
+            object_val="hatred or hate speech",
+            evidence_quote="Users are prohibited from generating hatred or hate speech.",
+            document_text="Users are prohibited from generating hatred or hate speech.",
+            claim_type="rule",
+        )
+    )
+    assert ok_res.predicate_normativity is True
+    assert ok_res.polarity_consistency is True
+
+    # Affirmative phrasing without negation fails polarity even with canonicalized alias
+    bad_res = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Users may generate helpful content.",
+            subject="User",
+            predicate=raw_pred,
+            object_val="helpful content",
+            evidence_quote="Users may generate helpful content.",
+            document_text="Users may generate helpful content.",
+            claim_type="rule",
+        )
+    )
+    assert bad_res.polarity_consistency is False
+    assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes
+    assert bad_res.all_gates_passed is False
