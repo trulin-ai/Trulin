@@ -217,7 +217,8 @@ class OpenAIProvider(BaseLLMProvider):
         )
         user_prompt = f"Document: {document_title}\n\n{blocks}"
         from app.core.config import settings
-        max_toks = max(2048, int(getattr(settings, "llm_extraction_max_tokens", 2048)))
+        base_toks = int(getattr(settings, "llm_extraction_max_tokens", 2048))
+        max_toks = min(8192, max(4096, base_toks, len(chunks) * 1500))
         PROVIDER_TELEMETRY["calls"] += 1
         response = await self.client.chat.completions.create(
             model=self.model,

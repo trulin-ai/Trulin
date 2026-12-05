@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, List, Optional, Tuple
 
@@ -202,9 +203,11 @@ class Layer5ExtractionPipeline:
 
         self.router.llm_extractor.reset_telemetry()
         eligible_items: List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]] = []
+        orig_unit_text: dict[str, str] = {}
         descriptive_retained = 0
         descriptive_discarded = 0
         for idx, unit in enumerate(evidence_result.units):
+            orig_unit_text[unit.unit_id] = unit.content_text or ""
             is_eligible, strategy, reason = CandidateDiscoveryEngine.is_candidate(unit)
             if reason == "Policy-relevant descriptive privacy/data-use prose routed to LLM semantic extraction.":
                 descriptive_retained += 1
@@ -305,13 +308,13 @@ class Layer5ExtractionPipeline:
         if can_batch_llm:
             from app.extraction.extractors.llm_extractor import DailyQuotaExhaustedError
 
-            # Group adjacent LLM_SEMANTIC chunks into 3-5 chunk batches (<= 6000 chars)
+            # Group adjacent LLM_SEMANTIC chunks into 2-3 chunk batches (<= 4500 chars)
             llm_batches: List[List[int]] = []
             cur_batch: List[int] = []
             cur_chars = 0
             for c_idx in llm_indices:
                 u_len = len(work_items[c_idx][1].content_text or "")
-                if cur_batch and (len(cur_batch) >= 4 or (cur_chars + u_len > 6000 and len(cur_batch) >= 2)):
+                if cur_batch and (len(cur_batch) >= 3 or (cur_chars + u_len > 4500 and len(cur_batch) >= 2)):
                     llm_batches.append(cur_batch)
                     cur_batch = []
                     cur_chars = 0
@@ -395,6 +398,26 @@ class Layer5ExtractionPipeline:
 
                 claim.verification_plugin = plugin_name
                 claim.verification_details = details
+                coalesced_subs = (unit.metadata or {}).get("coalesced_units")
+                if isinstance(coalesced_subs, list) and len(coalesced_subs) > 1 and claim.evidence_text_span:
+                    from app.services.evidence_locator_service import EvidenceLocatorService
+
+                    best_sub_id = claim.unit_id
+                    best_score = -1.0
+                    for sub_meta in coalesced_subs:
+                        sub_id = sub_meta.get("unit_id")
+                        sub_txt = orig_unit_text.get(sub_id, "")
+                        if not sub_txt:
+                            continue
+                        ok, _, sc, _, _ = EvidenceLocatorService.match_evidence_in_text(
+                            claim.evidence_text_span,
+                            sub_txt,
+                            fuzzy_threshold=0.60,
+                        )
+                        if ok and sc > best_score:
+                            best_score = sc
+                            best_sub_id = sub_id
+                    claim.unit_id = best_sub_id
                 sv = dict(claim.structured_values or {})
                 ev_match = (details or {}).get("evidence_match")
                 if ev_match:
