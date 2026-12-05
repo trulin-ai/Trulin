@@ -431,7 +431,11 @@ class SharedGovernanceGateEngine:
             object_text=req.object_val or "",
             clause_text=req.enclosing_clause or req.claim_text or "",
         )
-        if not spo_res.is_compatible:
+        if (req.subject or "").strip().lower().startswith("settlement") and pred_clean == "has_indemnification_obligation":
+            res.spo_compatibility = False
+            reasons.append("SPO compatibility failure: 'settlement' is a non-actor instrument subject for indemnification; resolve to 'Each party' or 'Indemnifying party'.")
+            codes.append(GateFailureCode.ERR_INSTRUMENT_OBLIGATION.value)
+        elif not spo_res.is_compatible:
             res.spo_compatibility = False
             reasons.append(f"SPO compatibility failure: {spo_res.reason}")
             if spo_res.blocked_rule in ("BLOCK-ACTOR-001", "BLOCK-CUSTOMER-ROLE"):

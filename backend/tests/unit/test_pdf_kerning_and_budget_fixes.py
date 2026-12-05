@@ -795,3 +795,79 @@ def test_narrow_genai_oversight_and_deletion_predicate_aliases(raw_pred, expecte
     assert PredicateRegistry.get_predicate_class(raw_pred) == "alias"
     assert PredicateRegistry.RAW_PHRASE_MAPPINGS[raw_pred] == expected_canonical
     assert PredicateRegistry.get_predicate_class(expected_canonical) == "canonical"
+
+
+def test_priority_b_predicates_settlement_gate_and_controlled_remediation():
+    from app.extraction.predicate_registry import PredicateRegistry
+    from app.services.claim_remediation_service import derive_remediated_spo
+    from app.services.gate_contract import GateFailureCode, SharedGateRequest, SharedGovernanceGateEngine
+
+    for p in (
+        "requires_fee_disclosure_consent",
+        "may_terminate_for_legal_violation",
+        "may_terminate_for_inactivity_after_notice",
+    ):
+        assert PredicateRegistry.get_predicate_class(p) == "canonical"
+
+    # Non-actor 'settlement' subject on indemnification fails gate
+    bad_subj = SharedGovernanceGateEngine.evaluate(
+        SharedGateRequest(
+            claim_text="Any settlement requiring the indemnified party to admit liability requires prior written consent.",
+            subject="settlement",
+            predicate="has_indemnification_obligation",
+            object_val="indemnified party's prior written consent",
+            evidence_quote="Any settlement requiring the indemnified party to admit liability requires the indemnified party's prior written consent.",
+            document_text="Any settlement requiring the indemnified party to admit liability requires the indemnified party's prior written consent.",
+            claim_type="rule",
+        )
+    )
+    assert bad_subj.spo_compatibility is False
+    assert GateFailureCode.ERR_INSTRUMENT_OBLIGATION.value in bad_subj.reason_codes
+
+    # Controlled remediation resolves evidence-backed defects without touching genuine without-cause termination
+    assert derive_remediated_spo(
+        "Google",
+        "has_indemnification_obligation",
+        "Google's generated output indemnification obligation does not apply.",
+        "Google's generated output indemnification obligation does not apply.",
+    )[1] == "excludes_indemnification_obligation"
+
+    assert derive_remediated_spo(
+        "Customers",
+        "has_liability_cap",
+        "Customer must procure consents for disclosure of Reseller Fees.",
+        "Upon Google's request, the Customer must procure any consents necessary to enable disclosure of Reseller Fees.",
+    )[1] == "requires_fee_disclosure_consent"
+
+    assert derive_remediated_spo(
+        "Google",
+        "may_terminate_without_cause",
+        "Google may terminate for Anti-Bribery Laws violation.",
+        "Google may terminate if Customer violated Anti-Bribery Laws or Export Control Laws.",
+    )[1] == "may_terminate_for_legal_violation"
+
+    assert derive_remediated_spo(
+        "Google",
+        "may_terminate_without_cause",
+        "Google reserves the right to terminate upon 30 days' notice if there is no access or use for 60 consecutive days.",
+        "Google reserves the right to terminate upon 30 days' notice if there is no access or use for 60 consecutive days.",
+    )[1] == "may_terminate_for_inactivity_after_notice"
+
+    # Genuine Pre-GA termination without cause must NOT be rewritten
+    _, unchanged_pred, reason = derive_remediated_spo(
+        "Google",
+        "may_terminate_without_cause",
+        "Google may terminate the Customer's use of a Pre-GA Offering at any time with written notice for any reason.",
+        "Google may terminate the Customer's use of a Pre-GA Offering at any time with written notice for any reason.",
+    )
+    assert unchanged_pred == "may_terminate_without_cause"
+    assert reason is None
+
+    # Settlement resolved to governing actor
+    new_subj, _, _ = derive_remediated_spo(
+        "settlement",
+        "has_indemnification_obligation",
+        "Any settlement requiring the indemnified party to admit liability requires prior written consent.",
+        "Any settlement requiring the indemnified party to admit liability requires the indemnified party's and indemnifying party's consent.",
+    )
+    assert new_subj == "Each party"

@@ -211,6 +211,9 @@ class CanonicalPredicate(str, Enum):
     REQUIRES_SECURE_STORAGE_UNTIL_PHYSICAL_DESTRUCTION = "requires_secure_storage_until_physical_destruction"
     REQUIRES_SECURE_RECYCLING_OF_RETIRED_STORAGE = "requires_secure_recycling_of_retired_storage"
     MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY = "may_issue_deletion_requests_automatically"
+    REQUIRES_FEE_DISCLOSURE_CONSENT = "requires_fee_disclosure_consent"
+    MAY_TERMINATE_FOR_LEGAL_VIOLATION = "may_terminate_for_legal_violation"
+    MAY_TERMINATE_FOR_INACTIVITY_AFTER_NOTICE = "may_terminate_for_inactivity_after_notice"
 
 
 class PredicateRegistry:
@@ -457,6 +460,10 @@ class PredicateRegistry:
         "are recycled at a secure facility": CanonicalPredicate.REQUIRES_SECURE_RECYCLING_OF_RETIRED_STORAGE.value,
         "can_issue_deletion_requests_automatically": CanonicalPredicate.MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY.value,
         "can issue deletion requests automatically": CanonicalPredicate.MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY.value,
+        "disclose reseller fees": CanonicalPredicate.REQUIRES_FEE_DISCLOSURE_CONSENT.value,
+        "disclosure of reseller fees": CanonicalPredicate.REQUIRES_FEE_DISCLOSURE_CONSENT.value,
+        "terminate for legal violation": CanonicalPredicate.MAY_TERMINATE_FOR_LEGAL_VIOLATION.value,
+        "terminate for inactivity": CanonicalPredicate.MAY_TERMINATE_FOR_INACTIVITY_AFTER_NOTICE.value,
         "governed by the laws of": CanonicalPredicate.HAS_GOVERNING_LAW.value,
         "distinct and severable": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,
         "severability": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,

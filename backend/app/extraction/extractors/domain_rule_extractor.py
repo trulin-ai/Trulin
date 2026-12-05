@@ -3622,6 +3622,8 @@ class DomainRuleExtractor:
                         predicate = "has_dispute_resolution_preference"
                     elif is_return_policy and any(w in clean_s.lower() for w in ("store credit", "credit")):
                         predicate = "may_receive_store_credit"
+                    elif "reseller fees" in clean_s.lower() and any(w in clean_s.lower() for w in ("disclos", "consent")):
+                        predicate = "requires_fee_disclosure_consent"
                     elif (
                         any(w in clean_s.lower() for w in ("aggregate liability", "maximum liability", "liability cap", "limitation of liability", "maximum, aggregate liability"))
                         or ("liability" in clean_s.lower() and any(w in clean_s.lower() for w in ("prior 12 months", "12 months", "amount paid", "fees customer paid", "subscription fees", "amounts required to pay")))
@@ -3659,6 +3661,10 @@ class DomainRuleExtractor:
                         predicate = "restricts_assignment"
                     elif any(w in clean_s.lower() for w in ("for convenience", "for its convenience")) and "terminate" in clean_s.lower():
                         predicate = "may_terminate_for_convenience"
+                    elif "terminate" in clean_s.lower() and any(w in clean_s.lower() for w in ("violate applicable law", "anti-bribery", "anti- briber", "export control")):
+                        predicate = "may_terminate_for_legal_violation"
+                    elif "terminate" in clean_s.lower() and any(w in clean_s.lower() for w in ("no access or use", "inactivity")) and "notice" in clean_s.lower():
+                        predicate = "may_terminate_for_inactivity_after_notice"
                     elif any(w in clean_s.lower() for w in ("material breach", "terminate for breach")):
                         predicate = "may_terminate_for_material_breach_on_30_days_notice"
                     elif any(w in clean_s.lower() for w in ("terminate this agreement without cause", "terminate without cause")):
