@@ -1,0 +1,1989 @@
+{
+  "generated_at": "2026-12-03T05:15:39.116938+00:00",
+  "total_golden_v1_claims": 104,
+  "status_counts": {
+    "EXACT": 100,
+    "EQUIVALENT": 4
+  },
+  "mappings": {
+    "00bfac76-7431-5441-893b-9da8a438be20": {
+      "v1_claim_id": "00bfac76-7431-5441-893b-9da8a438be20",
+      "v2_claim_id": "fd502d4a-7d67-579b-9938-7ea5847e6340",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "The duration of data processing shall be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\").",
+      "v2_claim_text": "The duration of data processing shall be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\").",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_005"
+      ]
+    },
+    "06850c9b-304e-5c3c-9f62-92cd98b5a7d4": {
+      "v1_claim_id": "06850c9b-304e-5c3c-9f62-92cd98b5a7d4",
+      "v2_claim_id": "80c3ee14-d052-590e-847f-fed228a4c188",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "Microsoft reserves the right to verify eligibility and suspend Product use if requirements are not met.",
+      "v2_claim_text": "Microsoft reserves the right to verify eligibility and suspend Product use if requirements are not met.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_001"
+      ]
+    },
+    "07eb9b3a-2992-510c-bd22-c5dd03104c98": {
+      "v1_claim_id": "07eb9b3a-2992-510c-bd22-c5dd03104c98",
+      "v2_claim_id": "96bcc5a7-652d-5e76-86cd-9e940a7d3978",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_volume_licensing_invoices_micros_0c0bdf",
+      "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+      "v1_claim_text": "The Invoice Reader role can't be assigned or removed by another VL Administrator.",
+      "v2_claim_text": "The Invoice Reader role can't be assigned or removed by another VL Administrator.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_010"
+      ]
+    },
+    "0815ac97-d386-5e29-86a6-b372023aa4b9": {
+      "v1_claim_id": "0815ac97-d386-5e29-86a6-b372023aa4b9",
+      "v2_claim_id": "d89e6fc4-386c-5bd8-8016-a67b8e942b74",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_partner_agreement_direct_ec19d6",
+      "document_title": "Microsoft Partner Agreement (Direct)",
+      "v1_claim_text": "Microsoft will pay the cost of audit expenses for verifying Company\u2019s compliance with the Agreement; provided, however, that if the audit reveals a Material Discrepancy, then Company must promptly reimburse Microsoft for the reasonable costs of the audit.",
+      "v2_claim_text": "Microsoft will pay the cost of audit expenses for verifying Company\u2019s compliance with the Agreement; provided, however, that if the audit reveals a Material Discrepancy, then Company must promptly reimburse Microsoft for the reasonable costs of the audit.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_017"
+      ]
+    },
+    "0c25d34b-7d94-571d-bf0d-9dfb13e8765a": {
+      "v1_claim_id": "0c25d34b-7d94-571d-bf0d-9dfb13e8765a",
+      "v2_claim_id": "5494f0bb-4a69-5f41-9e50-931a5737d8ef",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_agreement_for_leasing_or_renting_certain_m_415f60",
+      "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+      "v1_claim_text": "The Leased PCs must have Microsoft Software Products preinstalled and each Leased PC can be leased only to a single Lessee.",
+      "v2_claim_text": "The Leased PCs must have Microsoft Software Products preinstalled and each Leased PC can be leased only to a single Lessee.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_lease_001"
+      ]
+    },
+    "0d603efe-6a81-5c94-84f9-53ac64ee91a1": {
+      "v1_claim_id": "0d603efe-6a81-5c94-84f9-53ac64ee91a1",
+      "v2_claim_id": "001fb069-4d0e-54d0-b4cd-6c81b2ca84d0",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_what_is_microsoft_entra_microsoft_entra_mi_5faa4f",
+      "document_title": "What is Microsoft Entra_ - Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "Remote users can connect to internal resources from any device and network without a VPN.",
+      "v2_claim_text": "Remote users can connect to internal resources from any device and network without a VPN.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "entra_tech_004"
+      ]
+    },
+    "0e08e70f-bc71-5527-8678-0a4cee639906": {
+      "v1_claim_id": "0e08e70f-bc71-5527-8678-0a4cee639906",
+      "v2_claim_id": "5066faa9-4ac7-5934-b711-8a8207a96119",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_supplier_security_and_privacy_assurance_pr_aafccd",
+      "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+      "v1_claim_text": "Suppliers that are on a published Microsoft subprocessor list must also provide independent verification of compliance.",
+      "v2_claim_text": "Suppliers that are on a published Microsoft subprocessor list must also provide independent verification of compliance.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_007"
+      ]
+    },
+    "0e5c3abb-df74-5db5-94ff-8af3b13596c3": {
+      "v1_claim_id": "0e5c3abb-df74-5db5-94ff-8af3b13596c3",
+      "v2_claim_id": "2d03e51a-73fa-5562-86e5-43914789ee4d",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Customer shall also be responsible for any applicable stamp taxes and for all other taxes that it is legally obligated to pay, including any taxes that arise on the distribution or provision of Products or Professional Services by Customer to its Affiliates.",
+      "v2_claim_text": "Customer shall also be responsible for any applicable stamp taxes and for all other taxes that it is legally obligated to pay, including any taxes that arise on the distribution or provision of Products or Professional Services by Customer to its Affiliates.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_009"
+      ]
+    },
+    "0f4c6fcd-095a-522c-9e2c-6729d9e084ed": {
+      "v1_claim_id": "0f4c6fcd-095a-522c-9e2c-6729d9e084ed",
+      "v2_claim_id": "ccb79708-261d-57b2-a6e8-0e35bf4600ec",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_partner_agreement_direct_ec19d6",
+      "document_title": "Microsoft Partner Agreement (Direct)",
+      "v1_claim_text": "If the audit reveals any discrepancy, Company must promptly pay Microsoft for any unlicensed distribution and use and correct any errors or omissions disclosed by the audit.",
+      "v2_claim_text": "If the audit reveals any discrepancy, Company must promptly pay Microsoft for any unlicensed distribution and use and correct any errors or omissions disclosed by the audit.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_018"
+      ]
+    },
+    "18f84390-f449-5922-aaf4-e37e6034cbbe": {
+      "v1_claim_id": "18f84390-f449-5922-aaf4-e37e6034cbbe",
+      "v2_claim_id": "9bc87897-bb1b-5654-b6f3-fd1dbfbff1e5",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "Customer is responsible for responding to any request from a third party regarding Customer\u2019s use of Products and Services, such as a request to take down content under the U.S. Digital Millennium Copyright Act or other applicable laws.",
+      "v2_claim_text": "Customer is responsible for responding to any request from a third party regarding Customer\u2019s use of Products and Services, such as a request to take down content under the U.S. Digital Millennium Copyright Act or other applicable laws.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_005"
+      ]
+    },
+    "19ec0853-c46d-5dcd-8ca0-8f2e7aa9ab5b": {
+      "v1_claim_id": "19ec0853-c46d-5dcd-8ca0-8f2e7aa9ab5b",
+      "v2_claim_id": "c93e4546-2a30-57a0-8bbe-31e629b90055",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_privacy_in_microsoft_cloud_services_679fcf",
+      "document_title": "Privacy in Microsoft Cloud Services",
+      "v1_claim_text": "You may copy and use this document for your internal, reference purposes.",
+      "v2_claim_text": "You may copy and use this document for your internal, reference purposes.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_hr_priv_003"
+      ]
+    },
+    "216b224b-b061-5942-adf8-0ecd0b662a06": {
+      "v1_claim_id": "216b224b-b061-5942-adf8-0ecd0b662a06",
+      "v2_claim_id": "7edd6cb4-587b-5244-99e6-b7706f621e9b",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_agreement_for_leasing_or_renting_certain_m_415f60",
+      "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+      "v1_claim_text": "COMPANY shall instruct each Lessee to use each Microsoft Software Product in accordance with the applicable License Terms.",
+      "v2_claim_text": "COMPANY shall instruct each Lessee to use each Microsoft Software Product in accordance with the applicable License Terms.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_lease_002"
+      ]
+    },
+    "2278906b-ce8d-557a-9118-efe9268eb417": {
+      "v1_claim_id": "2278906b-ce8d-557a-9118-efe9268eb417",
+      "v2_claim_id": "8fc380af-afe9-585c-8a66-523ab42981cb",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_volume_licensing_invoices_micros_0c0bdf",
+      "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+      "v1_claim_text": "The Invoice created date must be November 18, 2022, or later.",
+      "v2_claim_text": "The Invoice created date must be November 18, 2022, or later.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_008"
+      ]
+    },
+    "245edeaa-8980-5a38-ba87-510ff2825b9d": {
+      "v1_claim_id": "245edeaa-8980-5a38-ba87-510ff2825b9d",
+      "v2_claim_id": "f91d7360-5be0-51ba-9ff1-2c63c990d1b9",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_business_and_services_agreement_55c8de",
+      "document_title": "Microsoft Business and Services Agreement",
+      "v1_claim_text": "If verification reveals any use of Products without applicable license rights, then within 30 days Customer must order sufficient licenses to cover its use.",
+      "v2_claim_text": "If verification reveals any use of Products without applicable license rights, then within 30 days Customer must order sufficient licenses to cover its use.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mbsa_002"
+      ]
+    },
+    "24c621bc-aa61-558b-b150-f90ef6b19338": {
+      "v1_claim_id": "24c621bc-aa61-558b-b150-f90ef6b19338",
+      "v2_claim_id": "68ebaa86-fd35-5652-b3b8-f49ee84a996b",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "If any taxes are required to be withheld on payments made to Microsoft, Customer may deduct such taxes from the amount owed and pay them to the appropriate taxing authority; provided, however, that Customer shall promptly secure and deliver an official receipt for those withholdings and other documents reasonably requested by Microsoft to claim a foreign tax credit or refund.",
+      "v2_claim_text": "If any taxes are required to be withheld on payments made to Microsoft, Customer may deduct such taxes from the amount owed and pay them to the appropriate taxing authority; provided, however, that Customer shall promptly secure and deliver an official receipt for those withholdings and other documents reasonably requested by Microsoft to claim a foreign tax credit or refund.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "compound_permission_with_exception",
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_007"
+      ]
+    },
+    "255cda95-2568-56fd-b555-e01185a44b45": {
+      "v1_claim_id": "255cda95-2568-56fd-b555-e01185a44b45",
+      "v2_claim_id": "9614d28c-b75d-5325-9217-cd034db3b081",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_privacy_in_microsoft_cloud_services_679fcf",
+      "document_title": "Privacy in Microsoft Cloud Services",
+      "v1_claim_text": "To demonstrate that these controls deliver compliance you can rely on, Microsoft enterprise cloud services are independently validated through certifications and attestations, as well as third-party audits.",
+      "v2_claim_text": "To demonstrate that these controls deliver compliance you can rely on, Microsoft enterprise cloud services are independently validated through certifications and attestations, as well as third-party audits.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_hr_priv_002"
+      ]
+    },
+    "25b8e71e-fc82-5848-9d59-55bb083f1527": {
+      "v1_claim_id": "25b8e71e-fc82-5848-9d59-55bb083f1527",
+      "v2_claim_id": "9142f0a1-181f-5fb7-86e4-f72938bc9f44",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_protect_apis_by_using_azure_application_ga_1143f5",
+      "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+      "v1_claim_text": "Developers can manage APIs and their configurations from both internal and external environments.",
+      "v2_claim_text": "Developers can manage APIs and their configurations from both internal and external environments.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_013"
+      ]
+    },
+    "26f48085-58ea-511d-9ae6-1c0d51f23b92": {
+      "v1_claim_id": "26f48085-58ea-511d-9ae6-1c0d51f23b92",
+      "v2_claim_id": "283b9473-8af7-5bc6-b69b-08b13ba8cc58",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_protect_apis_by_using_azure_application_ga_1143f5",
+      "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+      "v1_claim_text": "To reduce the impact of a zone malfunction, you can configure the application gateway to span multiple availability zones.",
+      "v2_claim_text": "To reduce the impact of a zone malfunction, you can configure the application gateway to span multiple availability zones.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "entra_tech_002"
+      ]
+    },
+    "2a392bee-144b-5620-8f25-e3e43e5a5db4": {
+      "v1_claim_id": "2a392bee-144b-5620-8f25-e3e43e5a5db4",
+      "v2_claim_id": "aad228a5-892a-5a9b-8abf-509ebb19c288",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_understand_irs_tax_forms_issued_by_microso_146b9d",
+      "document_title": "Understand IRS tax forms issued by Microsoft - Marketplace publisher _ Microsoft Learn",
+      "v1_claim_text": "Microsoft can't answer questions related to your specific tax circumstances.",
+      "v2_claim_text": "Microsoft can't answer questions related to your specific tax circumstances.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_010"
+      ]
+    },
+    "3174808c-0859-55d9-a869-e69d9ba6690e": {
+      "v1_claim_id": "3174808c-0859-55d9-a869-e69d9ba6690e",
+      "v2_claim_id": "a0e996d5-d22e-54d8-b8d8-3b3efc28c9dd",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Enrolled Affiliate must adhere to any Product-specific processes or requirements for re-imaging identified in the Product Terms.",
+      "v2_claim_text": "Enrolled Affiliate must adhere to any Product-specific processes or requirements for re-imaging identified in the Product Terms.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_011"
+      ]
+    },
+    "33f20c31-b5bf-535d-8174-6d77900bb183": {
+      "v1_claim_id": "33f20c31-b5bf-535d-8174-6d77900bb183",
+      "v2_claim_id": "2b050ab1-7755-58e3-b933-9c3894d0aceb",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "The list shall be available to the data exporter's data protection supervisory authority.",
+      "v2_claim_text": "The list shall be available to the data exporter's data protection supervisory authority.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "policy_constraint_or_compliance_requirement",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_004"
+      ]
+    },
+    "39f68994-a24a-595c-b51b-ff1ed7ea2948": {
+      "v1_claim_id": "39f68994-a24a-595c-b51b-ff1ed7ea2948",
+      "v2_claim_id": "57c862cb-4aeb-5f3b-832e-c4b1cb7edf0a",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_set_up_billing_for_microsoft_customer_agre_95aec7",
+      "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Currently, expiring indirect Enterprise Agreements can't get renewed with a Microsoft Customer Agreement.",
+      "v2_claim_text": "Currently, expiring indirect Enterprise Agreements can't get renewed with a Microsoft Customer Agreement.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_setup_001"
+      ]
+    },
+    "3a88fc0c-1d8c-5f54-800d-21b27926729b": {
+      "v1_claim_id": "3a88fc0c-1d8c-5f54-800d-21b27926729b",
+      "v2_claim_id": "dae8088d-0729-5a97-a47a-89e270fa4227",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_business_and_services_agreement_55c8de",
+      "document_title": "Microsoft Business and Services Agreement",
+      "v1_claim_text": "Microsoft will engage an independent auditor and Customer must provide the independent auditor with any information the auditor reasonably requests in furtherance of the verification, including visible access to systems running the Products and evidence of licenses for Products the Customer hosts, sublicenses, or distributes to third parties.",
+      "v2_claim_text": "Microsoft will engage an independent auditor and Customer must provide the independent auditor with any information the auditor reasonably requests in furtherance of the verification, including visible access to systems running the Products and evidence of licenses for Products the Customer hosts, sublicenses, or distributes to third parties.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mbsa_001"
+      ]
+    },
+    "3e971566-07d8-554e-b360-d525bdbd6157": {
+      "v1_claim_id": "3e971566-07d8-554e-b360-d525bdbd6157",
+      "v2_claim_id": "69522ab5-3daa-5b2f-bb7b-327f6d58cbe0",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Copies must be true and complete (including copyright and trademark notices) from master copies obtained from a Microsoft approved fulfillment source.",
+      "v2_claim_text": "Copies must be true and complete (including copyright and trademark notices) from master copies obtained from a Microsoft approved fulfillment source.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_008"
+      ]
+    },
+    "3ff55071-112d-5b54-bc4f-597b5dc0053c": {
+      "v1_claim_id": "3ff55071-112d-5b54-bc4f-597b5dc0053c",
+      "v2_claim_id": "b4d7a1f7-80f2-59dd-80a1-de690d056312",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Licenses and Software Assurance must be assigned to a single user or device within the Enterprise.",
+      "v2_claim_text": "Licenses and Software Assurance must be assigned to a single user or device within the Enterprise.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_006"
+      ]
+    },
+    "42e98906-69a6-5bfc-9130-bf92baf3e1ff": {
+      "v1_claim_id": "42e98906-69a6-5bfc-9130-bf92baf3e1ff",
+      "v2_claim_id": "034f9341-74fd-596d-9229-c99628448594",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_agreement_for_leasing_or_renting_certain_m_415f60",
+      "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+      "v1_claim_text": "COMPANY may re-lease Leased PCs at the end of a Lease provided COMPANY first properly acquires the right to do so.",
+      "v2_claim_text": "COMPANY may re-lease Leased PCs at the end of a Lease provided COMPANY first properly acquires the right to do so.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_lease_003"
+      ]
+    },
+    "48162b15-26fe-565c-bc7b-704c8e779d71": {
+      "v1_claim_id": "48162b15-26fe-565c-bc7b-704c8e779d71",
+      "v2_claim_id": "bf33382d-da2b-5e27-883e-82d8097a493e",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "The liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+      "v2_claim_text": "The liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev",
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_025",
+        "ms_gsa_008"
+      ]
+    },
+    "4a2ef232-a382-5102-bfa1-1ba8543d0593": {
+      "v1_claim_id": "4a2ef232-a382-5102-bfa1-1ba8543d0593",
+      "v2_claim_id": "ef9b04a3-5d31-52f8-bd72-8a1e286c6ad0",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "Each party may use, reproduce, and modify the other party's Pre-existing Work only as needed to perform obligations related to Professional Services.",
+      "v2_claim_text": "Each party may use, reproduce, and modify the other party's Pre-existing Work only as needed to perform obligations related to Professional Services.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_004"
+      ]
+    },
+    "4d4196c9-1b44-54bf-8eb4-0eaaab514344": {
+      "v1_claim_id": "4d4196c9-1b44-54bf-8eb4-0eaaab514344",
+      "v2_claim_id": "808368f8-2169-5fa3-b434-c7135a9ef8de",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_entra_deployment_plans_microsoft_fa6fef",
+      "document_title": "Microsoft Entra deployment plans - Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "Users can participate in a pilot program.",
+      "v2_claim_text": "Users can participate in a pilot program.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "entra_tech_001"
+      ]
+    },
+    "4ec6539e-da87-5189-bbb7-47459a5981c9": {
+      "v1_claim_id": "4ec6539e-da87-5189-bbb7-47459a5981c9",
+      "v2_claim_id": "fcd4d6f2-bfa9-5928-9795-a31b5a1121f7",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_understand_your_invoice_for_your_microsoft_b38967",
+      "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+      "v1_claim_text": "The amount billed for your subscription reflects the license price multiplied by the number of licenses purchased and any required taxes or fees.",
+      "v2_claim_text": "The amount billed for your subscription reflects the license price multiplied by the number of licenses purchased and any required taxes or fees.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_001"
+      ]
+    },
+    "4fcec7a0-7473-501c-b551-41e469a87925": {
+      "v1_claim_id": "4fcec7a0-7473-501c-b551-41e469a87925",
+      "v2_claim_id": "0e2b6957-b053-508b-a824-e882e9156f53",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_migrate_ea_to_microsoft_customer_agreement_585f17",
+      "document_title": "Migrate EA to Microsoft Customer Agreement APIs - Azure - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "You can get reservation usage in an enrollment with the Reserved Instance Usage API.",
+      "v2_claim_text": "You can get reservation usage in an enrollment with the Reserved Instance Usage API.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_019"
+      ]
+    },
+    "51d1217c-70ff-59ff-b4f6-dd9141d295b1": {
+      "v1_claim_id": "51d1217c-70ff-59ff-b4f6-dd9141d295b1",
+      "v2_claim_id": "b7637b7a-213f-5c53-93ea-636777cb457b",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Either party may terminate this agreement, without cause, upon 60 days' written notice.",
+      "v2_claim_text": "Either party may terminate this agreement, without cause, upon 60 days' written notice.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_001"
+      ]
+    },
+    "56964e0d-0cf6-5f5a-991e-b401b926be87": {
+      "v1_claim_id": "56964e0d-0cf6-5f5a-991e-b401b926be87",
+      "v2_claim_id": "8c524420-0f53-5e18-8c8f-b86e7dbdbb18",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "Upon receipt of any other third-party request for Processed Data, Microsoft will promptly notify Customer unless prohibited by law.",
+      "v2_claim_text": "Upon receipt of any other third-party request for Processed Data, Microsoft will promptly notify Customer unless prohibited by law.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_006"
+      ]
+    },
+    "56eb81cd-189a-5d47-9404-6b1a6fc4fce6": {
+      "v1_claim_id": "56eb81cd-189a-5d47-9404-6b1a6fc4fce6",
+      "v2_claim_id": "628307a7-7879-5503-bb30-e3380e8a6ca7",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "Such third-party liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+      "v2_claim_text": "Such third-party liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_008"
+      ]
+    },
+    "5747ec9e-3c13-544d-be2e-dc82496d5e78": {
+      "v1_claim_id": "5747ec9e-3c13-544d-be2e-dc82496d5e78",
+      "v2_claim_id": "0d9dfbc8-4034-5db2-b7b4-b054ca695e21",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Microsoft shall be responsible for payment of all taxes based on its net income, gross receipts taxes imposed in lieu of taxes on income or profits, or taxes on property ownership.",
+      "v2_claim_text": "Microsoft shall be responsible for payment of all taxes based on its net income, gross receipts taxes imposed in lieu of taxes on income or profits, or taxes on property ownership.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_010"
+      ]
+    },
+    "58dfe842-3ef6-5893-9245-8a4b61c0a220": {
+      "v1_claim_id": "58dfe842-3ef6-5893-9245-8a4b61c0a220",
+      "v2_claim_id": "0974da67-92c2-5b9d-8abb-d605c136c6df",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_entra_security_operations_guide__48180e",
+      "document_title": "Microsoft Entra security operations guide - Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "With device-based Conditional Access policies, you can ensure that access to resources in your environment is only possible with managed devices.",
+      "v2_claim_text": "With device-based Conditional Access policies, you can ensure that access to resources in your environment is only possible with managed devices.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "entra_ca_001"
+      ]
+    },
+    "59d2280e-56b4-54ce-9e19-188f2191abc4": {
+      "v1_claim_id": "59d2280e-56b4-54ce-9e19-188f2191abc4",
+      "v2_claim_id": "e46f5866-b76c-5f96-801d-e2d71398db28",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Upon such transfer, Customer or Enrolled Affiliate must uninstall and discontinue using the licensed Product and render any copies unusable.",
+      "v2_claim_text": "Upon such transfer, Customer or Enrolled Affiliate must uninstall and discontinue using the licensed Product and render any copies unusable.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_005"
+      ]
+    },
+    "5b2dab6a-34e4-5596-8cf7-adeef1707625": {
+      "v1_claim_id": "5b2dab6a-34e4-5596-8cf7-adeef1707625",
+      "v2_claim_id": "6def31b9-b474-51de-998a-9a31481e3729",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_partner_agreement_direct_ec19d6",
+      "document_title": "Microsoft Partner Agreement (Direct)",
+      "v1_claim_text": "Company must provide Customers support for Products on a continuous basis.",
+      "v2_claim_text": "Company must provide Customers support for Products on a continuous basis.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mpa_001"
+      ]
+    },
+    "5cb0139c-a7c4-5f83-838f-ff2195887400": {
+      "v1_claim_id": "5cb0139c-a7c4-5f83-838f-ff2195887400",
+      "v2_claim_id": "ec1ead77-8bdf-5454-908a-193b84f8c29c",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "If it does, the licenses granted to Customer under this Agreement will apply to such Affiliates, but Customer will have the sole right to enforce this Agreement against Microsoft.",
+      "v2_claim_text": "If it does, the licenses granted to Customer under this Agreement will apply to such Affiliates, but Customer will have the sole right to enforce this Agreement against Microsoft.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "unspecified_action_or_modality",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_002"
+      ]
+    },
+    "623376dc-2656-5fb0-bf77-c1a71730e270": {
+      "v1_claim_id": "623376dc-2656-5fb0-bf77-c1a71730e270",
+      "v2_claim_id": "fd2eaf83-431b-5768-8383-6b4682ca57f3",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_checklist_microsoft_customer_agreement_bil_84b92d",
+      "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Subscriptions that are associated with Marketplace Private Offers may be blocked from transfer during a country/region change.",
+      "v2_claim_text": "Subscriptions that are associated with Marketplace Private Offers may be blocked from transfer during a country/region change.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "conditional_or_unclear_may",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mig_001"
+      ]
+    },
+    "660b2779-2a71-53b6-8170-25be7b1fcd1e": {
+      "v1_claim_id": "660b2779-2a71-53b6-8170-25be7b1fcd1e",
+      "v2_claim_id": "6fcdff07-32c1-5344-9b40-db141e2a0666",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Enrolled Affiliate may make as many copies of Products as it needs to distribute them within the Enterprise.",
+      "v2_claim_text": "Enrolled Affiliate may make as many copies of Products as it needs to distribute them within the Enterprise.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_003"
+      ]
+    },
+    "66163670-48f4-5fe5-97c0-c8a95747564f": {
+      "v1_claim_id": "66163670-48f4-5fe5-97c0-c8a95747564f",
+      "v2_claim_id": "15fb3151-d1f6-5e10-8a3c-b28ef68f516d",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_download_azure_billing_invoice_microsoft_c_aa25e9",
+      "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Access must be granted explicitly under the Billing profile.",
+      "v2_claim_text": "Access must be granted explicitly under the Billing profile.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_004"
+      ]
+    },
+    "68331fa3-3869-5932-880f-37118e7fd781": {
+      "v1_claim_id": "68331fa3-3869-5932-880f-37118e7fd781",
+      "v2_claim_id": "fc6d79d0-28bf-538c-87d7-e1d9175c93e5",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_download_azure_billing_invoice_microsoft_c_aa25e9",
+      "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "You must be a billing profile Owner, Contributor, Reader, or Invoice manager to download invoices from the Azure portal.",
+      "v2_claim_text": "You must be a billing profile Owner, Contributor, Reader, or Invoice manager to download invoices from the Azure portal.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_003"
+      ]
+    },
+    "6f13a12c-cf66-510f-9c33-228d30bd0390": {
+      "v1_claim_id": "6f13a12c-cf66-510f-9c33-228d30bd0390",
+      "v2_claim_id": "50717266-0dba-5fae-8208-a4bb4676c223",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Notices, authorizations, and requests in connection with this agreement must be sent by regular or overnight mail or express courier to the addresses and numbers listed on the signature form.",
+      "v2_claim_text": "Notices, authorizations, and requests in connection with this agreement must be sent by regular or overnight mail or express courier to the addresses and numbers listed on the signature form.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_007"
+      ]
+    },
+    "758d6dfe-0dca-5d3a-a243-609d7dffb52e": {
+      "v1_claim_id": "758d6dfe-0dca-5d3a-a243-609d7dffb52e",
+      "v2_claim_id": "d20cad63-bb30-5e2f-b0a4-d353a4af050c",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_modern_work_plan_comparison_smb_effa5d",
+      "document_title": "Modern-Work-Plan-Comparison-SMB",
+      "v1_claim_text": "Maximum of up to 300 seats total may be provisioned across all Microsoft 365 Business plans.",
+      "v2_claim_text": "Maximum of up to 300 seats total may be provisioned across all Microsoft 365 Business plans.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "conditional_or_unclear_may",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_smb_001"
+      ]
+    },
+    "77b9c605-7bdc-5676-94b3-d3db05faf426": {
+      "v1_claim_id": "77b9c605-7bdc-5676-94b3-d3db05faf426",
+      "v2_claim_id": "33066933-9949-5dcb-9ead-177d0cb6e93e",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_download_azure_billing_invoice_microsoft_c_aa25e9",
+      "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "If you're a Reader, you can't change the email invoice preference.",
+      "v2_claim_text": "If you're a Reader, you can't change the email invoice preference.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_002"
+      ]
+    },
+    "77ecb28d-65d0-53a7-95d4-b443cf5c360e": {
+      "v1_claim_id": "77ecb28d-65d0-53a7-95d4-b443cf5c360e",
+      "v2_claim_id": "37ae88ad-8018-56a1-aff9-c9cd1ddced2b",
+      "match_status": "EQUIVALENT",
+      "match_reason": "same_evidence_span_and_spo",
+      "confidence": 0.9059,
+      "document_id": "doc_get_an_exchange_or_refund_on_devices_bough_bc44e3",
+      "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+      "v1_claim_text": "If you don't see Request a return, or cannot request a return online, please contact Sales support.",
+      "v2_claim_text": "If you don't see Request a return, or cannot request a return online, you should contact Sales support.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_refund_006"
+      ]
+    },
+    "7954d522-e0e1-59f1-b4ac-306dc8351796": {
+      "v1_claim_id": "7954d522-e0e1-59f1-b4ac-306dc8351796",
+      "v2_claim_id": "2d58a7bb-2ea7-543e-bf30-ddacfe6b89d0",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_protect_apis_by_using_azure_application_ga_1143f5",
+      "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+      "v1_claim_text": "Alternatively, you can block the developer portal completely.",
+      "v2_claim_text": "Alternatively, you can block the developer portal completely.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_014"
+      ]
+    },
+    "7dea90aa-c967-5111-a2e4-d90d36aa4a67": {
+      "v1_claim_id": "7dea90aa-c967-5111-a2e4-d90d36aa4a67",
+      "v2_claim_id": "ac7ffa46-a76e-55ab-86a0-2f3af51f8761",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_checklist_microsoft_customer_agreement_bil_84b92d",
+      "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Pay-as-you-go \u2192 MCA: Subscription owners must download all historical invoices and usage data before the transfer, as this information is no longer accessible once the subscription is migrated.",
+      "v2_claim_text": "Pay-as-you-go \u2192 MCA: Subscription owners must download all historical invoices and usage data before the transfer, as this information is no longer accessible once the subscription is migrated.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mig_003"
+      ]
+    },
+    "80756d12-34b8-5c82-8a36-f250bba094be": {
+      "v1_claim_id": "80756d12-34b8-5c82-8a36-f250bba094be",
+      "v2_claim_id": "cce8b158-210d-5e52-a8cc-24751ffb1d03",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_supplier_security_and_privacy_assurance_pr_aafccd",
+      "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+      "v1_claim_text": "Newly enrolled suppliers must complete issued requirements to secure an SSPA status of Green (compliant) before engagements can begin.",
+      "v2_claim_text": "Newly enrolled suppliers must complete issued requirements to secure an SSPA status of Green (compliant) before engagements can begin.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_004"
+      ]
+    },
+    "82822765-94fd-5d20-bddc-5c980943b02f": {
+      "v1_claim_id": "82822765-94fd-5d20-bddc-5c980943b02f",
+      "v2_claim_id": "924d64aa-0418-55e3-ba9e-0fdce0a2447c",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_volume_licensing_invoices_micros_0c0bdf",
+      "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+      "v1_claim_text": "If you're an EA or EAS customer, you must be a VL Administrator or an Invoice Reader for the corresponding contracts.",
+      "v2_claim_text": "If you're an EA or EAS customer, you must be a VL Administrator or an Invoice Reader for the corresponding contracts.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_006"
+      ]
+    },
+    "85019176-34e7-56ea-ab96-07ac5347d629": {
+      "v1_claim_id": "85019176-34e7-56ea-ab96-07ac5347d629",
+      "v2_claim_id": "9a07d087-d7ca-5c5c-91b5-8dfa73e32c79",
+      "match_status": "EQUIVALENT",
+      "match_reason": "repaired_from_quarantined_v2_claim",
+      "confidence": 0.95,
+      "document_id": "doc_privacy_in_microsoft_cloud_services_679fcf",
+      "document_title": "Privacy in Microsoft Cloud Services",
+      "v1_claim_text": "It is disclosed and can be used only pursuant to a non-disclosure agreement.",
+      "v2_claim_text": "The Privacy in Microsoft Cloud Services document is confidential and proprietary to Microsoft, and it is disclosed and can be used only pursuant to a non-disclosure agreement.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_hr_priv_001"
+      ]
+    },
+    "86c4090a-d404-5d55-b7ea-0de57dbb31f1": {
+      "v1_claim_id": "86c4090a-d404-5d55-b7ea-0de57dbb31f1",
+      "v2_claim_id": "13b42fd8-fb04-5c5b-a2c8-460b6188a178",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "Microsoft shall immediately inform Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions.",
+      "v2_claim_text": "Microsoft shall immediately inform Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_006"
+      ]
+    },
+    "86cb2bbc-4e55-5293-999f-c47c2959cc53": {
+      "v1_claim_id": "86cb2bbc-4e55-5293-999f-c47c2959cc53",
+      "v2_claim_id": "1f2d8f1f-ce72-50f8-92c5-02b0643c2c2e",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_suppliercomm_refresh_july_2024_webversion_ca0f26",
+      "document_title": "SupplierComm Refresh July 2024 WebVersion",
+      "v1_claim_text": "Non-Compliance with these requirements may affect your ability to do business with Microsoft.",
+      "v2_claim_text": "Non-Compliance with these requirements may affect your ability to do business with Microsoft.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_hr_scoc_001"
+      ]
+    },
+    "870ac2e3-c08c-553a-b6d0-db5a8451e1ad": {
+      "v1_claim_id": "870ac2e3-c08c-553a-b6d0-db5a8451e1ad",
+      "v2_claim_id": "c5085651-fd6a-5b55-b87a-1fa35d95dde1",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_software_licensing_terms_english_microsoft_54edd5",
+      "document_title": "Software Licensing Terms - English _ Microsoft Learn",
+      "v1_claim_text": "You may install and use any number of copies of the software.",
+      "v2_claim_text": "You may install and use any number of copies of the software.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_022"
+      ]
+    },
+    "87363cd6-7b44-55e2-ab55-dcb9a7929ed5": {
+      "v1_claim_id": "87363cd6-7b44-55e2-ab55-dcb9a7929ed5",
+      "v2_claim_id": "8c0fbadc-de83-51e8-a782-ce3b16be35d2",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "Upon Microsoft's acceptance of each order and subject to Customer's compliance with this Agreement, Microsoft grants Customer a nonexclusive and limited license to use the Products ordered as provided in this Agreement.",
+      "v2_claim_text": "Upon Microsoft's acceptance of each order and subject to Customer's compliance with this Agreement, Microsoft grants Customer a nonexclusive and limited license to use the Products ordered as provided in this Agreement.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_003"
+      ]
+    },
+    "87c2d401-62c9-51c4-a60a-4a6e24d674e0": {
+      "v1_claim_id": "87c2d401-62c9-51c4-a60a-4a6e24d674e0",
+      "v2_claim_id": "1b8429f0-2e19-54ef-8ca7-5f3ad9e99a00",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "Microsoft is responsible for its Subprocessors\u2019 compliance with Microsoft\u2019s obligations in this DPA.",
+      "v2_claim_text": "Microsoft is responsible for its Subprocessors\u2019 compliance with Microsoft\u2019s obligations in this DPA.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_001"
+      ]
+    },
+    "89b49c59-9519-5fdc-9791-4626e733fd83": {
+      "v1_claim_id": "89b49c59-9519-5fdc-9791-4626e733fd83",
+      "v2_claim_id": "ad50c00b-996b-5c9c-85b3-a8adf5413313",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_download_azure_billing_invoice_microsoft_c_aa25e9",
+      "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "If you have a Microsoft Customer Agreement, you must be the billing profile Owner, Contributor, Reader, or Invoice manager.",
+      "v2_claim_text": "If you have a Microsoft Customer Agreement, you must be the billing profile Owner, Contributor, Reader, or Invoice manager.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_009"
+      ]
+    },
+    "8a5bb575-1bdd-5742-9af5-8d2ec712bfc4": {
+      "v1_claim_id": "8a5bb575-1bdd-5742-9af5-8d2ec712bfc4",
+      "v2_claim_id": "78ec6bb1-25b9-5929-a0b4-7263d8b4836b",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "Customer and Microsoft each may develop products independently without using the other's Confidential Information.",
+      "v2_claim_text": "Customer and Microsoft each may develop products independently without using the other's Confidential Information.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_005"
+      ]
+    },
+    "8ccc38d1-6e05-5619-bb19-e62ccba0e020": {
+      "v1_claim_id": "8ccc38d1-6e05-5619-bb19-e62ccba0e020",
+      "v2_claim_id": "b0363264-38f9-500e-a485-c59ed9a1ae14",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_entra_security_operations_guide__48180e",
+      "document_title": "Microsoft Entra security operations guide - Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "The owner of the group can approve or deny membership requests and can delegate control of group membership.",
+      "v2_claim_text": "The owner of the group can approve or deny membership requests and can delegate control of group membership.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "entra_priv_002",
+        "entra_priv_005"
+      ]
+    },
+    "91671398-47cb-50fd-bd16-0fb4948ff269": {
+      "v1_claim_id": "91671398-47cb-50fd-bd16-0fb4948ff269",
+      "v2_claim_id": "ead27364-3957-5e7d-a27c-a887d62803d5",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "If Customer does not approve of a new Subprocessor for an Online Service or Professional Services, then Customer may terminate any subscription for the affected Online Service or the applicable Statements of Service for the applicable Professional Service, respectively, without penalty or termination fee by providing, before the end of the relevant notice period, written notice of termination.",
+      "v2_claim_text": "If Customer does not approve of a new Subprocessor for an Online Service or Professional Services, then Customer may terminate any subscription for the affected Online Service or the applicable Statements of Service for the applicable Professional Service, respectively, without penalty or termination fee by providing, before the end of the relevant notice period, written notice of termination.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_002"
+      ]
+    },
+    "928ee0f1-8114-5258-8ca1-9c3abed7e3b9": {
+      "v1_claim_id": "928ee0f1-8114-5258-8ca1-9c3abed7e3b9",
+      "v2_claim_id": "43d13d77-045b-5dd6-b49e-a1c2fb9da942",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_check_the_status_of_your_microsoft_store_r_d859cc",
+      "document_title": "Check the status of your Microsoft Store return or refund _ Microsoft Support",
+      "v1_claim_text": "Depending on the bank, it can take a few days to process the refund.",
+      "v2_claim_text": "Depending on the bank, it can take a few days to process the refund.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_refund_009"
+      ]
+    },
+    "961f4ded-1a63-582a-a6be-f88c48e090bc": {
+      "v1_claim_id": "961f4ded-1a63-582a-a6be-f88c48e090bc",
+      "v2_claim_id": "8e1ba668-2639-508c-9680-03308a27e109",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "The Clauses shall be governed by the law of the Member State in which the data exporter is established.",
+      "v2_claim_text": "The Clauses shall be governed by the law of the Member State in which the data exporter is established.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "entitlement_or_governing_term",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_002"
+      ]
+    },
+    "9d705586-9dc9-5ed6-b3c8-3c5fef039b86": {
+      "v1_claim_id": "9d705586-9dc9-5ed6-b3c8-3c5fef039b86",
+      "v2_claim_id": "ece558fc-4e35-5070-881c-3a247531c6af",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_checklist_microsoft_customer_agreement_bil_84b92d",
+      "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Private Offer at the time of offer publishing, and it can't be modified after the offer is accepted.",
+      "v2_claim_text": "Private Offer at the time of offer publishing, and it can't be modified after the offer is accepted.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mig_002"
+      ]
+    },
+    "9ee481a7-3777-51ad-880b-e4598b3990dd": {
+      "v1_claim_id": "9ee481a7-3777-51ad-880b-e4598b3990dd",
+      "v2_claim_id": "d0c02042-98d2-511f-b47d-af466536baaa",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "Customer and Microsoft shall take steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law.",
+      "v2_claim_text": "Customer and Microsoft shall take steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_024"
+      ]
+    },
+    "a2786d19-078e-5dda-a53d-f55ef824af6d": {
+      "v1_claim_id": "a2786d19-078e-5dda-a53d-f55ef824af6d",
+      "v2_claim_id": "d0edf144-56ea-5f9c-9c31-0f10dde26e81",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_view_or_download_your_invoice_in_the_micro_fb3b45",
+      "document_title": "View or download your invoice in the Microsoft 365 admin center _ Microsoft Learn",
+      "v1_claim_text": "You must be able to sign in to the Microsoft 365 admin center .",
+      "v2_claim_text": "You must be able to sign in to the Microsoft 365 admin center .",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_011"
+      ]
+    },
+    "a31d5aab-b430-5d0b-80e5-58b09f556e77": {
+      "v1_claim_id": "a31d5aab-b430-5d0b-80e5-58b09f556e77",
+      "v2_claim_id": "894b4749-5cba-5b94-90b1-49bbf04b8f6b",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "If an Enrolled Affiliate ceases to be Customer's Affiliate, Customer must promptly notify Microsoft, and Microsoft may terminate the former Affiliate's Enrollment.",
+      "v2_claim_text": "If an Enrolled Affiliate ceases to be Customer's Affiliate, Customer must promptly notify Microsoft, and Microsoft may terminate the former Affiliate's Enrollment.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_003"
+      ]
+    },
+    "a9b3d5db-9617-5c82-9ce9-09a3c92419d9": {
+      "v1_claim_id": "a9b3d5db-9617-5c82-9ce9-09a3c92419d9",
+      "v2_claim_id": "cd59485c-dd24-5511-a701-185c9d31e6ac",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "If compelled to disclose or provide access to any Processed Data to law enforcement, Microsoft will promptly notify Customer and provide a copy of the demand unless legally prohibited from doing so.",
+      "v2_claim_text": "If compelled to disclose or provide access to any Processed Data to law enforcement, Microsoft will promptly notify Customer and provide a copy of the demand unless legally prohibited from doing so.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_003"
+      ]
+    },
+    "aaa99a31-f9d5-5cd4-b4ce-1c1c449cb5ee": {
+      "v1_claim_id": "aaa99a31-f9d5-5cd4-b4ce-1c1c449cb5ee",
+      "v2_claim_id": "5ec0b18a-4d48-5010-8cf1-7cf7f7e8d6d2",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_subscription_enrollment_indirec_49de26",
+      "document_title": "Enterprise Subscription Enrollment (Indirect)",
+      "v1_claim_text": "Enterprise Products must be licensed for all Qualified Devices and Qualified Users on an Enterprise -wide basis under this program.",
+      "v2_claim_text": "Enterprise Products must be licensed for all Qualified Devices and Qualified Users on an Enterprise -wide basis under this program.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ese_002"
+      ]
+    },
+    "ab4e5956-1245-5a5d-93f3-fbcd7e44aeae": {
+      "v1_claim_id": "ab4e5956-1245-5a5d-93f3-fbcd7e44aeae",
+      "v2_claim_id": "d03e4c60-3fb2-5c15-9df1-05e8e6a7a1f5",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_partner_agreement_indirect_fe799a",
+      "document_title": "Microsoft Partner Agreement (Indirect)",
+      "v1_claim_text": "Each Customer must accept the Customer Agreement before Company may place an order for that Customer.",
+      "v2_claim_text": "Each Customer must accept the Customer Agreement before Company may place an order for that Customer.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mpa_003"
+      ]
+    },
+    "ad5fa9e1-4144-51a0-8bae-564c006ffebe": {
+      "v1_claim_id": "ad5fa9e1-4144-51a0-8bae-564c006ffebe",
+      "v2_claim_id": "8c66b475-7068-5c1f-a00f-ac9c0d2d70a0",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Enrolled Affiliate must provide and manage account details (e.g., contacts, orders, Licenses, software downloads) at https://www.microsoft.com/licensing/servicecenter (or a successor site).",
+      "v2_claim_text": "Enrolled Affiliate must provide and manage account details (e.g., contacts, orders, Licenses, software downloads) at https://www.microsoft.com/licensing/servicecenter (or a successor site).",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_008"
+      ]
+    },
+    "aeb9a6e7-3cee-561d-8cb2-fa2c3f02a6cf": {
+      "v1_claim_id": "aeb9a6e7-3cee-561d-8cb2-fa2c3f02a6cf",
+      "v2_claim_id": "5ec50915-3e05-5b48-8fdf-1b6f2e7d4657",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_migrate_ea_to_microsoft_customer_agreement_585f17",
+      "document_title": "Migrate EA to Microsoft Customer Agreement APIs - Azure - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Reservation Instance Charge API replaced You can get billing transactions for reservation purchases with the Reserved Instance Charge API.",
+      "v2_claim_text": "Reservation Instance Charge API replaced You can get billing transactions for reservation purchases with the Reserved Instance Charge API.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_020"
+      ]
+    },
+    "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36": {
+      "v1_claim_id": "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36",
+      "v2_claim_id": "f302ef4e-5d1d-5347-bf02-978fab7afa60",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_understand_your_invoice_for_your_microsoft_b38967",
+      "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+      "v1_claim_text": "You can't add a PO number to an existing invoice.",
+      "v2_claim_text": "You can't add a PO number to an existing invoice.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_mosa_002"
+      ]
+    },
+    "b1d4706a-68cf-5f4a-99fa-8b7a3aa3ef70": {
+      "v1_claim_id": "b1d4706a-68cf-5f4a-99fa-8b7a3aa3ef70",
+      "v2_claim_id": "c2d53d87-95a0-5790-8a87-3982667444cb",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_cancel_a_microsoft_365_subscription_micros_23d712",
+      "document_title": "Cancel a Microsoft 365 subscription _ Microsoft Support",
+      "v1_claim_text": "If you cancel a Microsoft 365 Family or Microsoft 365 Premium subscription, all the people you shared your subscription with will also have their storage allowances reduced.",
+      "v2_claim_text": "If you cancel a Microsoft 365 Family or Microsoft 365 Premium subscription, all the people you shared your subscription with will also have their storage allowances reduced.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "unspecified_action_or_modality",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_refund_008"
+      ]
+    },
+    "b266f6b8-5499-54d1-ba2c-5dac5d600b4d": {
+      "v1_claim_id": "b266f6b8-5499-54d1-ba2c-5dac5d600b4d",
+      "v2_claim_id": "9848b894-69f1-52fb-b54b-6c19f302a150",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "Customer may order Products for use by its Affiliates.",
+      "v2_claim_text": "Customer may order Products for use by its Affiliates.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_001"
+      ]
+    },
+    "b88590c2-3b58-5b9b-b745-647f1b4b35f5": {
+      "v1_claim_id": "b88590c2-3b58-5b9b-b745-647f1b4b35f5",
+      "v2_claim_id": "12ffc42f-eb83-5d2d-a7d1-96b6f71099df",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "The data exporter shall keep a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year.",
+      "v2_claim_text": "The data exporter shall keep a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_003"
+      ]
+    },
+    "c0198c03-89fa-5973-a893-99e4ca35a434": {
+      "v1_claim_id": "c0198c03-89fa-5973-a893-99e4ca35a434",
+      "v2_claim_id": "0720ebe8-dde3-554c-99f1-ecf499af7146",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "EU Customer may access, export, and delete EDDA at any time, including accessing and exporting EDDA up to 90 days after subscription termination, as set forth in the Data Retention and Deletion provision.",
+      "v2_claim_text": "EU Customer may access, export, and delete EDDA at any time, including accessing and exporting EDDA up to 90 days after subscription termination, as set forth in the Data Retention and Deletion provision.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_005"
+      ]
+    },
+    "c1d76476-fc5a-577b-b927-0979bbd1d6e2": {
+      "v1_claim_id": "c1d76476-fc5a-577b-b927-0979bbd1d6e2",
+      "v2_claim_id": "de7bcf2e-13a3-5582-ab52-c1202ef24de8",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_entra_deployment_plans_microsoft_fa6fef",
+      "document_title": "Microsoft Entra deployment plans - Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "There is at least one Responsible role, although you can delegate others to help deliver the work.",
+      "v2_claim_text": "There is at least one Responsible role, although you can delegate others to help deliver the work.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_012"
+      ]
+    },
+    "c4ef4b72-abab-51fa-8f44-6cb0420e95d1": {
+      "v1_claim_id": "c4ef4b72-abab-51fa-8f44-6cb0420e95d1",
+      "v2_claim_id": "3c76279e-7c3f-5968-b447-6da69ac02f1b",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_volume_licensing_invoices_micros_0c0bdf",
+      "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+      "v1_claim_text": "The VL Administrator can view the invoices or assign the Invoice Reader role to any user.",
+      "v2_claim_text": "The VL Administrator can view the invoices or assign the Invoice Reader role to any user.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_005"
+      ]
+    },
+    "c632af2f-d0b9-52f4-9ad7-7f8dfd0a1474": {
+      "v1_claim_id": "c632af2f-d0b9-52f4-9ad7-7f8dfd0a1474",
+      "v2_claim_id": "d32e8964-d570-564d-bacd-3261001a8f57",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_set_up_billing_for_microsoft_customer_agre_95aec7",
+      "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "To set up the billing account, you must transition the billing of Azure subscriptions from your Enterprise Agreement enrollment to the new account.",
+      "v2_claim_text": "To set up the billing account, you must transition the billing of Azure subscriptions from your Enterprise Agreement enrollment to the new account.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_021"
+      ]
+    },
+    "c70602c4-6383-59c3-94a1-86628c455b6a": {
+      "v1_claim_id": "c70602c4-6383-59c3-94a1-86628c455b6a",
+      "v2_claim_id": "a79c1386-8629-593f-adde-f9471fffafec",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "Customer is responsible for determining whether the Products and Services are appropriate for storage and processing of information subject to any specific law or regulation and for using the Products and Services in a manner consistent with Customer\u2019s legal and regulatory obligations.",
+      "v2_claim_text": "Customer is responsible for determining whether the Products and Services are appropriate for storage and processing of information subject to any specific law or regulation and for using the Products and Services in a manner consistent with Customer\u2019s legal and regulatory obligations.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_002"
+      ]
+    },
+    "c8f781f1-f03e-52a5-bd6c-a1cc867e737a": {
+      "v1_claim_id": "c8f781f1-f03e-52a5-bd6c-a1cc867e737a",
+      "v2_claim_id": "9372c80e-7ec3-5457-a858-6d2aa8901b6d",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "The data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities.",
+      "v2_claim_text": "The data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_001"
+      ]
+    },
+    "cc1fc4b5-58fb-567c-89a0-c456af962acd": {
+      "v1_claim_id": "cc1fc4b5-58fb-567c-89a0-c456af962acd",
+      "v2_claim_id": "3a769be2-1899-587c-9313-ca380dd6e842",
+      "match_status": "EQUIVALENT",
+      "match_reason": "repaired_from_quarantined_v2_claim",
+      "confidence": 0.95,
+      "document_id": "doc_how_to_get_a_refund_on_a_microsoft_subscri_4c89e3",
+      "document_title": "How to get a refund on a Microsoft subscription _ Microsoft Support",
+      "v1_claim_text": "Portugal or Turkey, you may be entitled to a prorated refund.",
+      "v2_claim_text": "If you cancel a subscription in Canada, Denmark, Finland, Germany, Israel, Korea, Netherlands, Poland, Portugal or Turkey, you may be entitled to a prorated refund.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_011"
+      ]
+    },
+    "cd5717bf-41e0-55c7-b67a-c7e812da3668": {
+      "v1_claim_id": "cd5717bf-41e0-55c7-b67a-c7e812da3668",
+      "v2_claim_id": "c5c507db-aa15-5739-a126-cacda4b6e6ed",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_volume_licensing_invoices_micros_0c0bdf",
+      "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+      "v1_claim_text": "The PO number can't be updated on an invoice that is already paid.",
+      "v2_claim_text": "The PO number can't be updated on an invoice that is already paid.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_007"
+      ]
+    },
+    "d2504baa-0d00-5a81-bc43-f2ab82b35ce1": {
+      "v1_claim_id": "d2504baa-0d00-5a81-bc43-f2ab82b35ce1",
+      "v2_claim_id": "0b8a483e-e6bb-50de-a49c-6f2ef4c191c7",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_understand_irs_tax_forms_issued_by_microso_146b9d",
+      "document_title": "Understand IRS tax forms issued by Microsoft - Marketplace publisher _ Microsoft Learn",
+      "v1_claim_text": "You can visit Partner Center at any time to submit an updated W8 form.",
+      "v2_claim_text": "You can visit Partner Center at any time to submit an updated W8 form.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_inv_009"
+      ]
+    },
+    "d2fccaae-f14c-580f-939f-77bdbd3bc004": {
+      "v1_claim_id": "d2fccaae-f14c-580f-939f-77bdbd3bc004",
+      "v2_claim_id": "8736c8c0-8e88-55ba-a7af-cc0f298324bb",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_security_copilot_in_microsoft_entra_micros_1531d8",
+      "document_title": "Security Copilot in Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "Once you're all set up in Security Copilot, you can start using natural language prompts to help remediate identity-based incidents.",
+      "v2_claim_text": "Once you're all set up in Security Copilot, you can start using natural language prompts to help remediate identity-based incidents.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "conditional_or_unclear_may",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "entra_tech_003"
+      ]
+    },
+    "d4431e6c-4a8c-5bbe-a49f-a0b5b112bc21": {
+      "v1_claim_id": "d4431e6c-4a8c-5bbe-a49f-a0b5b112bc21",
+      "v2_claim_id": "0783e0a2-8a0e-5f99-a8d2-b273126df748",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_transfer_azure_product_billing_ownership_t_eac2b9",
+      "document_title": "Transfer Azure product billing ownership to a Microsoft Customer Agreement - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Instead, the user can also choose to go back to the selection page and unselect this Azure subscription.",
+      "v2_claim_text": "Instead, the user can also choose to go back to the selection page and unselect this Azure subscription.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_023"
+      ]
+    },
+    "da158cfc-05d0-5a02-9e72-5b935e686314": {
+      "v1_claim_id": "da158cfc-05d0-5a02-9e72-5b935e686314",
+      "v2_claim_id": "7f99d76e-fce6-559d-9ce7-8431a9f5eb62",
+      "match_status": "EQUIVALENT",
+      "match_reason": "repaired_from_quarantined_v2_claim",
+      "confidence": 0.95,
+      "document_id": "doc_microsoft_subscription_refund_policy_micro_09e209",
+      "document_title": "Microsoft subscription refund policy _ Microsoft Support",
+      "v1_claim_text": "Subscription versions Manage your Microsoft subscription refund window Microsoft account In most cases, you may receive a refund within 30 days of your initial Other billing help purchase or before your first recurring billing date (whichever is sooner) by canceling your subscription in the steps that are outlined in the section How to request a refund.",
+      "v2_claim_text": "In most cases, you may receive a refund within 30 days of your initial purchase or before your first recurring billing date (whichever is sooner) by canceling your subscription in the steps that are outlined in the section How to request a refund.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_refund_004"
+      ]
+    },
+    "dbba85a0-1e50-5646-9573-4287681e25ce": {
+      "v1_claim_id": "dbba85a0-1e50-5646-9573-4287681e25ce",
+      "v2_claim_id": "6369e6a3-7edb-5865-8e1b-a83fed127179",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_supplier_security_and_privacy_assurance_pr_aafccd",
+      "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+      "v1_claim_text": "All enrolled suppliers must complete an annual self-attestation of DPR compliance.",
+      "v2_claim_text": "All enrolled suppliers must complete an annual self-attestation of DPR compliance.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_008"
+      ]
+    },
+    "e01d5a8f-f571-510c-9fc2-45dbc29e9a4f": {
+      "v1_claim_id": "e01d5a8f-f571-510c-9fc2-45dbc29e9a4f",
+      "v2_claim_id": "f813eda8-50fc-5c05-9041-f2b4d948382e",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_subscription_enrollment_indirec_49de26",
+      "document_title": "Enterprise Subscription Enrollment (Indirect)",
+      "v1_claim_text": "This Enrollment may only be entered into under a 2011 or later Enterprise Agreement.",
+      "v2_claim_text": "This Enrollment may only be entered into under a 2011 or later Enterprise Agreement.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "conditional_or_unclear_may",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ese_001"
+      ]
+    },
+    "e1a7c75b-1444-5c47-b7e6-f0be029d2986": {
+      "v1_claim_id": "e1a7c75b-1444-5c47-b7e6-f0be029d2986",
+      "v2_claim_id": "7f0b6106-ecaf-58a8-a2a7-e47937d66fda",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Separate Licenses must be acquired from the separate source for each Product that is re-imaged.",
+      "v2_claim_text": "Separate Licenses must be acquired from the separate source for each Product that is re-imaged.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_011"
+      ]
+    },
+    "e7a7893e-eff8-5976-a287-0523aa039b3b": {
+      "v1_claim_id": "e7a7893e-eff8-5976-a287-0523aa039b3b",
+      "v2_claim_id": "0331e97e-c94a-5166-9562-6c880864b1cd",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_customer_agreement_73b5ed",
+      "document_title": "Microsoft Customer Agreement",
+      "v1_claim_text": "Failure to enforce any provision of this Agreement will not constitute a waiver.",
+      "v2_claim_text": "Failure to enforce any provision of this Agreement will not constitute a waiver.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_003"
+      ]
+    },
+    "ea426027-655a-53ab-9e26-fdf43b448a76": {
+      "v1_claim_id": "ea426027-655a-53ab-9e26-fdf43b448a76",
+      "v2_claim_id": "c8e9bdc4-a75a-5c9a-a114-625c8cb27cda",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_what_is_microsoft_entra_microsoft_entra_mi_5faa4f",
+      "document_title": "What is Microsoft Entra_ - Microsoft Entra _ Microsoft Learn",
+      "v1_claim_text": "Administrators can investigate and automatically remediate risks using tools like risk-based Conditional Access policies.",
+      "v2_claim_text": "Administrators can investigate and automatically remediate risks using tools like risk-based Conditional Access policies.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_015"
+      ]
+    },
+    "eaaca1b2-814c-58b0-9edf-2f9ed4697a89": {
+      "v1_claim_id": "eaaca1b2-814c-58b0-9edf-2f9ed4697a89",
+      "v2_claim_id": "970463c2-9002-57fd-ba0c-80b31a72b96f",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Enrolled Affiliate may use a third party to make these copies, but Enrolled Affiliate agrees it will be responsible for any third party's actions.",
+      "v2_claim_text": "Enrolled Affiliate may use a third party to make these copies, but Enrolled Affiliate agrees it will be responsible for any third party's actions.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "compound_clause_or_responsibility_allocation",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_004"
+      ]
+    },
+    "eca519da-2003-5f96-a51c-d2165baa9df8": {
+      "v1_claim_id": "eca519da-2003-5f96-a51c-d2165baa9df8",
+      "v2_claim_id": "84db94a9-13ee-5170-85cf-e5b298e67067",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_get_an_exchange_or_refund_on_devices_bough_bc44e3",
+      "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+      "v1_claim_text": "Single items from within a bundle cannot be returned.",
+      "v2_claim_text": "Single items from within a bundle cannot be returned.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_refund_007"
+      ]
+    },
+    "efcc55c6-9519-57a9-97ed-de8ced67fbb1": {
+      "v1_claim_id": "efcc55c6-9519-57a9-97ed-de8ced67fbb1",
+      "v2_claim_id": "cf33d592-2912-5e2b-b2f3-3b18719a2b60",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Except where the breach is by its nature not curable within 30 days, the terminating party must give the other party 30 days' notice of its intent to terminate and an opportunity to cure the breach.",
+      "v2_claim_text": "Except where the breach is by its nature not curable within 30 days, the terminating party must give the other party 30 days' notice of its intent to terminate and an opportunity to cure the breach.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_002"
+      ]
+    },
+    "f041b53a-3ca0-5742-af45-6bcf7b162559": {
+      "v1_claim_id": "f041b53a-3ca0-5742-af45-6bcf7b162559",
+      "v2_claim_id": "9fe1d8a2-48c5-51fb-a4f0-395a6e08b240",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoftproductandservicesdpa_ww_english__be41c5",
+      "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+      "v1_claim_text": "Customer is responsible for all costs and fees related to such audit, including all reasonable costs and fees for any and all time Microsoft expends for any such audit, in addition to the rates for services performed by Microsoft.",
+      "v2_claim_text": "Customer is responsible for all costs and fees related to such audit, including all reasonable costs and fees for any and all time Microsoft expends for any such audit, in addition to the rates for services performed by Microsoft.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_dpa_004"
+      ]
+    },
+    "f047f1c0-13a0-5edf-97ca-253beb62cdac": {
+      "v1_claim_id": "f047f1c0-13a0-5edf-97ca-253beb62cdac",
+      "v2_claim_id": "6037f0b7-87b2-5fc0-8d18-783ec2cc8058",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_software_licensing_terms_english_microsoft_54edd5",
+      "document_title": "Software Licensing Terms - English _ Microsoft Learn",
+      "v1_claim_text": "If you acquired this software in Canada, you may stop receiving updates by turning off the automatic update feature, disconnecting your device from the Internet (if and when you re-connect to the Internet, however, the software will resume checking for and installing updates), or uninstalling the software.",
+      "v2_claim_text": "If you acquired this software in Canada, you may stop receiving updates by turning off the automatic update feature, disconnecting your device from the Internet (if and when you re-connect to the Internet, however, the software will resume checking for and installing updates), or uninstalling the software.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": "compound_permission_with_exception",
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_slt_001"
+      ]
+    },
+    "f20adb2c-e166-5e64-8ce6-448ba17c5c06": {
+      "v1_claim_id": "f20adb2c-e166-5e64-8ce6-448ba17c5c06",
+      "v2_claim_id": "25f4ec54-8b3c-5e33-86cf-71affc838974",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_set_up_billing_for_microsoft_customer_agre_95aec7",
+      "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+      "v1_claim_text": "Global Administrators in a Microsoft Entra ID tenant can add or remove themselves as Billing Account Administrators at any time to the Microsoft Customer Agreement.",
+      "v2_claim_text": "Global Administrators in a Microsoft Entra ID tenant can add or remove themselves as Billing Account Administrators at any time to the Microsoft Customer Agreement.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mca_setup_002"
+      ]
+    },
+    "f53754df-ebed-5343-9f5e-25550f778dea": {
+      "v1_claim_id": "f53754df-ebed-5343-9f5e-25550f778dea",
+      "v2_claim_id": "605f4fca-d22b-509e-8bb3-50c1b1579f07",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_get_an_exchange_or_refund_on_devices_bough_bc44e3",
+      "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+      "v1_claim_text": "You can request a return or exchange on your Microsoft account apps and Order history page.",
+      "v2_claim_text": "You can request a return or exchange on your Microsoft account apps and Order history page.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_refund_005"
+      ]
+    },
+    "f5ce9f5e-1c63-5560-97a8-4dede9f498a7": {
+      "v1_claim_id": "f5ce9f5e-1c63-5560-97a8-4dede9f498a7",
+      "v2_claim_id": "0be5e57c-c8ce-574e-9753-3868bee423ae",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "v1_claim_text": "Where that other processor fails to fulfil its data protection oblig ations, Microsoft shall remain fully liable to the Customer for the performance of that other processor's obligations.",
+      "v2_claim_text": "Where that other processor fails to fulfil its data protection oblig ations, Microsoft shall remain fully liable to the Customer for the performance of that other processor's obligations.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_gsa_007"
+      ]
+    },
+    "f6d04a23-ed5a-5b78-961a-d376226d23d4": {
+      "v1_claim_id": "f6d04a23-ed5a-5b78-961a-d376226d23d4",
+      "v2_claim_id": "6b8b8f42-7a98-5edc-b751-b176c4f2c6ba",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_partner_agreement_direct_ec19d6",
+      "document_title": "Microsoft Partner Agreement (Direct)",
+      "v1_claim_text": "If Microsoft has credible and reliable evidence that counterfeiting, piracy or corruption may have occurred, Company must promptly cooperate with Microsoft or its Auditor to carry out an investigation of the suspected activities.",
+      "v2_claim_text": "If Microsoft has credible and reliable evidence that counterfeiting, piracy or corruption may have occurred, Company must promptly cooperate with Microsoft or its Auditor to carry out an investigation of the suspected activities.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_mpa_002"
+      ]
+    },
+    "f99ddd5f-f969-5424-8313-79048eab218e": {
+      "v1_claim_id": "f99ddd5f-f969-5424-8313-79048eab218e",
+      "v2_claim_id": "8e5c4560-8389-5b9c-9d53-11d733c58877",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_microsoft_business_and_services_agreement_55c8de",
+      "document_title": "Microsoft Business and Services Agreement",
+      "v1_claim_text": "Microsoft, at its sole discretion, may require Customer to conduct a self-audit, subject to the non-compliance remedies as set forth herein.",
+      "v2_claim_text": "Microsoft, at its sole discretion, may require Customer to conduct a self-audit, subject to the non-compliance remedies as set forth herein.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "heldout"
+      ],
+      "golden_case_ids": [
+        "heldout_pos_016"
+      ]
+    },
+    "ffeabf64-cc2f-5239-87c8-ed0fb98efdd1": {
+      "v1_claim_id": "ffeabf64-cc2f-5239-87c8-ed0fb98efdd1",
+      "v2_claim_id": "3273f808-c63a-59cd-9c11-b183c64dd5a6",
+      "match_status": "EXACT",
+      "match_reason": "exact_claim_text",
+      "confidence": 1.0,
+      "document_id": "doc_enterprise_agreement_a0fa8b",
+      "document_title": "Enterprise Agreement",
+      "v1_claim_text": "Customer or Enrolled Affiliate must notify Microsoft of a License transfer by completing a License transfer form, which can be obtained from http://www.microsoft.com/licensing/contracts, and sending the completed form to Microsoft before the License transfer.",
+      "v2_claim_text": "Customer or Enrolled Affiliate must notify Microsoft of a License transfer by completing a License transfer form, which can be obtained from http://www.microsoft.com/licensing/contracts, and sending the completed form to Microsoft before the License transfer.",
+      "v2_status": "APPROVED",
+      "v2_review_reason": null,
+      "suites": [
+        "dev"
+      ],
+      "golden_case_ids": [
+        "ms_contract_ea_005"
+      ]
+    }
+  }
+}

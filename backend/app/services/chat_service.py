@@ -1,3 +1,4 @@
+import asyncio
 import decimal
 import logging
 import re
@@ -278,18 +279,58 @@ class ChatService:
         t_ret0 = time.perf_counter()
         retrieval_engine = ContextRetrievalEngine(self.session, self.llm)
         default_agent_id = uuid.UUID("88888888-8888-8888-8888-888888888888")
+        is_high_depth_query = bool(
+            re.search(
+                r"\b(?:billing|refund|invoice|date|window|prorated|support|re-?imag|disclos|non-disclosure|role|verify|compliance)\b",
+                q_lower,
+            )
+        )
         context_req = ContextQueryRequest(
             organization_id=organization_id,
             agent_id=default_agent_id,
             query=resolved_query,
             user_id=user_id,
             min_trust_score=decimal.Decimal("0.50"),
-            max_results=8,
+            max_results=16 if is_high_depth_query else 12,
             domain=effective_domain,
             workspace_id=effective_workspace,
         )
         context_res = await retrieval_engine.query_context(context_req)
         retrieval_ms = round((time.perf_counter() - t_ret0) * 1000, 2)
+
+        rel_meta = getattr(context_res, "relevance_metadata", None) or {}
+        if rel_meta.get("retrieval_degraded") and rel_meta.get("embedding_source") in ("hash_fallback", "unavailable"):
+            degraded_msg = (
+                "Embedding provider is currently unavailable after retry. "
+                "No unsupported policy determination was made from degraded fallback retrieval."
+            )
+            assistant_meta = {
+                "mode": mode,
+                "answer_status": "EMBEDDING_PROVIDER_UNAVAILABLE",
+                "contract_status": "EMBEDDING_PROVIDER_UNAVAILABLE",
+                "decision": "EMBEDDING_PROVIDER_UNAVAILABLE",
+                "confidence": 0.0,
+                "citations": [],
+                "warnings": [f"embedding_source={rel_meta.get('embedding_source')}"],
+                "has_conflicts": False,
+                "conflicts": [],
+                "total_evaluated_claims": 0,
+                "relevance": rel_meta,
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+            assistant_msg = await self.repo.add_message(
+                session_id=session_id,
+                role="assistant",
+                content=degraded_msg,
+                metadata_json=assistant_meta,
+            )
+            await self.session.commit()
+            return {
+                "session_id": str(session_id),
+                "session_title": session_obj.title if session_obj else "New Conversation",
+                "user_message": user_msg.to_dict(),
+                "assistant_message": assistant_msg.to_dict(),
+            }
 
         # 5. Extract retrieved context, conflicts, and trust scores
         included_claims = context_res.context
@@ -318,6 +359,10 @@ class ChatService:
                 "evidence_lane": getattr(item, "evidence_lane", "canonical"),
                 "claim_text": item.claim,
                 "trust_score": float(item.trust_score),
+                "retrieval_score": float(getattr(item, "retrieval_score", 0.0)),
+                "semantic_score": float(getattr(item, "semantic_score", 0.0)),
+                "lexical_score": float(getattr(item, "lexical_score", 0.0)),
+                "retrieval_rank": idx + 1,
                 "source_title": item.source.document if item.source else "Knowledge Base",
                 "section": item.source.section if item.source else None,
                 "page": item.source.page if item.source else None,
@@ -403,14 +448,19 @@ class ChatService:
                 "risk_level": risk_level,
             }
 
-            # Format authoritative decision report
+            # Format authoritative decision report (preserve grounded operative claims)
             bullet_reasons = "\n".join(f"- {r}" for r in eval_res.reasons) if eval_res.reasons else "- Evaluated against enterprise baseline policies."
             next_action_str = f"\n\n**Recommended Next Action:** {eval_res.suggested_action}" if eval_res.suggested_action else ""
+            claim_evidence_lines = "\n".join(
+                f"• **[Source {c['source_index']}]** {c['claim_text']}"
+                for c in citations[:5]
+            )
+            evidence_section = f"\n\n### 📜 Verified Operative Claims\n{claim_evidence_lines}" if claim_evidence_lines else ""
             synthesized_answer = (
                 f"### 🛡️ Decision Governance Verdict: **{decision}**\n\n"
                 f"**Evaluated Action:** {content}\n\n"
                 f"**Policy Findings & Entitlements:**\n{bullet_reasons}"
-                f"{next_action_str}\n\n"
+                f"{next_action_str}{evidence_section}\n\n"
                 f"🔒 **Governance Audit ID:** `{audit_id}` • **Risk Assessment:** {risk_level}"
             )
         else:
@@ -540,7 +590,19 @@ class ChatService:
             "answer_status": answer_status,
             "decision": decision,
             "risk_level": risk_level,
-            "retrieved_claim_ids": [str(item.claim_id) for item in included_claims],
+            "retrieved_claim_ids": retrieved_claim_ids,
+            "selected_sources": [c.get("source_title") for c in citations],
+            "omitted_retrieved_claims": [cid for cid in retrieved_claim_ids if cid not in {str(c.get("claim_id")) for c in citations}],
+            "retrieval_trust_breakdown": [
+                {
+                    "claim_id": str(c.get("claim_id")),
+                    "retrieval_rank": c.get("retrieval_rank"),
+                    "retrieval_score": c.get("retrieval_score"),
+                    "trust_score": c.get("trust_score"),
+                    "source_title": c.get("source_title"),
+                }
+                for c in citations
+            ],
             "stage_timings": {
                 "query_rewrite_ms": query_rewrite_ms,
                 "retrieval_ms": retrieval_ms,

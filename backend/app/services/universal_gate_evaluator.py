@@ -1346,6 +1346,25 @@ class UniversalGateEvaluator:
             is_predicate_valid = False
             reasons.append(f"Predicate failure: Predicate '{pred_clean}' is not present in versioned taxonomy registry.")
 
+        # Fix 2 (Taxonomy V2): Hard Predicate-Modality Consistency Validator
+        from app.core.config import settings as _cfg
+        if getattr(_cfg, "enable_extraction_taxonomy_v2", False):
+            mod_upper = str(kwargs.get("modality") or (metadata or {}).get("modality") or "").strip().upper()
+            if mod_upper:
+                if pred_lower == "prohibits" and mod_upper not in ("PROHIBITION", "PROHIBITED", "CANNOT"):
+                    is_predicate_valid = False
+                    reasons.append(f"predicate_modality_mismatch: 'prohibits' paired with '{mod_upper}' instead of PROHIBITION.")
+                elif pred_lower == "requires" and mod_upper not in ("OBLIGATION", "MUST", "REQUIRED"):
+                    is_predicate_valid = False
+                    reasons.append(f"predicate_modality_mismatch: 'requires' paired with '{mod_upper}' instead of MUST/OBLIGATION.")
+                elif pred_lower == "permits" and mod_upper not in ("PERMISSION", "MAY", "PERMITTED"):
+                    is_predicate_valid = False
+                    reasons.append(f"predicate_modality_mismatch: 'permits' paired with '{mod_upper}' instead of PERMISSION.")
+            rev_reason = kwargs.get("review_reason") or (metadata or {}).get("review_reason")
+            if rev_reason:
+                is_predicate_valid = False
+                reasons.append(f"Review required: {rev_reason}")
+
         # =========================================================================
         # Gate 8: atomicity_valid
         # =========================================================================

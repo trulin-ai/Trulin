@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Target
 } from 'lucide-react';
+import ClaimInspectorView from './ClaimInspectorView';
 
 export function getClaimClassification(cl, allConflictedClaimIds = new Set()) {
   const isConf = (cl.id && allConflictedClaimIds.has(cl.id)) || (cl.status || '').toLowerCase() === 'conflicted';
@@ -1416,70 +1417,35 @@ export default function AssetClaimsStudioPane({
                   gap: '14px'
                 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {/* 1. Raw Extracted Claim (Ordered above Claim details, no background box, normal text) */}
-                    <div>
-                <div style={{ fontSize: '0.80rem', fontWeight: 700, color: '#0F172A', marginBottom: '6px' }}>
-                  Raw extracted claim
-                </div>
-                <div style={{
-                  fontSize: '0.76rem',
-                  lineHeight: '1.5',
-                  color: '#334155',
-                  fontWeight: 400,
-                  maxHeight: '160px',
-                  overflowY: 'auto',
-                  wordBreak: 'break-word',
-                  whiteSpace: 'pre-wrap'
-                }}>
-                  {selectedClaim.data?.evidence_snippet
-                    || selectedClaim.data?.quote
-                    || selectedClaim.data?.context_clause
-                    || selectedClaim.fullText
-                    || selectedClaim.label
-                    || '| Apparel | 1 year | Replace or refund |'}
-                </div>
-              </div>
-
-              {/* 2. Claim details SPO as a list (no background boxes, each data not bold) */}
-              <div style={{
-                paddingTop: '2px'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '0.80rem', fontWeight: 700, color: '#0F172A' }}>
-                    Claim details
-                  </span>
-                  <span style={{
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    color: selectedTrustPercent >= 90 ? '#15803D' : selectedTrustPercent >= 75 ? '#D97706' : '#DC2626'
-                  }}>
-                    Trust Score {selectedTrustPercent}%
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.76rem' }}>
-                  <div style={{ lineHeight: '1.45' }}>
-                    <span style={{ color: '#64748B', fontWeight: 500 }}>Subject : </span>
-                    <span style={{ color: '#0F172A', fontWeight: 400 }}>
-                      {selectedClaim.subject || selectedClaim.data?.subject || 'Apparel'}
-                    </span>
-                  </div>
-
-                  <div style={{ lineHeight: '1.45' }}>
-                    <span style={{ color: '#64748B', fontWeight: 500 }}>Predicate : </span>
-                    <span style={{ color: '#0F172A', fontWeight: 400 }}>
-                      {selectedClaim.predicate || selectedClaim.data?.predicate || 'has_warranty_period'}
-                    </span>
-                  </div>
-
-                  <div style={{ lineHeight: '1.45' }}>
-                    <span style={{ color: '#64748B', fontWeight: 500 }}>Object : </span>
-                    <span style={{ color: '#0F172A', fontWeight: 400 }}>
-                      {selectedClaim.object || selectedClaim.data?.object || selectedClaim.fullText || selectedClaim.label || '1 year'}
-                    </span>
-                  </div>
-                </div>
-              </div>
+                    <ClaimInspectorView
+                      claimId={selectedClaim.id || selectedClaim.label}
+                      rawClaimText={selectedClaim.fullText || selectedClaim.label || ''}
+                      evidenceSnippet={
+                        selectedClaim.data?.evidence_snippet
+                        || selectedClaim.data?.quote
+                        || selectedClaim.data?.context_clause
+                        || selectedClaim.fullText
+                        || ''
+                      }
+                      subject={selectedClaim.subject || selectedClaim.data?.subject || ''}
+                      predicate={selectedClaim.predicate || selectedClaim.data?.predicate || ''}
+                      object={selectedClaim.object || selectedClaim.data?.object || selectedClaim.fullText || selectedClaim.label || ''}
+                      modality={selectedClaim.data?.modality || 'UNSPECIFIED'}
+                      claimType={selectedClaim.data?.claim_type || 'General'}
+                      status={selectedClaim.status || selectedClaim.data?.status || 'candidate'}
+                      reviewState={
+                        (selectedClaim.status || selectedClaim.data?.status || '').toLowerCase() === 'verified'
+                          ? 'Approved'
+                          : (selectedClaim.status || selectedClaim.data?.status || '').toLowerCase() === 'rejected'
+                            ? 'Rejected'
+                            : 'Pending review'
+                      }
+                      documentTitle={asset?.title || asset?.node?.label || ''}
+                      page={selectedClaim.data?.page_number || selectedClaim.data?.locator?.page || null}
+                      section={selectedClaim.data?.section || (selectedClaim.data?.section_path || []).join(' › ') || ''}
+                      trustPercent={selectedTrustPercent}
+                      onCopyFeedback={(msg) => showToast?.(msg)}
+                    />
 
               {/* 3. Metadata (Date Ingested, not bold) */}
               <div style={{

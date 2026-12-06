@@ -198,6 +198,50 @@ class CanonicalPredicate(str, Enum):
     MAY_CHOOSE_ALTERNATIVE_OFFERING = "may_choose_alternative_offering"
     HAS_GOVERNING_LAW = "has_governing_law"
 
+    # GenAI & Policy Prohibition Predicates
+    PROHIBITS_GENERATION = "prohibits_generation"
+    PROHIBITS_ENGAGEMENT = "prohibits_engagement"
+    PROHIBITS_FACILITATION = "prohibits_facilitation"
+    PROHIBITS_MISREPRESENTATION = "prohibits_misrepresentation"
+    PROHIBITS_CREATION = "prohibits_creation"
+    MAY_CREATE = "may_create"
+    REQUIRES_HUMAN_OVERSIGHT_FOR_HIGH_RISK_AUTOMATED_DECISIONS = "requires_human_oversight_for_high_risk_automated_decisions"
+    EXCLUDES_INDEMNIFICATION_OBLIGATION = "excludes_indemnification_obligation"
+    MAY_TERMINATE_FOR_CONVENIENCE = "may_terminate_for_convenience"
+    REQUIRES_SECURE_STORAGE_UNTIL_PHYSICAL_DESTRUCTION = "requires_secure_storage_until_physical_destruction"
+    REQUIRES_SECURE_RECYCLING_OF_RETIRED_STORAGE = "requires_secure_recycling_of_retired_storage"
+    MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY = "may_issue_deletion_requests_automatically"
+    REQUIRES_FEE_DISCLOSURE_CONSENT = "requires_fee_disclosure_consent"
+    MAY_TERMINATE_FOR_LEGAL_VIOLATION = "may_terminate_for_legal_violation"
+    MAY_TERMINATE_FOR_INACTIVITY_AFTER_NOTICE = "may_terminate_for_inactivity_after_notice"
+
+    # Batch 1: Google Security Predicates
+    REQUIRES_TEMPORARY_ACCESS_ON_DEMAND_GRANT = "requires_temporary_access_on_demand_grant"
+    REQUIRES_CUSTOMER_APPROVAL_FOR_SUPPORT_ACCESS = "requires_customer_approval_for_support_access"
+    REQUIRES_SECURITY_AND_PRIVACY_TRAINING = "requires_security_and_privacy_training"
+    REQUIRES_CUSTOMER_NOTIFICATION_OF_DATA_REQUESTS = "requires_customer_notification_of_data_requests"
+    REQUIRES_LAWFUL_PROCESS_FOR_DATA_DISCLOSURE = "requires_lawful_process_for_data_disclosure"
+    REQUIRES_DATA_OWNER_RESPONSIBILITY = "requires_data_owner_responsibility"
+    REQUIRES_MFA_AND_BIOMETRIC_DATA_CENTER_ACCESS = "requires_mfa_and_biometric_data_center_access"
+
+    # Batch 2: Google Voice Emergency-Service Predicates
+    REQUIRES_ACCURATE_EMERGENCY_ADDRESS_REGISTRATION = "requires_accurate_emergency_address_registration"
+    REQUIRES_EMERGENCY_ADDRESS_UPDATE_NOTIFICATION = "requires_emergency_address_update_notification"
+    MAY_NOT_SUPPORT_EMERGENCY_ALERTS = "may_not_support_emergency_alerts"
+    MAY_NOT_SUPPORT_TEXT_TO_EMERGENCY_SERVICES = "may_not_support_text_to_emergency_services"
+
+    # Batch 3: GCP Deprecation Notice Predicate
+    REQUIRES_12_MONTH_DEPRECATION_NOTICE = "requires_12_month_deprecation_notice"
+
+    # Cycle 4: Workspace, Privacy, and GCP Notice/Billing Predicates
+    WILL_NOT_USE_CUSTOMER_DATA_FOR_AI_TRAINING = "will_not_use_customer_data_for_ai_training"
+    IS_SOLELY_RESPONSIBLE_FOR = "is_solely_responsible_for"
+    REQUIRES_PROMPT_REMOVAL_OR_REASSIGNMENT_OF_UNUSED_ACCOUNTS = "requires_prompt_removal_or_reassignment_of_unused_accounts"
+    REQUIRES_USER_CONSENT_FOR_NEW_PURPOSES = "requires_user_consent_for_new_purposes"
+    REQUIRES_30_DAY_CHANGE_NOTICE = "requires_30_day_change_notice"
+    ISSUES_BILLING_REFUNDS_AS_SERVICE_CREDITS = "issues_billing_refunds_as_service_credits"
+    REQUIRES_PAYMENT_BY_DUE_DATE = "requires_payment_by_due_date"
+
 
 class PredicateRegistry:
     """
@@ -205,6 +249,46 @@ class PredicateRegistry:
     """
 
     CANONICAL_PREDICATES: Set[str] = {p.value for p in CanonicalPredicate}
+
+    GOVERNED_V2_PREDICATES: Set[str] = {
+        "requires",
+        "prohibits",
+        "permits",
+        "specifies",
+        "applies_to",
+        "defines",
+    }
+
+    VERB_NORMALIZATION_MAP_V2: dict[str, str] = {
+        "provide": "specifies",
+        "provides": "specifies",
+        "require": "requires",
+        "requires": "requires",
+        "include": "specifies",
+        "includes": "specifies",
+        "share": "specifies",
+        "shares": "specifies",
+        "ensure": "requires",
+        "ensures": "requires",
+        "send": "specifies",
+        "sends": "specifies",
+        "receive": "specifies",
+        "receives": "specifies",
+        "turn": "specifies",
+        "turns": "specifies",
+        "choose": "permits",
+        "chooses": "permits",
+    }
+
+    @classmethod
+    def normalize_verb_v2(cls, predicate: str) -> tuple[str, bool]:
+        """Normalize supported common action verbs to governed V2 predicates without changing modality."""
+        if not predicate:
+            return predicate, False
+        p_clean = predicate.strip().lower()
+        if p_clean in cls.VERB_NORMALIZATION_MAP_V2:
+            return cls.VERB_NORMALIZATION_MAP_V2[p_clean], True
+        return predicate, False
 
     DISALLOWED_GENERIC_VERBS: Set[str] = {
         "be", "is", "are", "defines", "specifies", "cover", "covers", "return", "returns",
@@ -378,6 +462,35 @@ class PredicateRegistry:
         "confidentiality obligations survive": CanonicalPredicate.HAS_CONFIDENTIALITY_SURVIVAL.value,
         "survives termination": CanonicalPredicate.HAS_CONFIDENTIALITY_SURVIVAL.value,
         "governed by the laws": CanonicalPredicate.HAS_GOVERNING_LAW.value,
+        "must_not_generate": CanonicalPredicate.PROHIBITS_GENERATION.value,
+        "must not generate": CanonicalPredicate.PROHIBITS_GENERATION.value,
+        "must_not_engage_in": CanonicalPredicate.PROHIBITS_ENGAGEMENT.value,
+        "must not engage in": CanonicalPredicate.PROHIBITS_ENGAGEMENT.value,
+        "must_not_facilitate": CanonicalPredicate.PROHIBITS_FACILITATION.value,
+        "must not facilitate": CanonicalPredicate.PROHIBITS_FACILITATION.value,
+        "must_not_misrepresent": CanonicalPredicate.PROHIBITS_MISREPRESENTATION.value,
+        "must not misrepresent": CanonicalPredicate.PROHIBITS_MISREPRESENTATION.value,
+        "must_not_make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "must not make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "cannot_make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "cannot make": CanonicalPredicate.PROHIBITS_CREATION.value,
+        "can_make": CanonicalPredicate.MAY_CREATE.value,
+        "can make": CanonicalPredicate.MAY_CREATE.value,
+        "cannot_make_automated_decisions_with_material_detrimental_impact_without_human_supervision_in_high_risk_domains": CanonicalPredicate.REQUIRES_HUMAN_OVERSIGHT_FOR_HIGH_RISK_AUTOMATED_DECISIONS.value,
+        "obligation does not apply": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "will not apply": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "shall not apply": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "no obligation": CanonicalPredicate.EXCLUDES_INDEMNIFICATION_OBLIGATION.value,
+        "terminate for convenience": CanonicalPredicate.MAY_TERMINATE_FOR_CONVENIENCE.value,
+        "terminate for its convenience": CanonicalPredicate.MAY_TERMINATE_FOR_CONVENIENCE.value,
+        "is stored securely until physical destruction": CanonicalPredicate.REQUIRES_SECURE_STORAGE_UNTIL_PHYSICAL_DESTRUCTION.value,
+        "are recycled at a secure facility": CanonicalPredicate.REQUIRES_SECURE_RECYCLING_OF_RETIRED_STORAGE.value,
+        "can_issue_deletion_requests_automatically": CanonicalPredicate.MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY.value,
+        "can issue deletion requests automatically": CanonicalPredicate.MAY_ISSUE_DELETION_REQUESTS_AUTOMATICALLY.value,
+        "disclose reseller fees": CanonicalPredicate.REQUIRES_FEE_DISCLOSURE_CONSENT.value,
+        "disclosure of reseller fees": CanonicalPredicate.REQUIRES_FEE_DISCLOSURE_CONSENT.value,
+        "terminate for legal violation": CanonicalPredicate.MAY_TERMINATE_FOR_LEGAL_VIOLATION.value,
+        "terminate for inactivity": CanonicalPredicate.MAY_TERMINATE_FOR_INACTIVITY_AFTER_NOTICE.value,
         "governed by the laws of": CanonicalPredicate.HAS_GOVERNING_LAW.value,
         "distinct and severable": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,
         "severability": CanonicalPredicate.HAS_SEVERABILITY_TERMS.value,

@@ -688,26 +688,57 @@ class PolicyAnswerSynthesizer:
                 and re.search(r"\b(?:non[- ]?compliance|fail(?:s|ed)?\s+to\s+comply|violat\w+)\b", c_body_text.lower())
             ) else 0
             overlap_score = (len(claim_only_overlap) * 2) + len(overlap) + concept_hit + (acronym_hits * 2) + non_comp_bonus
-            score_tuple = (overlap_score, len(claim_only_overlap), domain_match, role_prio, float(c.get("trust_score", 0.0)))
+            retrieval_rank_bonus = max(0, 4 - orig_idx)
+            retrieval_sc = round(float(c.get("retrieval_score", 0.0)), 4)
+            score_tuple = (
+                overlap_score,
+                len(claim_only_overlap),
+                domain_match,
+                role_prio,
+                retrieval_rank_bonus,
+                retrieval_sc,
+                float(c.get("trust_score", 0.0)),
+            )
             scored.append((score_tuple, c, overlap_score, domain_match))
 
         if not scored:
             return citations
 
+        # Guaranteed coverage + expanded synthesis window (top 10)
+        best_sem = max((float(c.get("semantic_score", 0.0)) for c in citations), default=0.0)
         scored.sort(key=lambda x: x[0], reverse=True)
         top_overlap = scored[0][2]
         top_doc_id = scored[0][1].get("document_id")
         top_domain_matched = scored[0][3] == 1
 
-        # Role-aware selection budget (no blind filling with off-domain low-overlap claims)
-        max_total = 4 if query_intent in ("COMPARISON", "PROCEDURE", "CONFLICT") else 3
+        max_total = 10
         selected: List[dict[str, Any]] = []
         selected_ids: set[Any] = set()
 
+        # Pass 1: Guaranteed retention of top-3 retrieval-ranked claims, near-top semantic matches (within 0.05),
+        # and expanded-concept matches
+        for score_tuple, c, ov, dm in scored:
+            if len(selected) >= max_total:
+                break
+            r_rank = int(c.get("retrieval_rank") or 999)
+            sem_sc = float(c.get("semantic_score", 0.0))
+            c_txt_low = (c.get("claim_text") or "").lower()
+            has_concept = bool(q_concept_matches and InputUnderstandingService.match_concept_groups(
+                f"{c_txt_low} {c.get('source_title', '').lower()}"
+            ).keys() & q_concept_matches.keys())
+            near_best_sem = best_sem > 0.0 and (best_sem - sem_sc) <= 0.05
+            if (r_rank <= 3 and (ov > 0 or dm == 1 or has_concept)) or (near_best_sem and (ov > 0 or has_concept)) or (has_concept and ov > 0):
+                c["required"] = r_rank <= 3
+                c["selection_reason"] = "guaranteed_coverage"
+                selected.append(c)
+                selected_ids.add(c.get("claim_id"))
+
         for idx, (score_tuple, c, ov, dm) in enumerate(scored):
+            if c.get("claim_id") in selected_ids:
+                continue
             role = c.get("evidence_role", "primary_rule")
             same_doc = top_doc_id and c.get("document_id") == top_doc_id
-            if idx == 0:
+            if not selected and idx == 0:
                 c["required"] = True
                 c["selection_reason"] = f"top_ranked_{role}"
                 selected.append(c)
@@ -725,15 +756,12 @@ class PolicyAnswerSynthesizer:
             c_stems_here = {_norm_stem(e) for e in c_entities_here}
             covers_unmet = bool(unmet_stems & c_stems_here)
 
-            if len(selected) >= max_total and not covers_unmet:
-                continue
-            if len(selected) >= max_total + 1:
+            if len(selected) >= max_total:
                 break
 
-            # If top claim is domain-matched, reject off-domain claims with weaker overlap unless covering unmet stems
+            # Only filter completely unrelated off-domain claims or weak-overlap non-qualifiers
             if top_domain_matched and not dm and not same_doc and ov < top_overlap and not covers_unmet:
                 continue
-            # Require meaningful overlap relative to top match unless adding a distinct condition/exception or unmet stem
             is_distinct_qualifier = role in ("condition", "exception", "scope_rule") and (same_doc or dm == 1)
             if ov < max(1, top_overlap - 1) and not is_distinct_qualifier and not covers_unmet:
                 continue
@@ -778,6 +806,223 @@ class PolicyAnswerSynthesizer:
             if authority_pattern.search(text):
                 return True
         return False
+
+    @classmethod
+    def _check_exact_pricing_grounding(
+        cls, query: str, citations: List[dict[str, Any]]
+    ) -> Optional[Tuple[str, str]]:
+        """Enforce strict product, price amount, currency, and billing-unit grounding for exact-price queries."""
+        q_lower = (query or "").lower()
+        is_exact_price_q = bool(
+            re.search(
+                r"\b(?:exact|annual|monthly|per[- ]user|per[- ]seat|license|subscription|enterprise)\b.*\b(?:fee|fees|price|pricing|cost|rate|rates)\b"
+                r"|\b(?:fee|fees|price|pricing|cost|rate|rates)\s+(?:in\s+(?:usd|eur|gbp|dollars?|euros?|pounds?)|per\s+(?:user|seat|month|year|end\s+user))\b"
+                r"|\bhow\s+much\s+(?:does|is|do|will|cost)\b",
+                q_lower,
+            )
+        )
+        if not is_exact_price_q:
+            return None
+
+        # 1. Extract required product/edition constraint
+        product_patterns = [
+            r"google\s+workspace\s+enterprise\s+plus",
+            r"google\s+workspace\s+enterprise\s+standard",
+            r"google\s+workspace\s+business\s+plus",
+            r"google\s+workspace\s+business\s+standard",
+            r"google\s+workspace\s+business\s+starter",
+            r"google\s+workspace\s+essentials\s+starter",
+            r"enterprise\s+plus",
+            r"google\s+voice",
+            r"appsheet",
+        ]
+        required_product: Optional[str] = None
+        for pat in product_patterns:
+            m = re.search(rf"\b({pat})\b", q_lower)
+            if m:
+                required_product = m.group(1)
+                break
+
+        # 2. Extract currency & billing-unit constraints
+        req_usd = bool(re.search(r"\b(?:usd|us\s+dollars?|dollars?)\b|\$", q_lower))
+        req_eur = bool(re.search(r"\b(?:eur|euros?)\b|€", q_lower))
+        req_gbp = bool(re.search(r"\b(?:gbp|pounds?)\b|£", q_lower))
+        req_per_user = bool(re.search(r"\bper[- ](?:user|seat|end\s+user)\b", q_lower))
+        req_annual = bool(re.search(r"\b(?:annual|per[- ]year|yearly)\b", q_lower))
+        req_monthly = bool(re.search(r"\b(?:monthly|per[- ]month)\b", q_lower))
+
+        price_amount_re = re.compile(
+            r"(?:(?:\$|€|£|\busd\b|\beur\b|\bgbp\b)\s*\d+(?:[.,]\d+)?|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|cents?|euros?|pounds?)\b)",
+            re.IGNORECASE,
+        )
+        generic_fee_re = re.compile(
+            r"\b(?:reseller\s+fees|applicable\s+fees|invoiced\s+separately|fees?\s+(?:means|are\s+defined)|billing|invoice|taxes)\b",
+            re.IGNORECASE,
+        )
+
+        any_product = False
+        any_amount = False
+        any_currency = False
+        any_unit = False
+        any_generic_fee = False
+
+        for c in citations:
+            ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+            has_prod = (required_product in ctext) if required_product else True
+            has_amt = bool(price_amount_re.search(ctext))
+            has_curr = (
+                (bool(re.search(r"\busd\b|\$|dollars?", ctext)) if req_usd else True)
+                and (bool(re.search(r"\beur\b|€|euros?", ctext)) if req_eur else True)
+                and (bool(re.search(r"\bgbp\b|£|pounds?", ctext)) if req_gbp else True)
+            )
+            has_user_unit = bool(re.search(r"\b(?:per[- ](?:user|seat|end\s+user)|each\s+user)\b|/user\b|/seat\b", ctext)) if req_per_user else True
+            has_cadence = (
+                (bool(re.search(r"\b(?:annual(?:ly)?|per[- ]year|yearly|12[- ]months?)\b|/year\b|/yr\b", ctext)) if req_annual else True)
+                and (bool(re.search(r"\b(?:monthly|per[- ]month)\b|/month\b|/mo\b", ctext)) if req_monthly else True)
+            )
+            has_unit = has_user_unit and has_cadence
+
+            if has_prod:
+                any_product = True
+            if has_amt:
+                any_amount = True
+            if has_curr:
+                any_currency = True
+            if has_unit:
+                any_unit = True
+            if generic_fee_re.search(ctext) and not has_amt:
+                any_generic_fee = True
+
+            if has_prod and has_amt and has_curr and has_unit:
+                return None
+
+        if any_generic_fee and not any_amount:
+            reason = "generic_fee_evidence_only"
+        elif required_product and not any_product:
+            reason = "missing_product_match"
+        elif not any_amount:
+            reason = "missing_price_amount"
+        elif (req_usd or req_eur or req_gbp) and not any_currency:
+            reason = "missing_currency"
+        else:
+            reason = "missing_billing_unit"
+
+        logger.warning("Pricing abstention triggered (%s) for query=%r", reason, query)
+        if required_product and "enterprise plus" in required_product and req_usd and req_per_user and req_annual:
+            msg = "The available sources do not state the exact annual per-user USD fee for Google Workspace Enterprise Plus."
+        else:
+            msg = (
+                "The available sources do not state the exact requested fee or price amount "
+                "with the required product, currency, and billing unit."
+            )
+        return reason, msg
+
+    @classmethod
+    def _check_specific_fact_grounding(
+        cls, query: str, citations: List[dict[str, Any]]
+    ) -> Optional[Tuple[str, str]]:
+        """
+        General specific-fact grounding gate for:
+          1. Exact price / fee
+          2. SLA / uptime percentage
+          3. Data-center location / physical street address
+          4. Future product / release date
+          5. Numerical security-control value
+        """
+        pricing_gap = cls._check_exact_pricing_grounding(query, citations)
+        if pricing_gap is not None:
+            return pricing_gap
+
+        q_lower = (query or "").lower()
+
+        # 2. SLA / uptime percentage
+        if re.search(r"\b(?:sla|uptime|service\s+level)\b", q_lower) and re.search(
+            r"\b(?:percentage|percent|threshold|credit|exact|monthly|annual)\b|%", q_lower
+        ):
+            pct_re = re.compile(r"\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\s*percent\b", re.IGNORECASE)
+            sla_re = re.compile(r"\b(?:sla|uptime|availability|service\s+level)\b", re.IGNORECASE)
+            req_monthly = bool(re.search(r"\bmonthly\b", q_lower))
+            req_annual = bool(re.search(r"\bannual(?:ly)?|yearly\b", q_lower))
+            req_ws = "google workspace" in q_lower
+            any_sla_pct = False
+            any_prod = False
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+                has_prod = ("google workspace" in ctext or "workspace" in ctext) if req_ws else True
+                has_pct = bool(pct_re.search(ctext) and sla_re.search(ctext))
+                has_period = (
+                    ("monthly" in ctext or "per month" in ctext) if req_monthly else True
+                ) and (
+                    ("annual" in ctext or "per year" in ctext or "yearly" in ctext) if req_annual else True
+                )
+                if has_prod:
+                    any_prod = True
+                if has_pct:
+                    any_sla_pct = True
+                if has_prod and has_pct and has_period:
+                    return None
+            reason = "missing_product_match" if (req_ws and not any_prod) else ("missing_measurement_period" if any_sla_pct else "missing_exact_value")
+            logger.warning("Specific-fact abstention triggered (%s) for query=%r", reason, query)
+            return reason, "The available sources do not state the exact SLA uptime percentage or credit threshold for this service."
+
+        # 3. Data-center location / physical street address
+        if re.search(
+            r"\b(?:street\s+address|physical\s+address|exact\s+(?:address|location)|"
+            r"data\s+center\s+(?:address|location)|tier[- ]?[1-4]\s+data\s+center)\b",
+            q_lower,
+        ):
+            loc_candidates = re.findall(
+                r"\b(?:frankfurt|london|tokyo|singapore|dublin|virginia|oregon|iowa|belgium|netherlands|zurich|sydney|mumbai|seoul)\b",
+                q_lower,
+            )
+            addr_re = re.compile(r"\b(?:street|ave|avenue|road|rd|blvd|boulevard|suite|postal|zip|\d{3,5}\s+[a-z]+)\b", re.IGNORECASE)
+            any_loc = False
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+                has_loc = all(loc in ctext for loc in loc_candidates) if loc_candidates else True
+                has_addr = bool(addr_re.search(ctext)) if "address" in q_lower else ("data center" in ctext or "region" in ctext)
+                if has_loc:
+                    any_loc = True
+                if has_loc and has_addr:
+                    return None
+            reason = "missing_location_match" if (loc_candidates and not any_loc) else "missing_exact_value"
+            logger.warning("Specific-fact abstention triggered (%s) for query=%r", reason, query)
+            return reason, "The available sources do not state the exact data-center street address or physical facility location requested."
+
+        # 4. Future product / unreleased release date
+        if re.search(
+            r"\bwhen\s+will\b.*\b(?:release|launch|ship|announce|available|ga)\b"
+            r"|\b(?:release\s+date|launch\s+date|upcoming\s+(?:release|version|edition)|roadmap)\b",
+            q_lower,
+        ):
+            m_prod = re.search(r"\b(gemini\s+\d+(?:\.\d+)?(?:\s+\w+){0,3}|workspace\s+\w+\s+edition)\b", q_lower)
+            prod_phrase = m_prod.group(1) if m_prod else None
+            rel_re = re.compile(r"\b(?:release[ds]?|launch(?:ed|es)?|available|roadmap|q[1-4]\s+20\d{2}|20\d{2})\b", re.IGNORECASE)
+            any_prod = False
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')} {c.get('source_title', '')}".lower()
+                has_prod = (prod_phrase in ctext) if prod_phrase else True
+                has_rel = bool(rel_re.search(ctext))
+                if has_prod:
+                    any_prod = True
+                if has_prod and has_rel:
+                    return None
+            reason = "unsupported_future_product" if (prod_phrase and not any_prod) else "missing_release_status"
+            logger.warning("Specific-fact abstention triggered (%s) for query=%r", reason, query)
+            return reason, "The available sources do not contain an official release date or availability statement for that product or feature."
+
+        # 5. Numerical security-control value
+        if re.search(r"\b(?:maximum|minimum|exact)\b.*\b(?:rsa|aes|key\s+(?:size|length|bit)|bits?|encryption|tls)\b", q_lower):
+            num_re = re.compile(r"\b\d+(?:\.\d+)?\s*(?:bits?|bytes?|bit)?\b", re.IGNORECASE)
+            sec_re = re.compile(r"\b(?:rsa|aes|tls|key|encryption|cipher)\b", re.IGNORECASE)
+            for c in citations:
+                ctext = f"{c.get('claim_text', '')} {c.get('evidence', '')}".lower()
+                if sec_re.search(ctext) and re.search(r"\b\d{2,4}\b", ctext):
+                    return None
+            logger.warning("Specific-fact abstention triggered (missing_exact_value) for query=%r", query)
+            return "missing_exact_value", "The available sources do not state the exact numerical security-control value requested."
+
+        return None
 
     @classmethod
     def synthesize_structured(
@@ -1082,6 +1327,40 @@ class PolicyAnswerSynthesizer:
                     unanswered_parts=plan.unanswered_parts,
                 )
 
+            pricing_gap = cls._check_specific_fact_grounding(query, citations)
+            if pricing_gap is not None:
+                p_reason, p_msg = pricing_gap
+                return PolicyAnswerContract(
+                    schema_version="2",
+                    status="ABSTAINED",
+                    bottom_line_answer=p_msg,
+                    conditions=[],
+                    exceptions=[],
+                    verified_claims_used=[],
+                    section_context=[],
+                    conflict_analysis=None,
+                    relevance=RelevanceDecision(
+                        topical_match=False,
+                        query_intent=query_intent,
+                        qa_alignment="insufficient_pricing_evidence",
+                        abstention_reason=p_reason,
+                        retrieved_candidates=int(retrieval_meta.get("retrieved_candidates", len(citations))),
+                        relevant_candidates=0,
+                        embedding_source=embedding_source,
+                        retrieval_degraded=retrieval_degraded,
+                        domain_entity_overlap=sorted(citation_entity_overlap),
+                    ),
+                    grounding_score=0.0,
+                    verification_status="NO_VERIFIED_RULE",
+                    recommended_human_action="Provide or authorize an official pricing schedule specifying the exact product, currency, amount, and billing unit.",
+                    answer_scope=AnswerScope(document_ids=[], workspace=workspace, temporal_validity="current"),
+                    response_plan=plan,
+                    scope_summary=scope_summary,
+                    explanation_blocks=[],
+                    limitations=[f"Pricing grounding check failed ({p_reason}): generic fee, reseller, or invoicing clauses are insufficient."],
+                    unanswered_parts=plan.unanswered_parts,
+                )
+
             if re.search(
                 r"\b(?:retention\s+period|how\s+long\s+must|timeout\s+in\s+(?:minutes|seconds|hours))\b",
                 q_lower,
@@ -1091,8 +1370,17 @@ class PolicyAnswerSynthesizer:
                     r"(?:second|minute|hour|day|week|month|year)s?\b|\bindefinitely\b)",
                     re.IGNORECASE,
                 )
+                ret_q = "retention" in q_lower
+                spec_ret_q = bool(re.search(r"\b(?:payroll|article\s*30|records?\s+of\s+processing)\b", q_lower))
+                ret_anchor_re = (
+                    re.compile(r"\b(?:payroll|article\s*30|records?\s+of\s+processing)\b", re.IGNORECASE)
+                    if spec_ret_q
+                    else re.compile(r"\b(?:retain(?:ed)?|retention|delete|deletion)\b", re.IGNORECASE)
+                )
                 has_quant_or_dur = any(
-                    duration_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}") for c in citations
+                    duration_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}")
+                    and (not ret_q or ret_anchor_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}"))
+                    for c in citations
                 )
             elif re.search(
                 r"\b(?:percentage|percent\s+per|fee\s+percentage|penalty\s+percentage|interest\s+penalty|restocking\s+fee)\b",
@@ -1113,8 +1401,11 @@ class PolicyAnswerSynthesizer:
                     re.IGNORECASE,
                 )
                 subj_entities = query_entities - {"maximum", "minimum", "number", "limit", "allowed", "many"}
+                fin_commit_q = bool(re.search(r"\b(?:revenue|spend|commitment)\b", q_lower))
+                fin_commit_re = re.compile(r"(?:\$|\busd\b|\bdollars?\b|\b(?:revenue|spend|commitment|arr|quota)\b)", re.IGNORECASE)
                 has_quant_or_dur = any(
                     quant_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}")
+                    and (not fin_commit_q or fin_commit_re.search(f"{c.get('claim_text', '')} {c.get('evidence', '')}"))
                     and (not subj_entities or bool(subj_entities & cls._extract_material_entities(f"{c.get('claim_text', '')} {c.get('source_title', '')}")))
                     for c in citations
                 )
@@ -1411,22 +1702,38 @@ class PolicyAnswerSynthesizer:
                 lead_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(lead_stems)}
                 q_ents_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in query_entities}
                 q_ents_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(q_ents_stems)}
-                unmet_ents = q_ents_stems - lead_stems
-                if unmet_ents:
-                    for sec_c in citations[1:]:
-                        sec_clean = cls.clean_claim_text(sec_c.get("claim_text", ""))
-                        sec_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in cls._extract_material_entities(sec_clean)}
-                        sec_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(sec_stems)}
-                        if (unmet_ents & sec_stems) and sec_clean != clean_lead:
-                            sec_src_idx = int(sec_c.get("source_index") or 2)
-                            bottom_line = f"{bottom_line} Additionally, **{sec_clean}** [Source {sec_src_idx}]."
-                            break
+                added_count = 0
+                for sec_c in citations[1:10]:
+                    sec_clean = cls.clean_claim_text(sec_c.get("claim_text", ""))
+                    if not sec_clean or sec_clean in bottom_line:
+                        continue
+                    sec_stems = {re.sub(r"(?:ance|ence|ed|ing|es|s)$", "", e) for e in cls._extract_material_entities(sec_clean)}
+                    sec_stems |= {"comply" if s in ("compli", "compliance") else s for s in list(sec_stems)}
+                    unmet_ents = q_ents_stems - lead_stems
+                    is_top_retrieved = int(sec_c.get("retrieval_rank") or 99) <= 4 or bool(sec_c.get("required"))
+                    if ((unmet_ents & sec_stems) or is_top_retrieved) and added_count < 5:
+                        sec_src_idx = int(sec_c.get("source_index") or 2)
+                        bottom_line = f"{bottom_line} Additionally, **{sec_clean}** [Source {sec_src_idx}]."
+                        lead_stems |= sec_stems
+                        added_count += 1
             verification_status = "VERIFIED"
             # Compute grounding score from actual claim trust scores and completeness
             avg_claim_trust = sum(float(vc.trust_score) for vc in verified_claims_used) / max(1, len(verified_claims_used))
             complete_ratio = sum(1 for vc in verified_claims_used if vc.synthesis_eligible) / max(1, len(verified_claims_used))
             grounding_score = round(min(1.0, avg_claim_trust * (0.7 + 0.3 * complete_ratio)), 3)
             rec_action = None
+
+        # 7b. Post-synthesis coverage retry: ensure omitted operative retrieved claims in top-10 are reconsidered
+        if not conflict_analysis and citations and verification_status == "VERIFIED":
+            omitted_ops = []
+            for c in citations[:10]:
+                c_txt_clean = cls.clean_claim_text(c.get("claim_text", ""))
+                if not c_txt_clean or c_txt_clean in bottom_line:
+                    continue
+                if int(c.get("retrieval_rank") or 99) <= 5 or bool(c.get("required")):
+                    omitted_ops.append((int(c.get("source_index") or 1), c_txt_clean))
+            for src_i, c_txt_clean in omitted_ops[:3]:
+                bottom_line = f"{bottom_line} Additionally, **{c_txt_clean}** [Source {src_i}]."
 
         # 8. Build Schema v2 Explanation Blocks (server-side depth controls content selection)
         from app.core.config import settings

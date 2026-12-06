@@ -1,3 +1,4 @@
+import hashlib
 import io
 import logging
 import os
@@ -7,21 +8,25 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
+from app.core.security import decode_token
 from app.db.database import get_db
-from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus, SourceFamily, SourceIntent
+from app.db.enums import ClaimStatus, ConflictStatus, IngestionJobStatus, RecordStatus, SourceFamily, SourceIntent
 from app.db.models.claim import Claim
 from app.db.models.claim_conflict import ClaimConflict
 from app.db.models.data_source import DataSource
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
+from app.db.models.ingestion_job import IngestionJob
 from app.db.models.organization import Organization
+from app.db.models.user import User
 from app.db.repositories.document_repository import DocumentRepository
 from app.ingestion.document_ingestion import DocumentIngestionService
 from app.normalization.normalizer import DocumentNormalizer
@@ -40,8 +45,176 @@ from app.services.claim_gate_evaluator import ClaimGateEvaluator
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+batch_router = APIRouter(prefix="/document-batches", tags=["documents"])
 
 STORAGE_UPLOADS_DIR = Path(__file__).resolve().parents[3] / "storage" / "uploads"
+
+
+async def _authorize_ingestion_scope(
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    authorization: str | None = None,
+    x_user_role: str | None = None,
+    require_write: bool = False,
+) -> User | None:
+    """Enforce server-side org/role authorization when credentials or role headers are supplied."""
+    current_user: User | None = None
+    if authorization:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authorization header")
+        try:
+            payload = decode_token(token)
+            user_id = uuid.UUID(str(payload.get("sub")))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+        res = await db.execute(select(User).where(User.id == user_id))
+        current_user = res.scalar_one_or_none()
+        if current_user is None or not getattr(current_user, "is_active", True):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+        if organization_id is not None and current_user.organization_id != organization_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization access denied")
+        if require_write and str(current_user.role or "").lower() in ("viewer", "auditor"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for document ingestion")
+    elif require_write and x_user_role and x_user_role.lower().strip() in ("viewer", "auditor"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for document ingestion")
+    return current_user
+
+
+async def _find_idempotent_job(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    content_hash: str,
+) -> IngestionJob | None:
+    """Return an existing non-failed ingestion job for the same SHA-256 and org/workspace scope."""
+    stmt = (
+        select(IngestionJob)
+        .where(
+            IngestionJob.organization_id == organization_id,
+            IngestionJob.content_hash == content_hash,
+            IngestionJob.status.notin_([IngestionJobStatus.FAILED.value, IngestionJobStatus.CANCELLED.value]),
+        )
+        .order_by(IngestionJob.created_at.desc())
+    )
+    if workspace_id is not None:
+        stmt = stmt.where(IngestionJob.workspace_id == workspace_id)
+    res = await db.execute(stmt.limit(1))
+    return res.scalar_one_or_none()
+
+
+async def _enqueue_ingestion_job(
+    db: AsyncSession,
+    *,
+    raw_bytes: bytes,
+    filename: str,
+    relative_path: str | None,
+    organization_id: uuid.UUID,
+    source_id: uuid.UUID,
+    folder_id: uuid.UUID | None,
+    title: str | None,
+    document_type: str,
+    external_id: str | None,
+    provider: str | None,
+    use_mock: bool,
+    source_family: str | None,
+    source_intent: str | None,
+    batch_id: uuid.UUID | None = None,
+    created_by_user_id: uuid.UUID | None = None,
+) -> tuple[IngestionJob, Document, DocumentVersion, uuid.UUID, bool]:
+    """Persist raw bytes + Document/DocumentVersion + QUEUED IngestionJob, or return idempotent match."""
+    content_hash = hashlib.sha256(raw_bytes).hexdigest()
+    clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
+    doc_title = (title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()).replace("\x00", "").strip()
+    base_file_id = os.path.basename((relative_path or filename).replace("\\", "/"))
+    doc_external_id = (external_id or f"file://{base_file_id}").replace("\x00", "").strip()
+
+    resolved_folder_id = await _resolve_folder_path(
+        db,
+        organization_id,
+        relative_path=relative_path,
+        base_folder_id=folder_id,
+        default_title=doc_title,
+        doc_type=document_type,
+    )
+
+    existing_job = await _find_idempotent_job(db, organization_id, resolved_folder_id, content_hash)
+    if existing_job is not None:
+        doc = await db.get(Document, existing_job.document_id)
+        ver = await db.get(DocumentVersion, existing_job.document_version_id) if existing_job.document_version_id else None
+        if doc is not None:
+            return existing_job, doc, ver, resolved_folder_id, True
+
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
+    placeholder_content = f"[Queued for background ingestion: {clean_name}]"
+    doc_in = DocumentCreate(
+        organization_id=organization_id,
+        source_id=resolved_source_id,
+        folder_id=resolved_folder_id,
+        title=doc_title,
+        content=placeholder_content,
+        document_type=document_type.replace("\x00", ""),
+        external_id=doc_external_id,
+        metadata={"filename": filename, "file_size": len(raw_bytes), "upload_mode": "async_queued", "sha256": content_hash},
+    )
+    ingestion_service = DocumentIngestionService(db)
+    document, version, _ = await ingestion_service.ingest_document(doc_in)
+    document.status = RecordStatus.PROCESSING
+    document.content_hash = content_hash
+    _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
+
+    job = IngestionJob(
+        id=uuid.uuid4(),
+        document_id=document.id,
+        document_version_id=version.id,
+        batch_id=batch_id,
+        organization_id=organization_id,
+        workspace_id=resolved_folder_id,
+        created_by_user_id=created_by_user_id,
+        content_hash=content_hash,
+        filename=filename,
+        relative_path=relative_path,
+        document_type=document_type.replace("\x00", ""),
+        source_family=source_family,
+        source_intent=source_intent,
+        provider=provider,
+        use_mock=use_mock,
+        status=IngestionJobStatus.QUEUED.value,
+        stage=IngestionJobStatus.QUEUED.value,
+        progress_percent=0,
+        max_retries=int(getattr(settings, "ingestion_job_max_retries", 3)),
+        checkpoint_data={},
+    )
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    await db.refresh(document)
+
+    from app.workers.ingestion_worker import global_ingestion_worker
+    global_ingestion_worker.notify()
+    return job, document, version, resolved_folder_id, False
+
+
+def _serialize_ingestion_job(job: IngestionJob) -> dict:
+    return {
+        "document_id": str(job.document_id),
+        "ingestion_job_id": str(job.id),
+        "batch_id": str(job.batch_id) if job.batch_id else None,
+        "status": job.status,
+        "stage": job.stage,
+        "progress_percent": job.progress_percent,
+        "units_total": job.units_total,
+        "units_completed": job.units_completed,
+        "chunks_total": job.chunks_total,
+        "chunks_completed": job.chunks_completed,
+        "claims_extracted": job.claims_extracted,
+        "claims_quarantined": job.claims_quarantined,
+        "error": job.error,
+        "retry_count": job.retry_count,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
 
 
 async def _get_claims_counts_for_documents(
@@ -245,7 +418,7 @@ def _persist_uploaded_file_bytes(doc_id: uuid.UUID, filename: str, raw_bytes: by
     try:
         doc_dir = STORAGE_UPLOADS_DIR / str(doc_id)
         doc_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = os.path.basename(filename or "document.pdf")
+        safe_name = os.path.basename((filename or "document.pdf").replace("\\", "/"))
         (doc_dir / safe_name).write_bytes(raw_bytes)
         if safe_name.lower().endswith(".pdf"):
             (STORAGE_UPLOADS_DIR / f"{doc_id}.pdf").write_bytes(raw_bytes)
@@ -443,8 +616,7 @@ async def create_document(
 
 @router.post(
     "/upload",
-    response_model=DocumentIngestionResult,
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_document_file(
     file: UploadFile = File(...),
@@ -455,13 +627,47 @@ async def upload_document_file(
     title: str | None = Form(None),
     document_type: str = Form("policy"),
     external_id: str | None = Form(None),
+    sync: bool = Form(False),
+    authorization: str | None = Header(None),
+    x_user_role: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload a file (.pdf, .docx, .txt, .md, .json, .csv) and ingest into PostgreSQL."""
-    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
-    import io
+    """Upload a file (.pdf, .docx, .txt, .md, .json, .csv). Returns 202 Accepted in async mode or 201 in sync mode."""
+    current_user = await _authorize_ingestion_scope(
+        db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
+    )
     raw_bytes = await file.read()
     filename = file.filename or "uploaded_doc.txt"
+
+    if settings.enable_async_ingestion and not sync:
+        job, document, _, _, deduplicated = await _enqueue_ingestion_job(
+            db,
+            raw_bytes=raw_bytes,
+            filename=filename,
+            relative_path=relative_path,
+            organization_id=organization_id,
+            source_id=source_id,
+            folder_id=folder_id,
+            title=title,
+            document_type=document_type,
+            external_id=external_id,
+            provider=None,
+            use_mock=False,
+            source_family=None,
+            source_intent=None,
+            created_by_user_id=current_user.id if current_user else None,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "document_id": str(document.id),
+                "ingestion_job_id": str(job.id),
+                "status": job.status,
+                "deduplicated": deduplicated,
+            },
+        )
+
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
     doc_title = title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
     doc_title = doc_title.replace("\x00", "").strip()
@@ -552,7 +758,7 @@ async def upload_document_file(
 
 @router.post(
     "/upload-and-extract",
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_and_extract_document(
     file: UploadFile = File(...),
@@ -567,9 +773,62 @@ async def upload_and_extract_document(
     provider: str | None = Form(None),
     source_family: str | None = Form(None),
     source_intent: str | None = Form(None),
+    sync: bool = Form(False),
+    authorization: str | None = Header(None),
+    x_user_role: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload a file, parse text, extract atomic claims, score trust, and run conflict checks in 1 atomic pipeline."""
+    """Upload a file and enqueue durable background extraction (202 Accepted), or run synchronously if sync=True / async disabled."""
+    current_user = await _authorize_ingestion_scope(
+        db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
+    )
+    raw_bytes = await file.read()
+    filename = file.filename or "uploaded_doc.txt"
+
+    if settings.enable_async_ingestion and not sync:
+        job, document, version, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
+            db,
+            raw_bytes=raw_bytes,
+            filename=filename,
+            relative_path=relative_path,
+            organization_id=organization_id,
+            source_id=source_id,
+            folder_id=folder_id,
+            title=title,
+            document_type=document_type,
+            external_id=external_id,
+            provider=provider,
+            use_mock=use_mock,
+            source_family=source_family,
+            source_intent=source_intent,
+            created_by_user_id=current_user.id if current_user else None,
+        )
+        folder_res = await db.execute(select(Folder).where(Folder.id == resolved_folder_id))
+        folder_obj = folder_res.scalar_one_or_none()
+        folder_name = folder_obj.name if folder_obj else "Inbox"
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "success": True,
+                "async_mode": True,
+                "document_id": str(document.id),
+                "ingestion_job_id": str(job.id),
+                "status": job.status,
+                "deduplicated": deduplicated,
+                "document": {
+                    "id": str(document.id),
+                    "title": document.title,
+                    "status": document.status.value if hasattr(document.status, "value") else str(document.status),
+                    "folder_id": str(resolved_folder_id),
+                },
+                "current_version": {"id": str(version.id), "version_number": version.version_number} if version else None,
+                "folder_id": str(resolved_folder_id),
+                "folder_name": folder_name,
+                "relative_path": relative_path or filename,
+                "message": f"Queued '{filename}' for background ingestion.",
+            },
+        )
+
     resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     import io
     import time
@@ -580,8 +839,6 @@ async def upload_and_extract_document(
     from app.db.repositories.claim_repository import ClaimRepository
 
     start_time = time.time()
-    raw_bytes = await file.read()
-    filename = file.filename or "uploaded_doc.txt"
     clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
     doc_title = title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
     doc_title = doc_title.replace("\x00", "").strip()
@@ -667,6 +924,7 @@ async def upload_and_extract_document(
             external_id=doc_external_id,
             persist_to_db=True,
             document_version_id=version.id,
+            parsed_content=content_text,
         )
 
         unified_res = await UnifiedExtractionPipeline.execute(
@@ -782,8 +1040,12 @@ async def upload_and_extract_document(
 
 
 @router.post(
+    "/upload-folder-batch",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@router.post(
     "/upload-folder",
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_folder_batch(
     files: list[UploadFile] = File(...),
@@ -796,9 +1058,15 @@ async def upload_folder_batch(
     provider: str | None = Form(None),
     source_family: str | None = Form(None),
     source_intent: str | None = Form(None),
+    sync: bool = Form(False),
+    authorization: str | None = Header(None),
+    x_user_role: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Batch upload an entire folder with multiple files preserving relative subfolder structure."""
+    """Batch upload an entire folder preserving subfolder structure; returns 202 Accepted with batch_id & job IDs."""
+    current_user = await _authorize_ingestion_scope(
+        db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
+    )
     import json
     paths = []
     if relative_paths_json:
@@ -806,6 +1074,56 @@ async def upload_folder_batch(
             paths = json.loads(relative_paths_json)
         except Exception:
             paths = []
+
+    if settings.enable_async_ingestion and not sync:
+        batch_id = uuid.uuid4()
+        job_ids = []
+        results = []
+        for idx, file in enumerate(files):
+            rel_path = paths[idx] if idx < len(paths) else (file.filename or "doc.txt")
+            raw_bytes = await file.read()
+            filename = file.filename or "uploaded_doc.txt"
+            job, document, _, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
+                db,
+                raw_bytes=raw_bytes,
+                filename=filename,
+                relative_path=rel_path,
+                organization_id=organization_id,
+                source_id=source_id,
+                folder_id=folder_id,
+                title=None,
+                document_type=document_type,
+                external_id=f"file://{rel_path}",
+                provider=provider,
+                use_mock=use_mock,
+                source_family=source_family,
+                source_intent=source_intent,
+                batch_id=batch_id,
+                created_by_user_id=current_user.id if current_user else None,
+            )
+            job_ids.append(str(job.id))
+            results.append({
+                "document_id": str(document.id),
+                "ingestion_job_id": str(job.id),
+                "title": document.title,
+                "filename": filename,
+                "relative_path": rel_path,
+                "folder_id": str(resolved_folder_id),
+                "status": job.status,
+                "deduplicated": deduplicated,
+            })
+
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "success": True,
+                "batch_id": str(batch_id),
+                "ingestion_job_ids": job_ids,
+                "status": IngestionJobStatus.QUEUED.value,
+                "total_files": len(files),
+                "documents": results,
+            },
+        )
 
     resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     results = []
@@ -885,6 +1203,83 @@ async def move_document_to_folder(
 
 
 
+
+
+@router.get("/{document_id}/ingestion-status")
+async def get_document_ingestion_status(
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID | None = Query(None),
+    authorization: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return real-time durable ingestion status and progress for a document."""
+    res = await db.execute(
+        select(IngestionJob)
+        .where(IngestionJob.document_id == document_id)
+        .order_by(IngestionJob.created_at.desc())
+        .limit(1)
+    )
+    job = res.scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingestion job not found for document")
+
+    await _authorize_ingestion_scope(db, job.organization_id, authorization=authorization, require_write=False)
+    if organization_id is not None and organization_id != job.organization_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization status access denied")
+
+    return _serialize_ingestion_job(job)
+
+
+@batch_router.get("/{batch_id}/ingestion-status")
+async def get_batch_ingestion_status(
+    batch_id: uuid.UUID,
+    organization_id: uuid.UUID | None = Query(None),
+    authorization: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return aggregated durable ingestion status for a folder batch."""
+    res = await db.execute(
+        select(IngestionJob)
+        .where(IngestionJob.batch_id == batch_id)
+        .order_by(IngestionJob.created_at.asc())
+    )
+    jobs = list(res.scalars().all())
+    if not jobs:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingestion batch not found")
+
+    batch_org_id = jobs[0].organization_id
+    await _authorize_ingestion_scope(db, batch_org_id, authorization=authorization, require_write=False)
+    if organization_id is not None and organization_id != batch_org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization batch access denied")
+
+    statuses = {j.status for j in jobs}
+    if statuses <= {IngestionJobStatus.READY.value}:
+        overall_status = IngestionJobStatus.READY.value
+    elif IngestionJobStatus.FAILED.value in statuses and statuses <= {IngestionJobStatus.READY.value, IngestionJobStatus.FAILED.value, IngestionJobStatus.QUARANTINED.value}:
+        overall_status = IngestionJobStatus.FAILED.value
+    elif statuses == {IngestionJobStatus.QUARANTINED.value}:
+        overall_status = IngestionJobStatus.QUARANTINED.value
+    elif IngestionJobStatus.EXTRACTING.value in statuses:
+        overall_status = IngestionJobStatus.EXTRACTING.value
+    elif IngestionJobStatus.PARSING.value in statuses:
+        overall_status = IngestionJobStatus.PARSING.value
+    else:
+        overall_status = jobs[0].status
+
+    avg_progress = round(sum(j.progress_percent for j in jobs) / len(jobs))
+    return {
+        "batch_id": str(batch_id),
+        "status": overall_status,
+        "progress_percent": avg_progress,
+        "total_documents": len(jobs),
+        "units_total": sum(j.units_total for j in jobs),
+        "units_completed": sum(j.units_completed for j in jobs),
+        "chunks_total": sum(j.chunks_total for j in jobs),
+        "chunks_completed": sum(j.chunks_completed for j in jobs),
+        "claims_extracted": sum(j.claims_extracted for j in jobs),
+        "claims_quarantined": sum(j.claims_quarantined for j in jobs),
+        "documents": [_serialize_ingestion_job(j) for j in jobs],
+    }
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)

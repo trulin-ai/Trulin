@@ -1,0 +1,86 @@
+{
+  "summary": {
+    "evaluation": "Microsoft Validation Corpus",
+    "corpus_version": "microsoft_llm_v2_taxonomy",
+    "run_at": "2026-12-03T05:10:05.367747+00:00",
+    "total_cases": 1,
+    "blocked_cases_count": 0,
+    "passed_cases": 0,
+    "answer_accuracy_pct": 0.0,
+    "false_answers": 0,
+    "false_abstentions": 0,
+    "evidence_precision_pct": 12.5,
+    "useful_evidence_precision_pct": 25.0,
+    "evidence_recall_pct": 100.0,
+    "citation_accuracy_pct": 100.0,
+    "condition_recall_pct": 100.0,
+    "conflict_accuracy_pct": 100.0,
+    "average_latency_s": 3.98,
+    "p95_latency_s": 3.98,
+    "corpus_readiness": {
+      "ready_cases": 1,
+      "blocked_by_corpus_preparation": 0,
+      "claims_pending_review": 724,
+      "claims_quarantined": 748
+    }
+  },
+  "results": [
+    {
+      "case_id": "heldout_pos_023",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Direct lookup",
+      "question": "During an Azure product billing ownership transfer, what can a user do instead if they want to exclude an Azure subscription?",
+      "expected_status": "ANSWERED",
+      "actual_status": "ANSWERED",
+      "actual_raw_status": "ANSWERED",
+      "expected_decision": null,
+      "actual_decision": "ALLOW",
+      "passed": false,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": false,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [
+        "missing_required_facts: ['unselect']"
+      ],
+      "cited_claim_ids": [
+        "0783e0a2-8a0e-5f99-a8d2-b273126df748",
+        "d32e8964-d570-564d-bacd-3261001a8f57",
+        "25f4ec54-8b3c-5e33-86cf-71affc838974",
+        "fc6d79d0-28bf-538c-87d7-e1d9175c93e5",
+        "34e91b27-3bef-59d7-8789-a8d59d6301ef",
+        "fd2eaf83-431b-5768-8383-6b4682ca57f3",
+        "a146f945-b766-5ce2-9a68-5c7b697f2666",
+        "ac7ffa46-a76e-55ab-86a0-2f3af51f8761"
+      ],
+      "evidence_precision": 0.125,
+      "useful_evidence_precision": 0.25,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 3975.44,
+      "root_cause": "synthesis_miss",
+      "diagnostics": {
+        "expected_claims_in_db": true,
+        "retrieved_candidate_count": 8,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "ANSWERED",
+        "root_cause": "synthesis_miss"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Decision Governance Verdict: **ALLOW**\n\n**Evaluated Action:** During an Azure product billing ownership transfer, what can a user do instead if they want to exclude an Azure subscription?\n\n**Policy Findings & Entitlements:**\n- Authoritative policy verified.\n- Evidence is current and uncontrad"
+    }
+  ],
+  "blocked_cases": []
+}

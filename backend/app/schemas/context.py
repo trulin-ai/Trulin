@@ -49,6 +49,9 @@ class SectionContextItem(BaseModel):
 class ContextItemResponse(BaseModel):
     claim: str
     trust_score: decimal.Decimal
+    retrieval_score: float = 0.0
+    semantic_score: float = 0.0
+    lexical_score: float = 0.0
     validity: ContextValidityInfo
     source: ContextSourceInfo
     evidence: list[str] = []

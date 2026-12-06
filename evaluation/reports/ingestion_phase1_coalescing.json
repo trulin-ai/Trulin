@@ -1,0 +1,80 @@
+{
+  "mode": "coalescing",
+  "concurrency": 3,
+  "total_time_s": 32.859,
+  "llm_call_count": 1,
+  "avg_llm_latency_ms": 29756.99,
+  "total_claims": 103,
+  "total_approved": 12,
+  "total_review": 43,
+  "total_rejected": 48,
+  "evidence_span_validity_pct": 99.0,
+  "peak_traced_mb": 7.68,
+  "documents": [
+    {
+      "relative_path": "Technical documentation/Microsoft Entra security operations guide - Microsoft Entra _ Microsoft Learn.pdf",
+      "duration_s": 0.608,
+      "llm_calls": 0,
+      "total_units": 89,
+      "candidates": 8,
+      "approved": 2,
+      "review": 0,
+      "rejected": 6,
+      "span_valid": 8,
+      "conflict_checks_executed": 28,
+      "conflicts_found": 0
+    },
+    {
+      "relative_path": "Refund and return policies/Microsoft subscription refund policy _ Microsoft Support.pdf",
+      "duration_s": 30.118,
+      "llm_calls": 1,
+      "total_units": 56,
+      "candidates": 24,
+      "approved": 3,
+      "review": 4,
+      "rejected": 17,
+      "span_valid": 24,
+      "conflict_checks_executed": 276,
+      "conflicts_found": 0
+    },
+    {
+      "relative_path": "Invoices or forms/Microsoft volume licensing invoices _ Microsoft Learn.pdf",
+      "duration_s": 0.715,
+      "llm_calls": 0,
+      "total_units": 133,
+      "candidates": 12,
+      "approved": 0,
+      "review": 7,
+      "rejected": 5,
+      "span_valid": 12,
+      "conflict_checks_executed": 66,
+      "conflicts_found": 0
+    },
+    {
+      "relative_path": "Contracts/Enterprise Agreement.pdf",
+      "duration_s": 1.056,
+      "llm_calls": 0,
+      "total_units": 74,
+      "candidates": 46,
+      "approved": 7,
+      "review": 31,
+      "rejected": 8,
+      "span_valid": 46,
+      "conflict_checks_executed": 1035,
+      "conflicts_found": 0
+    },
+    {
+      "relative_path": "Hr Policies/SupplierComm Refresh July 2024 WebVersion.pdf",
+      "duration_s": 0.298,
+      "llm_calls": 0,
+      "total_units": 29,
+      "candidates": 13,
+      "approved": 0,
+      "review": 1,
+      "rejected": 12,
+      "span_valid": 12,
+      "conflict_checks_executed": 78,
+      "conflicts_found": 0
+    }
+  ]
+}

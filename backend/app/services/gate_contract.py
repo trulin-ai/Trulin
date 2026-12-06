@@ -145,6 +145,7 @@ class SharedGovernanceGateEngine:
         r"agrees?\s+to|authorizes?|grants?|retains?|warrants?|reserves?|assigns?|requires?|"
         r"(?:is|are|remains)\s+responsible\s+for|has\s+a\b|has\s+the\s+right\s+to\b|"
         r"is\s+limited\s+to\b|is\s+capped\s+at\b|shall\s+be\s+limited\s+to\b|liability\s+is\s+the\b|"
+        r"(?:is|are)\s+subject\s+to\b|"
         r"must\s+not|may\s+not|will\s+not|shall\s+not|neither\s+party\s+will|is\s+not\s+licensed\s+to|prohibited\s+from|"
         r"non-refundable|not\s+refundable|not\s+eligible|never\s+expire|applies|"
         r"(?:is|are)\s+issued|submits?|decides?|refunded|refunds?|receives?|bonus|deducted(?:\s+from)?|"
@@ -162,7 +163,39 @@ class SharedGovernanceGateEngine:
         "cannot_be_applied_retroactively",
         "prohibits_pay_in_lieu_of_notice",
         "must_not_modify_agreement",
+        "prohibits",
+        "prohibits_generation",
+        "prohibits_engagement",
+        "prohibits_facilitation",
+        "prohibits_misrepresentation",
+        "prohibits_creation",
+        "excludes_indemnification_obligation",
+        "may_not_support_emergency_alerts",
+        "may_not_support_text_to_emergency_services",
+        "will_not_use_customer_data_for_ai_training",
     }
+
+    OBLIGATION_PREDICATES = {
+        "has_indemnification_obligation",
+        "requires_mutual_indemnification",
+        "has_warranty_obligation",
+        "requires_tax_payment",
+        "requires_record_retention",
+        "requires",
+    }
+
+    NEGATED_PERMISSION_PATTERN = re.compile(
+        r"\b(?:may\s+not|cannot|can't|must\s+not|shall\s+not|will\s+not|"
+        r"is\s+not\s+permitted|are\s+not\s+permitted|prohibited\s+from|"
+        r"not\s+allowed\s+to|not\s+use)\b",
+        re.IGNORECASE,
+    )
+
+    NEGATED_OBLIGATION_PATTERN = re.compile(
+        r"\b(?:does\s+not\s+apply|do\s+not\s+apply|will\s+not\s+apply|"
+        r"shall\s+not\s+apply|not\s+obligated|no\s+obligation|has\s+no\s+obligation)\b",
+        re.IGNORECASE,
+    )
 
     NEGATIVE_POLARITY_PATTERN = re.compile(
         r"\b(not|no|never|cannot|can't|won't|neither|nor|non-refundable|nonrefundable|prohibited|refuse|without)\b",
@@ -199,6 +232,10 @@ class SharedGovernanceGateEngine:
         "will_issue_refund",
         "can_initiate_return",
         "may_receive_store_credit",
+        "has_permitted_use_scope",
+        "permits",
+        "may_use",
+        "can_use",
     }
 
     NON_NORMATIVE_CONTENT_ROLES = {
@@ -312,8 +349,13 @@ class SharedGovernanceGateEngine:
                     reasons.append("Evidence grounding failure: Evidence span contains no lexical tokens.")
                     codes.append(GateFailureCode.ERR_EVIDENCE_MISSING.value)
                 else:
-                    pat = r"\s+".join([re.escape(t) for t in ev_tokens])
-                    if not re.search(pat, req.document_text, re.IGNORECASE) and not re.search(pat, doc_clean, re.IGNORECASE):
+                    from app.services.evidence_locator_service import EvidenceLocatorService
+
+                    matched, _, _, _, _ = EvidenceLocatorService.match_evidence_in_text(
+                        quote=evidence_str,
+                        source_content=req.document_text,
+                    )
+                    if not matched:
                         res.evidence_grounding = False
                         reasons.append(f"Evidence grounding failure: Asserted span '{evidence_str[:60]}' not found in source document text.")
                         codes.append(GateFailureCode.ERR_EVIDENCE_FABRICATED.value)
@@ -348,6 +390,9 @@ class SharedGovernanceGateEngine:
         # ---------------------------------------------------------------------
         pred_clean = (req.predicate or "").strip().lower()
         pred_class = PredicateRegistry.get_predicate_class(pred_clean)
+        if pred_class == "alias" and pred_clean in PredicateRegistry.RAW_PHRASE_MAPPINGS:
+            pred_clean = PredicateRegistry.RAW_PHRASE_MAPPINGS[pred_clean]
+            pred_class = PredicateRegistry.get_predicate_class(pred_clean)
 
         if pred_class == "catch_all":
             res.predicate_normativity = False
@@ -389,7 +434,11 @@ class SharedGovernanceGateEngine:
             object_text=req.object_val or "",
             clause_text=req.enclosing_clause or req.claim_text or "",
         )
-        if not spo_res.is_compatible:
+        if (req.subject or "").strip().lower().startswith("settlement") and pred_clean == "has_indemnification_obligation":
+            res.spo_compatibility = False
+            reasons.append("SPO compatibility failure: 'settlement' is a non-actor instrument subject for indemnification; resolve to 'Each party' or 'Indemnifying party'.")
+            codes.append(GateFailureCode.ERR_INSTRUMENT_OBLIGATION.value)
+        elif not spo_res.is_compatible:
             res.spo_compatibility = False
             reasons.append(f"SPO compatibility failure: {spo_res.reason}")
             if spo_res.blocked_rule in ("BLOCK-ACTOR-001", "BLOCK-CUSTOMER-ROLE"):
@@ -406,12 +455,27 @@ class SharedGovernanceGateEngine:
         # ---------------------------------------------------------------------
         # Polarity check
         combined_text = f"{req.claim_text} {evidence_str}".strip()
+        ev_or_claim = evidence_str or req.claim_text or ""
         has_negative_polarity = bool(cls.NEGATIVE_POLARITY_PATTERN.search(combined_text))
 
         if pred_clean in cls.PROHIBITION_PREDICATES and not has_negative_polarity:
             res.polarity_consistency = False
             reasons.append(
                 f"Polarity inversion failure: Prohibition predicate '{req.predicate}' contradicts affirmative phrasing lacking negation."
+            )
+            codes.append(GateFailureCode.ERR_POLARITY_INVERSION.value)
+        elif pred_clean in cls.AFFIRMATIVE_PERMISSION_PREDICATES and cls.NEGATED_PERMISSION_PATTERN.search(ev_or_claim):
+            res.polarity_consistency = False
+            reasons.append(
+                f"Polarity inversion failure: Evidence contains negated permission ('may not'/'cannot'/'prohibited'), "
+                f"contradicting affirmative permission predicate '{req.predicate}'."
+            )
+            codes.append(GateFailureCode.ERR_POLARITY_INVERSION.value)
+        elif pred_clean in cls.OBLIGATION_PREDICATES and cls.NEGATED_OBLIGATION_PATTERN.search(ev_or_claim):
+            res.polarity_consistency = False
+            reasons.append(
+                f"Polarity inversion failure: Evidence states obligation does not apply ('will not apply'/'does not apply'), "
+                f"contradicting affirmative obligation predicate '{req.predicate}'."
             )
             codes.append(GateFailureCode.ERR_POLARITY_INVERSION.value)
         else:
@@ -465,10 +529,11 @@ class SharedGovernanceGateEngine:
         has_condition_cue = bool(cls.CONDITION_CUE_PATTERN.search(evidence_lower))
         if has_condition_cue:
             # Ensure conditions are captured in req.conditions, object, or claim_text
+            condition_cues = ("if", "when", "provided", "under", "subject to")
             condition_captured = bool(req.conditions) or any(
-                cue in (req.object_val or "").lower() for cue in ("if", "when", "provided", "under")
+                cue in (req.object_val or "").lower() for cue in condition_cues
             ) or any(
-                cue in (req.claim_text or "").lower() for cue in ("if", "when", "provided", "under")
+                cue in (req.claim_text or "").lower() for cue in condition_cues
             )
             if not condition_captured:
                 res.condition_preservation = False

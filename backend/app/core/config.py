@@ -54,6 +54,16 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 32
     embedding_request_timeout_seconds: int = 10
     max_embedding_backfill_per_request: int = 64
+    extraction_concurrency: int | None = None
+    extraction_unit_timeout_seconds: float = 45.0
+    enable_async_ingestion: bool = True
+    ingestion_worker_poll_interval_seconds: float = 1.0
+    ingestion_job_max_retries: int = 3
+    enable_table_header_readable_claims: bool = False
+    enable_extraction_taxonomy_v2: bool = True
+    llm_extraction_max_tokens: int = 2048
+    openrouter_extraction_concurrency: int = 3
+    openrouter_max_in_flight_tokens: int = 50000
 
     # Hybrid Extraction & Grounding Settings
     extraction_chunk_chars: int = 3000

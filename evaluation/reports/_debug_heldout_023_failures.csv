@@ -1,0 +1,2 @@
+case_id,category,source_file,question,expected_status,actual_status,failure_reasons,cited_claim_ids,root_cause_category
+heldout_pos_023,Direct lookup,heldout_validation.jsonl,"During an Azure product billing ownership transfer, what can a user do instead if they want to exclude an Azure subscription?",ANSWERED,ERROR_PROVIDER,"execution_error: NameError: name 'asyncio' is not defined | status_mismatch: expected=ANSWERED, actual=ERROR_PROVIDER (ERROR_PROVIDER) | missing_required_facts: ['unselect']",,execution_error

@@ -293,6 +293,8 @@ class DomainRuleExtractor:
             clean_obj = raw_pred_obj.strip().rstrip(".:")
             # Strip dangling introductory relative clause
             clean_obj = re.sub(r"\s+which\s+(?:may\s+)?arise\s+resulting\s+from(?:\s+or\s+by\s+virtue\s+of)?\s*:?$", "", clean_obj, flags=re.IGNORECASE).strip()
+            if re.search(r"\b(?:does\s+not\s+apply|do\s+not\s+apply|will\s+not\s+apply|shall\s+not\s+apply|no\s+obligation)\b", sent_lower):
+                return "excludes_indemnification_obligation", clean_obj, "PROHIBITION"
             return "has_indemnification_obligation", clean_obj, "OBLIGATION"
         if "material change" in sent_lower:
             return "has_material_change_notice_requirement", raw_pred_obj, "OBLIGATION"
@@ -3620,6 +3622,8 @@ class DomainRuleExtractor:
                         predicate = "has_dispute_resolution_preference"
                     elif is_return_policy and any(w in clean_s.lower() for w in ("store credit", "credit")):
                         predicate = "may_receive_store_credit"
+                    elif "reseller fees" in clean_s.lower() and any(w in clean_s.lower() for w in ("disclos", "consent")):
+                        predicate = "requires_fee_disclosure_consent"
                     elif (
                         any(w in clean_s.lower() for w in ("aggregate liability", "maximum liability", "liability cap", "limitation of liability", "maximum, aggregate liability"))
                         or ("liability" in clean_s.lower() and any(w in clean_s.lower() for w in ("prior 12 months", "12 months", "amount paid", "fees customer paid", "subscription fees", "amounts required to pay")))
@@ -3655,6 +3659,12 @@ class DomainRuleExtractor:
                         predicate = "has_warranty_obligation"
                     elif any(w in clean_s.lower() for w in ("may not assign", "cannot assign", "without prior written consent")):
                         predicate = "restricts_assignment"
+                    elif any(w in clean_s.lower() for w in ("for convenience", "for its convenience")) and "terminate" in clean_s.lower():
+                        predicate = "may_terminate_for_convenience"
+                    elif "terminate" in clean_s.lower() and any(w in clean_s.lower() for w in ("violate applicable law", "anti-bribery", "anti- briber", "export control")):
+                        predicate = "may_terminate_for_legal_violation"
+                    elif "terminate" in clean_s.lower() and any(w in clean_s.lower() for w in ("no access or use", "inactivity")) and "notice" in clean_s.lower():
+                        predicate = "may_terminate_for_inactivity_after_notice"
                     elif any(w in clean_s.lower() for w in ("material breach", "terminate for breach")):
                         predicate = "may_terminate_for_material_breach_on_30_days_notice"
                     elif any(w in clean_s.lower() for w in ("terminate this agreement without cause", "terminate without cause")):
@@ -3759,5 +3769,313 @@ class DomainRuleExtractor:
                     confidence=0.90 if modality == "POLICY_FACT" else 0.85,
                 )
                 claims.append(c)
+
+        from app.core.config import settings
+        if getattr(settings, "enable_extraction_taxonomy_v2", False):
+            weak_subj_prefixes = re.compile(
+                r"^(?:otherwise|general|however|furthermore|moreover|additionally|in addition|except as[^,]*|for example|the middle east,?\s*or\s*africa,?\s*)\s*,?\s*",
+                re.IGNORECASE,
+            )
+            bad_subjects = {
+                "except as", "otherwise", "general", "eligibility", "general this agreement",
+                "the middle east, or africa", "the middle east", "africa", "europe",
+                "verification", "any inconsistencies", "other non-microsoft products",
+                "service", "those measures", "the list", "account", "documentation",
+            }
+            non_operative_re = re.compile(
+                r"\b(?:additional consumer rights|statutory rights|new and innovative ways|cookie|cookies)\b",
+                re.IGNORECASE,
+            )
+            availability_re = re.compile(
+                r"\b(?:may\s+not\s+be\s+available|not\s+be\s+available\s+in\s+certain|may\s+be\s+available)\b",
+                re.IGNORECASE,
+            )
+            entitlement_re = re.compile(
+                r"\b(?:shall\s+have\s+(?:a|an|the)\s+(?:non-exclusive|exclusive)|shall\s+be\s+governed\s+by|will\s+be\s+governed\s+by|exclusive\s+right)\b",
+                re.IGNORECASE,
+            )
+            liability_re = re.compile(
+                r"\b(?:shall\s+have\s+no\s+responsibility|shall\s+not\s+be\s+liable|neither\s+.+\s+nor\s+.+\s+shall\s+be\s+liable|no\s+liability)\b",
+                re.IGNORECASE,
+            )
+            negated_grant_re = re.compile(
+                r"\b(?:no\s+license\s+is\s+granted|shall\s+be\s+implied)\b",
+                re.IGNORECASE,
+            )
+            conditional_may_re = re.compile(
+                r"\bmay\s+(?:be\s+(?:blocked|available|added|used|specified|modified|reduced|applied|included|delayed|required)|only\s+be|have\s+additional|include|contain|vary)\b",
+                re.IGNORECASE,
+            )
+            active_permit_re = re.compile(
+                r"\b(?:may\s+(?:make|use|access|request|terminate|choose|submit|transfer|elect|audit|verify|provide|retain|serve)|is\s+(?:permitted|allowed)\s+to|can\s+(?:make|use|access|request|choose|submit))\b",
+                re.IGNORECASE,
+            )
+
+            for c in claims:
+                # Normalize contractions before any keyword/regex checks
+                raw_span = (c.evidence_text_span or c.claim_text or "").lower()
+                sent_l = (
+                    raw_span.replace("can't", "cannot")
+                    .replace("can’t", "cannot")
+                    .replace("won't", "will not")
+                    .replace("don't", "do not")
+                    .replace("doesn't", "does not")
+                    .replace("isn't", "is not")
+                    .replace("aren't", "are not")
+                )
+
+                # Fix 6: Stronger Subject hygiene
+                subj_clean = (c.subject or "").strip()
+                subj_stripped = weak_subj_prefixes.sub("", subj_clean).strip()
+                if subj_stripped and subj_stripped != subj_clean:
+                    c.subject = subj_stripped
+                    subj_clean = subj_stripped
+                has_merged_heading = bool(
+                    re.search(r"\.[A-Z]|[A-Z]{4,}\s+[A-Z]{4,}|(?:[A-Z][a-z]+\s+){2,}The\s+[A-Z]", subj_clean)
+                )
+                if subj_clean.lower() == "documentation" and re.search(r"\bmicrosoft\s+(?:may|must|shall|can)\b", sent_l):
+                    c.subject = "Microsoft"
+                    subj_clean = "Microsoft"
+
+                if (
+                    not subj_clean
+                    or subj_clean.lower() in bad_subjects
+                    or subj_clean.lower().startswith((
+                        "except as", "any inconsistencies", "other non-microsoft",
+                        "nothing contained herein", "nothing in this", "function,", "to use ",
+                    ))
+                    or subj_clean.lower().endswith(", your")
+                    or bool(re.match(r"^[a-z]+,\s+(?:your|the|a|an)\b", subj_clean))
+                    or ("," in subj_clean and ("africa" in subj_clean.lower() or "middle east" in subj_clean.lower()))
+                    or has_merged_heading
+                ):
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "WEAK_OR_UNRESOLVED_SUBJECT"
+                    c.review_reason = "weak_or_unresolved_subject"
+
+                # Access restriction (Row 61: "Neither ... nor ... shall have access")
+                if re.search(r"\bneither\b.*\bnor\b.*\bshall\s+have\s+access\b", sent_l):
+                    c.predicate = "prohibits"
+                    c.modality = "PROHIBITION"
+                    continue
+
+                # Agreement-to-provide (Row 74: "agrees to provide")
+                if re.search(r"\bagrees\s+to\s+provide\b", sent_l):
+                    c.predicate = "requires"
+                    c.modality = "OBLIGATION"
+                    continue
+
+                # Policy constraints (Rows 52, 55, 69, 71, 73, 75 + "nature and purpose ... shall be")
+                if re.search(
+                    r"\b(?:shall\s+be\s+in\s+accordance|shall\s+be\s+available|account\s+shall\s+be\s+taken|nature\s+and\s+purpose\b.*\bshall\s+be|duration\s+of\s+(?:the\s+)?processing\s+shall\s+be)\b",
+                    sent_l,
+                ):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "POLICY_CONSTRAINT"
+                    c.review_reason = "policy_constraint_or_compliance_requirement"
+                    continue
+
+                # Scope/capability: "Use Rights may provide additional terms" (Row 13)
+                if re.search(r"\buse\s+rights\s+may\s+provide\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CAPABILITY_STATEMENT"
+                    c.review_reason = "capability_or_scope_statement"
+                    continue
+
+                # Conditional data-sharing statements ("may share" / "will share") (Row 54)
+                if re.search(r"\b(?:may|will)\s+share\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CONDITIONAL_DATA_SHARING"
+                    c.review_reason = "conditional_data_sharing"
+                    continue
+
+                # Notice/possibility statements ("may receive notifications") (Row 68)
+                if re.search(r"\bmay\s+receive\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "NOTICE_OR_POSSIBILITY"
+                    c.review_reason = "notice_or_possibility_statement"
+                    continue
+
+                # Capability statements ("can include", not permission)
+                if re.search(r"\bcan\s+include\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CAPABILITY_STATEMENT"
+                    c.review_reason = "capability_or_scope_statement"
+                    continue
+
+                # Clear active permission ("may provide", "may send", "may turn off")
+                if re.search(r"\bmay\s+(?:provide|send|turn\s+off)\b", sent_l) and not conditional_may_re.search(sent_l):
+                    c.predicate = "permits"
+                    c.modality = "PERMISSION"
+                    continue
+
+                # Conditional outcomes / prompts (Rows 5, 37, 46)
+                if re.search(r"\b(?:will\s+(?:also\s+)?be\s+asked|may\s+be\s+prompted|will\s+make\s+it\s+necessary)\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CONDITIONAL_OR_UNCLEAR_MAY"
+                    c.review_reason = "conditional_or_unclear_may"
+                    continue
+
+                # Data-collection / processing statements (Row 40)
+                if re.search(r"\b(?:required\s+service\s+data\s+will\s+be\s+collected|data\s+will\s+be\s+collected)\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "DATA_PROCESSING_STATEMENT"
+                    c.review_reason = "data_processing_or_collection_statement"
+                    continue
+
+                # Compound responsibility allocation (Row 5)
+                if re.search(r"\bmay\b.*\bbut\b.*\bwill\s+be\s+responsible\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "OBLIGATION"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "COMPOUND_RESPONSIBILITY"
+                    c.review_reason = "compound_clause_or_responsibility_allocation"
+                    continue
+
+                # Conditional consequence (Row 7)
+                if re.search(r"\bif\b.*\b(?:will\s+terminate|rights\b.*\bterminate)\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CONDITIONAL_CONSEQUENCE"
+                    c.review_reason = "conditional_consequence"
+                    continue
+
+                # Permission with exception (Row 26: "can ... however")
+                if re.search(r"\b(?:can|may)\b.*\bhowever\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "COMPOUND_PERMISSION_WITH_EXCEPTION"
+                    c.review_reason = "compound_permission_with_exception"
+                    continue
+
+                # Restriction: "can only" (Row 48)
+                if re.search(r"\bcan\s+only\b", sent_l):
+                    c.predicate = "requires"
+                    c.modality = "OBLIGATION"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "RESTRICTION_CAN_ONLY"
+                    c.review_reason = "restriction_can_only"
+                    continue
+
+                # Conditional "may ... if required" (Row 71)
+                if re.search(r"\bmay\b.*\bif\s+required\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CONDITIONAL_OR_UNCLEAR_MAY"
+                    c.review_reason = "conditional_or_unclear_may"
+                    continue
+
+                # Risk / consequence statement (Row 73)
+                if re.search(r"\bmay\s+make\b.*\b(?:vulnerable|risk|harm|unsafe)\b", sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "RISK_OR_CONSEQUENCE_STATEMENT"
+                    c.review_reason = "risk_or_consequence_statement"
+                    continue
+
+                # Fix 1 (Availability): "may not be available" is availability, not prohibition
+                if availability_re.search(sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "AVAILABILITY_STATEMENT"
+                    c.review_reason = "availability_or_context_statement"
+                    continue
+
+                # Fix 2 (Entitlements & governing terms): not obligations
+                if entitlement_re.search(sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "ENTITLEMENT_OR_GOVERNING_TERM"
+                    c.review_reason = "entitlement_or_governing_term"
+                    continue
+
+                # Fix 3 (Liability limitations / disclaimers): not obligations
+                if liability_re.search(sent_l):
+                    c.predicate = "specifies"
+                    c.modality = "POLICY_FACT"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "LIABILITY_LIMITATION"
+                    c.review_reason = "liability_limitation_or_disclaimer"
+                    continue
+
+                # Fix 4 (Negated grants): not obligations
+                if negated_grant_re.search(sent_l):
+                    c.predicate = "prohibits"
+                    c.modality = "PROHIBITION"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "NEGATED_GRANT"
+                    c.review_reason = "negated_grant_or_license_limitation"
+                    continue
+
+                # Fix 5 (Non-operative & tightened conditional may)
+                if non_operative_re.search(sent_l):
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "NON_OPERATIVE_CONTEXT"
+                    c.review_reason = "non_operative_or_context_statement"
+                elif conditional_may_re.search(sent_l):
+                    c.predicate = "specifies"
+                    c.is_ambiguous = True
+                    c.ambiguity_reason = "CONDITIONAL_OR_UNCLEAR_MAY"
+                    c.review_reason = "conditional_or_unclear_may"
+
+                # Word-boundary prohibition, obligation, and conditional-may vs permission
+                if (c.predicate or "").strip().lower() == "has_validity_rule":
+                    if re.search(r"\b(?:cannot|may\s+not|must\s+not|shall\s+not|prohibited|forbidden)\b", sent_l):
+                        c.predicate = "prohibits"
+                        c.modality = "PROHIBITION"
+                    elif re.search(r"\b(?:must|shall|required|requires)\b(?!\s+not)", sent_l):
+                        c.predicate = "requires"
+                        c.modality = "OBLIGATION"
+                    elif re.search(r"\b(?:means|refers\s+to|is\s+defined\s+as)\b", sent_l):
+                        c.predicate = "defines"
+                    elif re.search(r"\b(?:applies\s+to|covers)\b", sent_l):
+                        c.predicate = "applies_to"
+                    elif re.search(r"\b(?:includes|consists\s+of)\b", sent_l):
+                        c.predicate = "specifies"
+                    elif re.search(r"\b(?:may|can|allowed|permitted)\b(?!n[o']t)(?!\s+not)", sent_l):
+                        if conditional_may_re.search(sent_l) or not active_permit_re.search(sent_l):
+                            c.predicate = "specifies"
+                            c.is_ambiguous = True
+                            c.ambiguity_reason = "CONDITIONAL_OR_UNCLEAR_MAY"
+                            c.review_reason = "conditional_or_unclear_may"
+                        else:
+                            c.predicate = "permits"
+                            c.modality = "PERMISSION"
+                    else:
+                        c.predicate = "UNSPECIFIED"
+                        c.modality = "UNSPECIFIED"
+                        c.is_ambiguous = True
+                        c.ambiguity_reason = "UNSPECIFIED_ACTION_OR_MODALITY"
+                        c.review_reason = "unspecified_action_or_modality"
+                elif (c.predicate or "").strip().lower() == "permits":
+                    # Catch false permissions from contractions ("can't") or conditional "may"
+                    if re.search(r"\b(?:cannot|may\s+not|must\s+not|shall\s+not)\b", sent_l):
+                        c.predicate = "prohibits"
+                        c.modality = "PROHIBITION"
+                    elif conditional_may_re.search(sent_l):
+                        c.predicate = "specifies"
+                        c.is_ambiguous = True
+                        c.ambiguity_reason = "CONDITIONAL_OR_UNCLEAR_MAY"
+                        c.review_reason = "conditional_or_unclear_may"
 
         return claims

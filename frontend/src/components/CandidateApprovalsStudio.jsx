@@ -24,6 +24,11 @@ import {
   Zap
 } from 'lucide-react';
 import PatternApprovalBoard from './PatternApprovalBoard';
+import ClaimInspectorView from './ClaimInspectorView';
+import {
+  formatReadableClaim,
+  humanizePredicate,
+} from '../utils/claimDisplay';
 
 export default function CandidateApprovalsStudio({
   activeOrg,
@@ -836,19 +841,24 @@ export default function CandidateApprovalsStudio({
                         WebkitBoxOrient: 'vertical',
                         overflow: 'hidden'
                       }}>
-                        {claim.claim_text || 'Atomic statement'}
+                        {formatReadableClaim({
+                          claimText: claim.claim_text,
+                          subject: claim.subject,
+                          predicate: claim.predicate,
+                          object: claim.object,
+                        })}
                       </div>
 
                       {/* Bottom Row: Predicate & Document Title Badge */}
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', fontSize: '0.68rem', color: '#64748B' }}>
                         <span style={{
                           color: '#475569',
-                          fontFamily: 'monospace',
                           background: '#F1F5F9',
-                          padding: '1px 5px',
-                          borderRadius: '3px'
-                        }}>
-                          {claim.predicate || 'asserts'}
+                          padding: '1px 6px',
+                          borderRadius: '3px',
+                          fontWeight: 500,
+                        }} title={claim.predicate || 'asserts'}>
+                          {humanizePredicate(claim.predicate)}
                         </span>
                         <span
                           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '140px', color: '#94A3B8' }}
@@ -960,18 +970,33 @@ export default function CandidateApprovalsStudio({
                       }}
                     />
                   ) : (
-                    <div style={{
-                      fontSize: '0.90rem',
-                      fontWeight: 600,
-                      color: '#0F172A',
-                      lineHeight: 1.5,
-                      background: '#F8FAFC',
-                      padding: '10px 14px',
-                      borderRadius: '8px',
-                      border: '1px solid #E2E8F0'
-                    }}>
-                      "{activeClaim.claim_text}"
-                    </div>
+                    <ClaimInspectorView
+                      claimId={activeClaim.id}
+                      rawClaimText={activeClaim.claim_text || ''}
+                      evidenceSnippet={activeClaim.evidence?.[0]?.evidence_text_span || activeClaim.claim_text || ''}
+                      subject={activeClaim.subject || ''}
+                      predicate={activeClaim.predicate || ''}
+                      object={activeClaim.object || ''}
+                      modality={activeClaim.modality || 'UNSPECIFIED'}
+                      claimType={activeClaim.claim_type || 'General'}
+                      status={activeClaim.status || 'candidate'}
+                      reviewState={
+                        (activeClaim.status || '').toLowerCase() === 'verified'
+                          ? 'Approved'
+                          : (activeClaim.status || '').toLowerCase() === 'rejected'
+                            ? 'Rejected'
+                            : 'Pending review'
+                      }
+                      documentTitle={docMap?.[activeClaim.document_version_id]?.title || docMap?.[activeClaim.document_id]?.title || ''}
+                      page={activeClaim.evidence?.[0]?.locator?.page || null}
+                      section={activeClaim.evidence?.[0]?.locator?.section || ''}
+                      trustPercent={
+                        activeClaim.trust_scores?.[0]?.overall_score != null
+                          ? Math.round(Number(activeClaim.trust_scores[0].overall_score) * 100)
+                          : null
+                      }
+                      onCopyFeedback={(msg) => showToast?.(msg)}
+                    />
                   )}
                 </div>
 

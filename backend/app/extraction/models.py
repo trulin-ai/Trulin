@@ -158,6 +158,10 @@ class CandidateClaim(BaseModel):
     
     # Provenance & Locators
     extraction_strategy: ExtractionStrategyType = Field(default=ExtractionStrategyType.DETERMINISTIC_SCHEMA)
+    table_headers: List[str] = Field(default_factory=list, description="Captured table column headers")
+    table_cells: List[str] = Field(default_factory=list, description="Ordered cell values for the table row")
+    readable_claim: Optional[str] = Field(default=None, description="Unambiguous human-readable claim derived from table headers and cells")
+    review_reason: Optional[str] = Field(default=None, description="Review/quarantine reason when table context is unresolved")
     evidence_text_span: str = Field(..., description="Exact textual evidence quote from source")
     locator: dict[str, Any] = Field(default_factory=dict, description="Precision source coordinates")
     structured_values: dict[str, Any] = Field(default_factory=dict, description="Preserved native typed values or field paths")
@@ -216,6 +220,10 @@ class CandidateClaim(BaseModel):
         typed_action: Optional[TypedAction] = None,
         typed_object: Optional[TypedEntity] = None,
         evidence_bindings: Optional[List[FieldEvidenceBinding]] = None,
+        table_headers: Optional[List[str]] = None,
+        table_cells: Optional[List[str]] = None,
+        readable_claim: Optional[str] = None,
+        review_reason: Optional[str] = None,
     ) -> CandidateClaim:
         text_clean = claim_text.strip()
         hash_input = f"{asset_id}:{subject}:{predicate}:{object_}:{value}:{unit}:{evidence_text_span}:{json.dumps(structured_values or {}, sort_keys=True, default=str)}"
@@ -290,6 +298,10 @@ class CandidateClaim(BaseModel):
             is_canonical=resolved_canonical,
             cross_references=cross_references or [],
             extraction_strategy=extraction_strategy,
+            table_headers=table_headers or [],
+            table_cells=table_cells or [],
+            readable_claim=readable_claim,
+            review_reason=review_reason,
             evidence_text_span=evidence_text_span.strip(),
             locator=locator or {},
             structured_values=structured_values or {},

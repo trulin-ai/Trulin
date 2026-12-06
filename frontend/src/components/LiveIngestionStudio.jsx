@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { pollDocumentIngestionStatus, formatIngestionStage } from '../utils/ingestionPolling';
 import {
   UploadCloud,
   FileText,
@@ -302,7 +303,7 @@ export default function LiveIngestionStudio({
   const [authorityLevel, setAuthorityLevel] = useState(95);
   const [sourceFamily, setSourceFamily] = useState('document');
   const [sourceIntent, setSourceIntent] = useState('governance_policy');
-  const [extractionEngine, setExtractionEngine] = useState('ollama'); // 'ollama', 'mock', 'openai', 'openrouter'
+  const [extractionEngine, setExtractionEngine] = useState('openrouter'); // 'ollama', 'mock', 'openai', 'openrouter'
   const [isProcessing, setIsProcessing] = useState(false);
   const [pipelineStage, setPipelineStage] = useState(0); // 0: Idle, 1..11: L1..L11, 12: Sealed & Done
   const [pipelineResult, setPipelineResult] = useState(null);
@@ -485,20 +486,6 @@ export default function LiveIngestionStudio({
       setStagedFiles((prev) => prev.map((f, idx) => idx === i ? { ...f, status: 'processing' } : f));
       setPipelineStage(1);
 
-      // Progressive stage animations (text-by-text stream)
-      const stageTimers = [
-        setTimeout(() => setPipelineStage(2), 100),
-        setTimeout(() => setPipelineStage(3), 220),
-        setTimeout(() => setPipelineStage(4), 350),
-        setTimeout(() => setPipelineStage(5), 480),
-        setTimeout(() => setPipelineStage(6), 620),
-        setTimeout(() => setPipelineStage(7), 760),
-        setTimeout(() => setPipelineStage(8), 900),
-        setTimeout(() => setPipelineStage(9), 1040),
-        setTimeout(() => setPipelineStage(10), 1180),
-        setTimeout(() => setPipelineStage(11), 1320),
-      ];
-
       try {
         const formData = new FormData();
         formData.append('file', item.file);
@@ -523,11 +510,50 @@ export default function LiveIngestionStudio({
           body: formData,
         });
 
-        stageTimers.forEach((t) => clearTimeout(t));
-
         if (res.ok) {
           const data = await res.json();
-          const claimsCount = data.claims_extracted_count || (data.layers?.layer_6_validation_gate?.claims_approved ?? 0);
+          let claimsCount = data.claims_extracted_count || (data.layers?.layer_6_validation_gate?.claims_approved ?? 0);
+          let finalState = data.status || 'READY';
+          let finalError = null;
+
+          if ((res.status === 202 || data.async_mode) && (data.document_id || data.document?.id)) {
+            const docId = data.document_id || data.document?.id;
+            const stageMap = {
+              QUEUED: 1,
+              PARSING: 3,
+              EXTRACTING: 6,
+              VALIDATING: 8,
+              EMBEDDING: 10,
+              PERSISTING: 11,
+              READY: 12,
+            };
+            const st = await pollDocumentIngestionStatus(docId, {
+              token,
+              onProgress: (progressData) => {
+                if (stageMap[progressData.status]) {
+                  setPipelineStage(stageMap[progressData.status]);
+                }
+                setStagedFiles((prev) => prev.map((f, idx) => idx === i ? {
+                  ...f,
+                  status: 'processing',
+                  progressLabel: formatIngestionStage(progressData),
+                } : f));
+              },
+            });
+            claimsCount = st.claims_extracted || 0;
+            finalState = st.status;
+            finalError = st.error;
+          }
+
+          if (finalState === 'FAILED' || finalState === 'QUARANTINED') {
+            setStagedFiles((prev) => prev.map((f, idx) => idx === i ? {
+              ...f,
+              status: 'error',
+              errorMsg: finalError || `Ingestion ${finalState.toLowerCase()}`,
+            } : f));
+            continue;
+          }
+
           totalClaimsExtracted += claimsCount;
           if (data.claims && Array.isArray(data.claims)) {
             allExtractedClaims = allExtractedClaims.concat(data.claims);
@@ -545,7 +571,7 @@ export default function LiveIngestionStudio({
           setHistory((prev) => [
             {
               filename: item.name,
-              documentId: data.document?.id,
+              documentId: data.document_id || data.document?.id,
               title: data.document?.title || item.name,
               relativePath: item.relativePath,
               targetFolder: data.folder_name || 'Inbox',
@@ -562,7 +588,6 @@ export default function LiveIngestionStudio({
           setStagedFiles((prev) => prev.map((f, idx) => idx === i ? { ...f, status: 'error', errorMsg: `Failed (${res.status})` } : f));
         }
       } catch (err) {
-        stageTimers.forEach((t) => clearTimeout(t));
         setStagedFiles((prev) => prev.map((f, idx) => idx === i ? { ...f, status: 'error', errorMsg: err.message } : f));
       }
     }
