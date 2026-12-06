@@ -172,6 +172,7 @@ class SharedGovernanceGateEngine:
         "excludes_indemnification_obligation",
         "may_not_support_emergency_alerts",
         "may_not_support_text_to_emergency_services",
+        "will_not_use_customer_data_for_ai_training",
     }
 
     OBLIGATION_PREDICATES = {

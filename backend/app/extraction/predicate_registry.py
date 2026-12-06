@@ -233,6 +233,15 @@ class CanonicalPredicate(str, Enum):
     # Batch 3: GCP Deprecation Notice Predicate
     REQUIRES_12_MONTH_DEPRECATION_NOTICE = "requires_12_month_deprecation_notice"
 
+    # Cycle 4: Workspace, Privacy, and GCP Notice/Billing Predicates
+    WILL_NOT_USE_CUSTOMER_DATA_FOR_AI_TRAINING = "will_not_use_customer_data_for_ai_training"
+    IS_SOLELY_RESPONSIBLE_FOR = "is_solely_responsible_for"
+    REQUIRES_PROMPT_REMOVAL_OR_REASSIGNMENT_OF_UNUSED_ACCOUNTS = "requires_prompt_removal_or_reassignment_of_unused_accounts"
+    REQUIRES_USER_CONSENT_FOR_NEW_PURPOSES = "requires_user_consent_for_new_purposes"
+    REQUIRES_30_DAY_CHANGE_NOTICE = "requires_30_day_change_notice"
+    ISSUES_BILLING_REFUNDS_AS_SERVICE_CREDITS = "issues_billing_refunds_as_service_credits"
+    REQUIRES_PAYMENT_BY_DUE_DATE = "requires_payment_by_due_date"
+
 
 class PredicateRegistry:
     """

@@ -888,6 +888,13 @@ def test_priority_b_predicates_settlement_gate_and_controlled_remediation():
         "may_not_support_emergency_alerts",
         "may_not_support_text_to_emergency_services",
         "requires_12_month_deprecation_notice",
+        "will_not_use_customer_data_for_ai_training",
+        "is_solely_responsible_for",
+        "requires_prompt_removal_or_reassignment_of_unused_accounts",
+        "requires_user_consent_for_new_purposes",
+        "requires_30_day_change_notice",
+        "issues_billing_refunds_as_service_credits",
+        "requires_payment_by_due_date",
     ],
 )
 def test_selective_batch_canonical_predicates_registered(pred):
