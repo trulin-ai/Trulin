@@ -336,7 +336,7 @@ class ContextRetrievalEngine:
             )
         )
         if getattr(request_in, "canonical_only", True):
-            stmt = stmt.where(Claim.claim_type.in_(["rule", "policy_rule", "policy", "security", "compliance", "operational"]))
+            stmt = stmt.where(Claim.claim_type.in_(["rule", "policy_rule", "policy", "security", "compliance", "operational", "technical"]))
             stmt = stmt.where(Claim.claim_type != "derived_summary")
 
         stmt = stmt.options(
@@ -509,6 +509,20 @@ class ContextRetrievalEngine:
                         break
             if "provide" in q_words_rrf and "support" in q_words_rrf and "continuous basis" in c_low_rrf:
                 rrf_val += 0.008
+            # Service/entity & predicate-domain alignment (elevates exact named-service/policy claims without relaxing relevance gates)
+            service_phrases = (
+                "google voice", "sip link", "pre-ga", "google maps", "google apis",
+                "generative ai", "access on demand", "access approval", "data deletion",
+                "emergency services", "emergency alerts",
+            )
+            matched_svc = any(sp in q_lower_rrf and sp in c_low_rrf for sp in service_phrases)
+            if matched_svc:
+                c_pred = str(getattr(item["claim"], "predicate", "") or "").lower()
+                rrf_val += 0.015 if c_pred == "applies_to" else 0.030
+            pred_tokens = set(re.findall(r"[a-z0-9]+", str(getattr(item["claim"], "predicate", "") or "").lower())) - {"has", "is", "may", "not", "for", "of", "to", "in"}
+            if pred_tokens & q_words_rrf:
+                rrf_val += 0.008
+            item['matched_service_phrase'] = matched_svc
             item['rrf_score'] = rrf_val
 
             claim_obj = item['claim']
@@ -778,13 +792,16 @@ class ContextRetrievalEngine:
             seen_hash_fingerprints.add(fp_key)
             distinct_included.append((item, canon_key))
 
-        # Two-pass selection: Pass 1 picks highest-ranked claim per canonical document; Pass 2 fills remaining slots
+        # Two-pass selection: Pass 1 picks highest-ranked claim per canonical document (up to 2 for direct named-service matches)
         primary_diverse = []
         overflow_items = []
-        seen_canon_docs: set[str] = set()
+        canon_doc_counts: dict[str, int] = {}
+        svc_matched_claim_ids = {it["claim"].id for it in claim_scores if it.get("matched_service_phrase")}
         for item, canon_key in distinct_included:
-            if canon_key not in seen_canon_docs:
-                seen_canon_docs.add(canon_key)
+            cnt = canon_doc_counts.get(canon_key, 0)
+            cap = 2 if item[0].id in svc_matched_claim_ids else 1
+            if cnt < cap:
+                canon_doc_counts[canon_key] = cnt + 1
                 primary_diverse.append(item)
             else:
                 overflow_items.append(item)

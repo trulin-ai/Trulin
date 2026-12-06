@@ -131,6 +131,8 @@ class ClaimRemediationService:
             )
         )
         target_status = ClaimStatus.VERIFIED if gate.all_gates_passed else ClaimStatus.CANDIDATE
+        raw_ct = str(getattr(legacy.claim_type, "value", legacy.claim_type) or "rule").strip().lower()
+        target_claim_type = "rule" if (target_status == ClaimStatus.VERIFIED and raw_ct in ("quarantined", "rejected", "candidate", "")) else raw_ct
 
         new_claim = Claim(
             organization_id=legacy.organization_id,
@@ -139,7 +141,7 @@ class ClaimRemediationService:
             subject=target_subj,
             predicate=target_pred,
             object=legacy.object,
-            claim_type=legacy.claim_type,
+            claim_type=target_claim_type,
             extraction_method=legacy.extraction_method,
             extraction_model=legacy.extraction_model,
             status=target_status,
