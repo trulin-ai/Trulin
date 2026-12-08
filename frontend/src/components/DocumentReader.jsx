@@ -1,9 +1,30 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { ChevronDown, FileText } from 'lucide-react';
+import {
+  Braces,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Code2,
+  Copy,
+  Download,
+  FileText,
+  Info,
+  Minus,
+  Plus,
+  Search,
+  Table2,
+  X,
+} from 'lucide-react';
 import './DocumentReader.css';
 
-const PAGE_WEIGHT_BUDGET = 2600;
+const PAGE_WEIGHT_BUDGET = 2200;
 const BASE_PAGE_WIDTH = 740;
+const BASE_PAGE_HEIGHT = 1046; // Fixed A4 page sheet proportions (1 : 1.4135)
+const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200];
 
 function parseBlocks(rawText, joinWrappedLines = false) {
   if (!rawText) return [];
@@ -24,14 +45,12 @@ function parseBlocks(rawText, joinWrappedLines = false) {
       continue;
     }
 
-    // Explicit page break marker
     if (/^##\s*page\s+\d+\s*$/i.test(trimmed)) {
       blocks.push({ type: 'page_break' });
       i++;
       continue;
     }
 
-    // Fenced code block
     if (trimmed.startsWith('```')) {
       const codeLines = [];
       i++;
@@ -44,14 +63,12 @@ function parseBlocks(rawText, joinWrappedLines = false) {
       continue;
     }
 
-    // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push({ type: 'hr', weight: 40 });
       i++;
       continue;
     }
 
-    // Headings
     const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
     if (hMatch) {
       blocks.push({ type: 'heading', level: hMatch[1].length, text: hMatch[2].trim(), weight: 120 });
@@ -59,7 +76,6 @@ function parseBlocks(rawText, joinWrappedLines = false) {
       continue;
     }
 
-    // Blockquote
     if (trimmed.startsWith('>')) {
       const qLines = [];
       while (i < lines.length && lines[i].trim().startsWith('>')) {
@@ -71,7 +87,6 @@ function parseBlocks(rawText, joinWrappedLines = false) {
       continue;
     }
 
-    // Markdown table
     if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|?[\s:-]+\|/.test(lines[i + 1].trim())) {
       const parseRow = (rowStr) =>
         rowStr.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
@@ -91,7 +106,6 @@ function parseBlocks(rawText, joinWrappedLines = false) {
       continue;
     }
 
-    // Lists (unordered & ordered)
     if (/^([-*+]\s|\d+\.\s)/.test(trimmed)) {
       const ordered = /^\d+\.\s/.test(trimmed);
       const startMatch = trimmed.match(/^(\d+)\./);
@@ -106,7 +120,6 @@ function parseBlocks(rawText, joinWrappedLines = false) {
       continue;
     }
 
-    // Paragraph
     const pLines = [];
     while (
       i < lines.length &&
@@ -156,22 +169,79 @@ function paginateBlocks(blocks) {
   return pages;
 }
 
-function renderInline(text) {
+function buildOutline(pages, docTitle) {
+  const items = [];
+  pages.forEach((pageBlocks, pageIdx) => {
+    const pageNum = pageIdx + 1;
+    pageBlocks.forEach((blk, blkIdx) => {
+      if (blk.type === 'heading') {
+        items.push({
+          id: `h-${pageNum}-${blkIdx}`,
+          text: blk.text,
+          level: blk.level,
+          pageNum,
+        });
+      }
+    });
+  });
+  if (items.length === 0 && pages.length > 0) {
+    pages.forEach((pageBlocks, pageIdx) => {
+      const firstPara = pageBlocks.find((b) => b.type === 'paragraph' || b.type === 'list');
+      const snippet = firstPara?.text
+        ? firstPara.text.slice(0, 42) + (firstPara.text.length > 42 ? '…' : '')
+        : `${docTitle || 'Section'} — Page ${pageIdx + 1}`;
+      items.push({
+        id: `p-${pageIdx + 1}`,
+        text: `Page ${pageIdx + 1}: ${snippet}`,
+        level: 2,
+        pageNum: pageIdx + 1,
+      });
+    });
+  }
+  return items;
+}
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function highlightText(text, searchRegex) {
+  if (!text || !searchRegex) return text;
+  const pieces = String(text).split(searchRegex);
+  if (pieces.length <= 1) return text;
+  return pieces.map((piece, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="trulin-dv-mark">
+        {piece}
+      </mark>
+    ) : (
+      piece
+    )
+  );
+}
+
+function renderInline(text, searchRegex = null) {
   if (!text) return null;
   const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g);
   return parts.map((part, idx) => {
-    if (part.startsWith('**') && part.endsWith('**')) return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith('*') && part.endsWith('*')) return <em key={idx}>{part.slice(1, -1)}</em>;
-    if (part.startsWith('`') && part.endsWith('`')) return <code key={idx}>{part.slice(1, -1)}</code>;
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={idx}>{highlightText(part.slice(2, -2), searchRegex)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*')) {
+      return <em key={idx}>{highlightText(part.slice(1, -1), searchRegex)}</em>;
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={idx}>{highlightText(part.slice(1, -1), searchRegex)}</code>;
+    }
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       return (
         <a key={idx} href={linkMatch[2]} target="_blank" rel="noopener noreferrer">
-          {linkMatch[1]}
+          {highlightText(linkMatch[1], searchRegex)}
         </a>
       );
     }
-    return part;
+    return highlightText(part, searchRegex);
   });
 }
 
@@ -184,40 +254,85 @@ function stripMarkdown(text) {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 }
 
+function claimsToCsv(claims) {
+  const cols = ['id', 'subject', 'predicate', 'object', 'claim_text', 'status', 'claim_type', 'evidence'];
+  const esc = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const rows = [cols.join(',')];
+  for (const c of claims) {
+    const ev = c.evidence?.[0]?.text_span || '';
+    rows.push(
+      [c.id, c.subject, c.predicate, c.object_value ?? c.object, c.claim_text, c.status, c.claim_type, ev]
+        .map(esc)
+        .join(',')
+    );
+  }
+  return rows.join('\n');
+}
+
 export default function DocumentReader({
   title,
   content,
   loading = false,
   fileHref,
   joinWrappedLines = false,
+  claims = null,
+  showHeader = false,
+  docType = 'PDF',
+  statusLabel = 'Processed Successfully',
+  versionLabel = 'v1.0',
+  onClose = null,
 }) {
   const [activePage, setActivePage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
-  const [zoomMode, setZoomMode] = useState('fit'); // 'fit' | number
+  const [zoomMode, setZoomMode] = useState(100); // 'fit' | number (default 100%)
   const [fitScale, setFitScale] = useState(1);
+  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarTab, setSidebarTab] = useState('thumbnails'); // 'thumbnails' | 'outline'
+  const [copiedText, setCopiedText] = useState(false);
+
+  // Find bar state
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [matchCount, setMatchCount] = useState(0);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
 
   const canvasRef = useRef(null);
+  const zoomRef = useRef(null);
   const exportRef = useRef(null);
+  const findInputRef = useRef(null);
   const pageRefs = useRef([]);
 
   const pages = useMemo(() => paginateBlocks(parseBlocks(content, joinWrappedLines)), [content, joinWrappedLines]);
+  const outlineItems = useMemo(() => buildOutline(pages, title), [pages, title]);
   const scale = zoomMode === 'fit' ? fitScale : zoomMode / 100;
   const safeTitle = (title || 'document').replace(/[^a-zA-Z0-9._-]+/g, '_');
 
-  // Fit-to-width observer
+  const searchRegex = useMemo(() => {
+    const q = findQuery.trim();
+    if (!findOpen || !q) return null;
+    try {
+      return new RegExp(`(${escapeRegExp(q)})`, 'gi');
+    } catch {
+      return null;
+    }
+  }, [findOpen, findQuery]);
+
+  // Fit-to-width observer (keeps Fit mode crisp and readable)
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
     const updateFit = () => {
-      const avail = Math.max(320, el.clientWidth - 44);
-      setFitScale(Math.min(1.1, Math.max(0.55, avail / BASE_PAGE_WIDTH)));
+      const availW = Math.max(320, el.clientWidth - 48);
+      const wScale = Math.min(1.35, Math.max(0.55, availW / BASE_PAGE_WIDTH));
+      setFitScale(wScale);
     };
     updateFit();
     const ro = new ResizeObserver(updateFit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [sidebarOpen]);
 
   // Scroll-spy for active page
   useEffect(() => {
@@ -237,14 +352,18 @@ export default function DocumentReader({
     return () => el.removeEventListener('scroll', onScroll);
   }, [pages.length]);
 
-  // Close export menu on outside click or Escape
+  // Close menus on outside click or Escape
   useEffect(() => {
-    if (!exportOpen) return;
+    if (!exportOpen && !zoomMenuOpen) return;
     const onDown = (e) => {
-      if (exportRef.current && !exportRef.current.contains(e.target)) setExportOpen(false);
+      if (exportOpen && exportRef.current && !exportRef.current.contains(e.target)) setExportOpen(false);
+      if (zoomMenuOpen && zoomRef.current && !zoomRef.current.contains(e.target)) setZoomMenuOpen(false);
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') setExportOpen(false);
+      if (e.key === 'Escape') {
+        setExportOpen(false);
+        setZoomMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -252,7 +371,27 @@ export default function DocumentReader({
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [exportOpen]);
+  }, [exportOpen, zoomMenuOpen]);
+
+  // Highlight Find matches
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const marks = Array.from(canvas.querySelectorAll('.trulin-dv-mark'));
+    marks.forEach((m) => m.classList.remove('is-active-mark'));
+    setMatchCount(marks.length);
+    if (marks.length === 0) {
+      setActiveMatchIdx(0);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(marks.length - 1, activeMatchIdx));
+    if (clamped !== activeMatchIdx) setActiveMatchIdx(clamped);
+    const activeEl = marks[clamped];
+    if (activeEl) {
+      activeEl.classList.add('is-active-mark');
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [searchRegex, activeMatchIdx, pages.length]);
 
   const applyZoom = useCallback((nextZoom) => {
     const el = canvasRef.current;
@@ -263,18 +402,28 @@ export default function DocumentReader({
     });
   }, []);
 
-  // Keyboard zoom shortcuts (+, -, 0) ignoring inputs
+  // Keyboard shortcuts (+, -, 0, Ctrl+F, Esc)
   useEffect(() => {
     const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFindOpen(true);
+        setTimeout(() => findInputRef.current?.focus(), 0);
+        return;
+      }
+      if (e.key === 'Escape' && findOpen) {
+        setFindOpen(false);
+        return;
+      }
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
-      const curPct = Math.round((zoomMode === 'fit' ? fitScale : zoomMode / 100) * 100);
+      const curPct = Math.round(scale * 100);
       if (e.key === '=' || e.key === '+') {
         e.preventDefault();
-        applyZoom(Math.min(150, curPct + 10));
+        applyZoom(Math.min(200, curPct + 10));
       } else if (e.key === '-') {
         e.preventDefault();
-        applyZoom(Math.max(60, curPct - 10));
+        applyZoom(Math.max(50, curPct - 10));
       } else if (e.key === '0') {
         e.preventDefault();
         applyZoom('fit');
@@ -282,7 +431,7 @@ export default function DocumentReader({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomMode, fitScale, applyZoom]);
+  }, [scale, applyZoom, findOpen]);
 
   const jumpToPage = (num) => {
     const target = Math.max(1, Math.min(pages.length, num));
@@ -301,244 +450,546 @@ export default function DocumentReader({
     URL.revokeObjectURL(url);
   };
 
-  const handleCopy = async () => {
+  const handleCopyPlainText = async () => {
     try {
       await navigator.clipboard.writeText(stripMarkdown(content));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setCopiedText(true);
+      setTimeout(() => setCopiedText(false), 1800);
     } catch {
       // Clipboard unavailable
     }
   };
 
   const displayPct = Math.round(scale * 100);
+  const hasClaims = Array.isArray(claims) && claims.length > 0;
+  const activeOutlineId = useMemo(() => {
+    const onPage = outlineItems.filter((item) => item.pageNum <= activePage);
+    return onPage.length > 0 ? onPage[onPage.length - 1].id : outlineItems[0]?.id;
+  }, [outlineItems, activePage]);
 
   return (
     <div className="trulin-doc-reader">
-      {/* Toolbar */}
-      <div className="trulin-dv-toolbar">
-        <div className="trulin-dv-toolbar-group">
-          {pages.length > 0 && (
-            <>
-              <span>Page</span>
-              <input
-                type="text"
-                aria-label="Current page number"
-                className="trulin-dv-page-input"
-                value={pageInput}
-                onChange={(e) => setPageInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const n = parseInt(pageInput, 10);
-                    if (!Number.isNaN(n)) jumpToPage(n);
-                  }
-                }}
-                onBlur={() => {
-                  const n = parseInt(pageInput, 10);
-                  if (!Number.isNaN(n)) jumpToPage(n);
-                  else setPageInput(String(activePage));
-                }}
-              />
-              <span>of {pages.length}</span>
-              <span style={{ color: '#CBD5E1' }}>|</span>
-              <button
-                type="button"
-                aria-label="Zoom out"
-                className="trulin-dv-btn trulin-dv-btn-icon"
-                onClick={() => applyZoom(Math.max(60, displayPct - 10))}
-              >
-                -
-              </button>
-              <span style={{ minWidth: '38px', textAlign: 'center', fontWeight: 700, color: '#0F172A' }}>
-                {displayPct}%
+      {/* Top Document Viewer Header (shown in Document Workspace view) */}
+      {showHeader && (
+        <div className="trulin-dv-header">
+          <div className="trulin-dv-header-left">
+            <span className="trulin-dv-brand-badge" aria-hidden="true">T</span>
+            <span className="trulin-dv-header-brand">Document Viewer</span>
+            <span className="trulin-dv-header-sep" aria-hidden="true">|</span>
+            <span className="trulin-dv-header-title" title={title}>{title || 'Untitled Document'}</span>
+            {docType && <span className="trulin-dv-type-pill">{String(docType).toUpperCase()}</span>}
+          </div>
+          <div className="trulin-dv-header-right">
+            <span className="trulin-dv-status-pill">
+              <CheckCircle2 size={13} />
+              <span>{statusLabel}</span>
+            </span>
+            {versionLabel && (
+              <span className="trulin-dv-version-pill">
+                <Info size={13} />
+                <span>{versionLabel}</span>
               </span>
+            )}
+            {onClose && (
               <button
                 type="button"
-                aria-label="Zoom in"
-                className="trulin-dv-btn trulin-dv-btn-icon"
-                onClick={() => applyZoom(Math.min(150, displayPct + 10))}
+                className="trulin-dv-close-btn"
+                title="Close document viewer"
+                aria-label="Close document viewer"
+                onClick={onClose}
               >
-                +
+                <X size={16} />
               </button>
-              <button
-                type="button"
-                className="trulin-dv-btn"
-                onClick={() => applyZoom('fit')}
-                style={zoomMode === 'fit' ? { background: '#FFF7ED', borderColor: '#FDBA74', color: '#C2410C' } : undefined}
-              >
-                Fit
-              </button>
-            </>
-          )}
-        </div>
-
-        <div className="trulin-dv-toolbar-group">
-          <div ref={exportRef} style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className="trulin-dv-btn"
-              aria-expanded={exportOpen}
-              onClick={() => setExportOpen((o) => !o)}
-            >
-              <span>Export</span>
-              <ChevronDown size={13} />
-            </button>
-            {exportOpen && (
-              <div className="trulin-dv-export-menu">
-                {fileHref && (
-                  <a
-                    href={fileHref}
-                    download={`${safeTitle}.pdf`}
-                    className="trulin-dv-export-item"
-                    onClick={() => setExportOpen(false)}
-                  >
-                    Download PDF (.pdf)
-                  </a>
-                )}
-                {content && (
-                  <>
-                    <button
-                      type="button"
-                      className="trulin-dv-export-item"
-                      onClick={() => {
-                        downloadText('md', 'text/markdown;charset=utf-8', content);
-                        setExportOpen(false);
-                      }}
-                    >
-                      Export Markdown (.md)
-                    </button>
-                    <button
-                      type="button"
-                      className="trulin-dv-export-item"
-                      onClick={() => {
-                        downloadText('txt', 'text/plain;charset=utf-8', stripMarkdown(content));
-                        setExportOpen(false);
-                      }}
-                    >
-                      Export Plain Text (.txt)
-                    </button>
-                  </>
-                )}
-              </div>
             )}
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Body: Left Structural Thumbnails + Main Pages */}
+      {/* Main Workspace: Left Sidebar (Thumbnails | Outline) + Canvas with Floating Pill Toolbar */}
       <div className="trulin-dv-body">
-        {!loading && pages.length > 0 && (
-          <div className="trulin-dv-rail" aria-label="Page thumbnails">
-            {pages.map((pageBlocks, idx) => {
-              const pNum = idx + 1;
-              return (
+        {!loading && pages.length > 0 && sidebarOpen && (
+          <aside className="trulin-dv-sidebar" aria-label="Document navigation">
+            <div className="trulin-dv-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === 'thumbnails'}
+                className={`trulin-dv-tab ${sidebarTab === 'thumbnails' ? 'is-active' : ''}`}
+                onClick={() => setSidebarTab('thumbnails')}
+              >
+                Thumbnails
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === 'outline'}
+                className={`trulin-dv-tab ${sidebarTab === 'outline' ? 'is-active' : ''}`}
+                onClick={() => setSidebarTab('outline')}
+              >
+                Outline
+              </button>
+            </div>
+
+            {sidebarTab === 'thumbnails' ? (
+              <div className="trulin-dv-rail" aria-label="Page thumbnails">
+                {pages.map((pageBlocks, idx) => {
+                  const pNum = idx + 1;
+                  const isActive = activePage === pNum;
+                  return (
+                    <button
+                      key={`thumb-${pNum}`}
+                      type="button"
+                      className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
+                      onClick={() => jumpToPage(pNum)}
+                    >
+                      <div className="trulin-dv-thumb-sheet">
+                        <div className="trulin-dv-thumb-mini">
+                          {idx === 0 && pageBlocks[0]?.type !== 'heading' && <h1>{title}</h1>}
+                          {pageBlocks.slice(0, 8).map((b, bi) => {
+                            if (b.type === 'heading') return <h2 key={bi}>{b.text}</h2>;
+                            if (b.type === 'paragraph') return <p key={bi}>{b.text}</p>;
+                            if (b.type === 'list') return <p key={bi}>{b.items.slice(0, 3).join(' • ')}</p>;
+                            if (b.type === 'table') return <p key={bi}>{b.headers.join(' | ')}</p>;
+                            return null;
+                          })}
+                        </div>
+                      </div>
+                      <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
+                        {pNum}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="trulin-dv-outline" aria-label="Document outline">
+                <div className="trulin-dv-outline-header">
+                  <div className="trulin-dv-outline-title">{title || 'Document Outline'}</div>
+                  <div className="trulin-dv-outline-sub">Section headings &amp; subheadings</div>
+                </div>
+                <div className="trulin-dv-outline-list">
+                  {outlineItems.map((item) => {
+                    const isSelected = activeOutlineId === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`trulin-dv-outline-item level-${item.level} ${isSelected ? 'is-active' : ''}`}
+                        onClick={() => jumpToPage(item.pageNum)}
+                        title={`Jump to page ${item.pageNum}`}
+                      >
+                        <span className="trulin-dv-outline-text">
+                          {item.level >= 2 && <span className="trulin-dv-outline-dot">•</span>}
+                          <span>{item.text}</span>
+                        </span>
+                        <span className="trulin-dv-outline-page">{item.pageNum}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+
+        <div className="trulin-dv-stage">
+          {/* Top-left floating bar: Sidebar Collapse + Floating Pill Toolbar */}
+          {!loading && pages.length > 0 && (
+            <div className="trulin-dv-floating-bar">
+              <button
+                type="button"
+                className="trulin-dv-collapse-btn"
+                title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                onClick={() => setSidebarOpen((v) => !v)}
+              >
+                {sidebarOpen ? <ChevronsLeft size={15} /> : <ChevronsRight size={15} />}
+              </button>
+
+              <div className="trulin-dv-pill-toolbar">
+                <span className="trulin-dv-pill-label">Page</span>
+                <input
+                  type="text"
+                  aria-label="Current page number"
+                  className="trulin-dv-page-input"
+                  value={pageInput}
+                  onChange={(e) => setPageInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const n = parseInt(pageInput, 10);
+                      if (!Number.isNaN(n)) jumpToPage(n);
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = parseInt(pageInput, 10);
+                    if (!Number.isNaN(n)) jumpToPage(n);
+                    else setPageInput(String(activePage));
+                  }}
+                />
+                <span className="trulin-dv-pill-label">/ {pages.length}</span>
+
+                <span className="trulin-dv-pill-sep" aria-hidden="true" />
+
                 <button
-                  key={`thumb-${pNum}`}
                   type="button"
-                  className={`trulin-dv-thumb-btn ${activePage === pNum ? 'is-active' : ''}`}
-                  onClick={() => jumpToPage(pNum)}
+                  aria-label="Zoom out"
+                  title="Zoom out (-)"
+                  className="trulin-dv-pill-icon-btn"
+                  disabled={displayPct <= 50}
+                  onClick={() => applyZoom(Math.max(50, displayPct - 10))}
                 >
-                  <div className="trulin-dv-thumb-sheet">
-                    <div className="trulin-dv-thumb-mini">
-                      {idx === 0 && pageBlocks[0]?.type !== 'heading' && <h1>{title}</h1>}
-                      {pageBlocks.slice(0, 8).map((b, bi) => {
-                        if (b.type === 'heading') return <h2 key={bi}>{b.text}</h2>;
-                        if (b.type === 'paragraph') return <p key={bi}>{b.text}</p>;
-                        if (b.type === 'list') return <p key={bi}>{b.items.slice(0, 3).join(' • ')}</p>;
-                        if (b.type === 'table') return <p key={bi}>{b.headers.join(' | ')}</p>;
+                  <Minus size={14} />
+                </button>
+
+                <div ref={zoomRef} style={{ position: 'relative' }}>
+                  <button
+                    type="button"
+                    className="trulin-dv-zoom-trigger"
+                    aria-expanded={zoomMenuOpen}
+                    aria-label="Zoom percentage options"
+                    onClick={() => setZoomMenuOpen((o) => !o)}
+                  >
+                    <span>{zoomMode === 'fit' ? `Fit (${displayPct}%)` : `${displayPct}%`}</span>
+                    <ChevronDown size={13} />
+                  </button>
+                  {zoomMenuOpen && (
+                    <div className="trulin-dv-zoom-menu" role="menu">
+                      <button
+                        type="button"
+                        className={`trulin-dv-zoom-option ${zoomMode === 'fit' ? 'is-selected' : ''}`}
+                        onClick={() => {
+                          applyZoom('fit');
+                          setZoomMenuOpen(false);
+                        }}
+                      >
+                        <span>Fit</span>
+                        {zoomMode === 'fit' && <Check size={12} />}
+                      </button>
+                      {ZOOM_PRESETS.map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          className={`trulin-dv-zoom-option ${zoomMode === pct ? 'is-selected' : ''}`}
+                          onClick={() => {
+                            applyZoom(pct);
+                            setZoomMenuOpen(false);
+                          }}
+                        >
+                          <span>{pct}%</span>
+                          {zoomMode === pct && <Check size={12} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  aria-label="Zoom in"
+                  title="Zoom in (+)"
+                  className="trulin-dv-pill-icon-btn"
+                  disabled={displayPct >= 200}
+                  onClick={() => applyZoom(Math.min(200, displayPct + 10))}
+                >
+                  <Plus size={14} />
+                </button>
+
+                <span className="trulin-dv-pill-sep" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  className={`trulin-dv-pill-icon-btn ${findOpen ? 'is-active' : ''}`}
+                  title="Find in document (Ctrl+F)"
+                  aria-label="Find in document"
+                  aria-pressed={findOpen}
+                  onClick={() => {
+                    setFindOpen((prev) => {
+                      const next = !prev;
+                      if (next) setTimeout(() => findInputRef.current?.focus(), 0);
+                      return next;
+                    });
+                  }}
+                >
+                  <Search size={14} />
+                </button>
+
+                <div ref={exportRef} style={{ position: 'relative' }}>
+                  <button
+                    type="button"
+                    className="trulin-dv-export-trigger"
+                    aria-expanded={exportOpen}
+                    onClick={() => setExportOpen((o) => !o)}
+                  >
+                    <Download size={14} />
+                    <span>Export</span>
+                    <ChevronDown size={13} />
+                  </button>
+
+                  {exportOpen && (
+                    <div className="trulin-dv-export-card" role="menu">
+                      <div className="trulin-dv-export-section-label">DOCUMENT</div>
+                      {fileHref && (
+                        <a
+                          href={fileHref}
+                          download={`${safeTitle}.pdf`}
+                          className="trulin-dv-export-row"
+                          onClick={() => setExportOpen(false)}
+                        >
+                          <Download size={15} className="trulin-dv-export-row-icon" />
+                          <div className="trulin-dv-export-row-copy">
+                            <span className="trulin-dv-export-row-title">Download Original PDF</span>
+                            <span className="trulin-dv-export-row-sub">Original uploaded document</span>
+                          </div>
+                        </a>
+                      )}
+                      {content && (
+                        <>
+                          <button
+                            type="button"
+                            className="trulin-dv-export-row"
+                            onClick={() => {
+                              downloadText('md', 'text/markdown;charset=utf-8', content);
+                              setExportOpen(false);
+                            }}
+                          >
+                            <Code2 size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Export Markdown</span>
+                              <span className="trulin-dv-export-row-sub">Structured document content</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            className="trulin-dv-export-row"
+                            onClick={() => {
+                              downloadText('txt', 'text/plain;charset=utf-8', stripMarkdown(content));
+                              setExportOpen(false);
+                            }}
+                          >
+                            <FileText size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Export Plain Text</span>
+                              <span className="trulin-dv-export-row-sub">Extracted text content</span>
+                            </div>
+                          </button>
+                        </>
+                      )}
+
+                      {(hasClaims || content) && (
+                        <>
+                          <div className="trulin-dv-export-divider" />
+                          <div className="trulin-dv-export-section-label">EXTRACTED DATA</div>
+                        </>
+                      )}
+
+                      {hasClaims && (
+                        <>
+                          <button
+                            type="button"
+                            className="trulin-dv-export-row"
+                            onClick={() => {
+                              downloadText('claims.json', 'application/json;charset=utf-8', JSON.stringify(claims, null, 2));
+                              setExportOpen(false);
+                            }}
+                          >
+                            <Braces size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Export Claims (.json)</span>
+                              <span className="trulin-dv-export-row-sub">Claims in JSON format</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            className="trulin-dv-export-row"
+                            onClick={() => {
+                              downloadText('claims.csv', 'text/csv;charset=utf-8', claimsToCsv(claims));
+                              setExportOpen(false);
+                            }}
+                          >
+                            <Table2 size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Export Claims (.csv)</span>
+                              <span className="trulin-dv-export-row-sub">Claims in CSV format</span>
+                            </div>
+                          </button>
+                        </>
+                      )}
+
+                      {content && (
+                        <button
+                          type="button"
+                          className="trulin-dv-export-row"
+                          onClick={() => {
+                            handleCopyPlainText();
+                            setExportOpen(false);
+                          }}
+                        >
+                          {copiedText ? (
+                            <Check size={15} className="trulin-dv-export-row-icon" style={{ color: '#16A34A' }} />
+                          ) : (
+                            <Copy size={15} className="trulin-dv-export-row-icon" />
+                          )}
+                          <div className="trulin-dv-export-row-copy">
+                            <span className="trulin-dv-export-row-title">
+                              {copiedText ? 'Copied Plain Text' : 'Copy Plain Text'}
+                            </span>
+                            <span className="trulin-dv-export-row-sub">Copy document text</span>
+                          </div>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Find Bar */}
+          {findOpen && pages.length > 0 && (
+            <div className="trulin-dv-findbar" role="search" aria-label="Find in document">
+              <Search size={14} className="trulin-dv-find-icon" />
+              <input
+                ref={findInputRef}
+                type="text"
+                className="trulin-dv-find-input"
+                placeholder="Find in document..."
+                value={findQuery}
+                onChange={(e) => {
+                  setFindQuery(e.target.value);
+                  setActiveMatchIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && matchCount > 0) {
+                    e.preventDefault();
+                    setActiveMatchIdx((idx) =>
+                      e.shiftKey ? (idx - 1 + matchCount) % matchCount : (idx + 1) % matchCount
+                    );
+                  } else if (e.key === 'Escape') {
+                    setFindOpen(false);
+                  }
+                }}
+              />
+              <span className="trulin-dv-find-count">
+                {findQuery.trim() ? `${matchCount > 0 ? activeMatchIdx + 1 : 0} of ${matchCount}` : '0 of 0'}
+              </span>
+              <button
+                type="button"
+                className="trulin-dv-pill-icon-btn"
+                aria-label="Previous match"
+                disabled={matchCount === 0}
+                onClick={() => setActiveMatchIdx((idx) => (idx - 1 + matchCount) % matchCount)}
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <button
+                type="button"
+                className="trulin-dv-pill-icon-btn"
+                aria-label="Next match"
+                disabled={matchCount === 0}
+                onClick={() => setActiveMatchIdx((idx) => (idx + 1) % matchCount)}
+              >
+                <ChevronRight size={14} />
+              </button>
+              <button
+                type="button"
+                className="trulin-dv-pill-icon-btn"
+                aria-label="Close find bar"
+                onClick={() => setFindOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          <div ref={canvasRef} className="trulin-dv-canvas">
+            {loading ? (
+              <div className="trulin-dv-sheet" style={{ gap: '12px' }}>
+                <div>
+                  <div style={{ height: '18px', width: '55%', background: '#E2E8F0', borderRadius: '4px', marginBottom: '16px' }} />
+                  <div style={{ height: '10px', width: '92%', background: '#F1F5F9', borderRadius: '4px', marginBottom: '10px' }} />
+                  <div style={{ height: '10px', width: '88%', background: '#F1F5F9', borderRadius: '4px', marginBottom: '10px' }} />
+                  <div style={{ height: '10px', width: '76%', background: '#F1F5F9', borderRadius: '4px' }} />
+                </div>
+              </div>
+            ) : pages.length === 0 ? (
+              <div style={{ padding: '44px 24px', textAlign: 'center', color: '#64748B', background: '#FFFFFF', borderRadius: '8px', border: '1px solid #E2E8F0', maxWidth: '460px', width: '100%', marginTop: '40px' }}>
+                <FileText size={26} color="#94A3B8" style={{ margin: '0 auto 8px auto', display: 'block' }} />
+                <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: '4px' }}>No readable content</div>
+                <div style={{ fontSize: '0.78rem' }}>Use Export to download the original file if available.</div>
+              </div>
+            ) : (
+              pages.map((pageBlocks, pageIdx) => (
+                <div
+                  key={`page-${pageIdx}`}
+                  ref={(el) => { pageRefs.current[pageIdx] = el; }}
+                  className="trulin-dv-page-wrap"
+                  style={{
+                    width: `${Math.round(BASE_PAGE_WIDTH * scale)}px`,
+                    height: `${Math.round(BASE_PAGE_HEIGHT * scale)}px`,
+                  }}
+                >
+                  <div
+                    className="trulin-dv-sheet"
+                    style={{
+                      transform: scale !== 1 ? `scale(${scale})` : 'none',
+                    }}
+                  >
+                    <div className="trulin-dv-sheet-rule" aria-hidden="true" />
+                    <div className="trulin-dv-sheet-body">
+                      {pageIdx === 0 && pageBlocks[0]?.type !== 'heading' && (
+                        <h1 className="trulin-dv-doc-title">{highlightText(title, searchRegex)}</h1>
+                      )}
+                      {pageBlocks.map((b, bi) => {
+                        if (b.type === 'heading') {
+                          const Tag = b.level === 1 ? 'h1' : b.level === 2 ? 'h2' : 'h3';
+                          return <Tag key={bi}>{renderInline(b.text, searchRegex)}</Tag>;
+                        }
+                        if (b.type === 'paragraph') return <p key={bi}>{renderInline(b.text, searchRegex)}</p>;
+                        if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text, searchRegex)}</blockquote>;
+                        if (b.type === 'hr') return <hr key={bi} />;
+                        if (b.type === 'code') return <pre key={bi}><code>{highlightText(b.content, searchRegex)}</code></pre>;
+                        if (b.type === 'list') {
+                          const ListTag = b.ordered ? 'ol' : 'ul';
+                          return (
+                            <ListTag key={bi} start={b.ordered ? b.start : undefined}>
+                              {b.items.map((item, ii) => <li key={ii}>{renderInline(item, searchRegex)}</li>)}
+                            </ListTag>
+                          );
+                        }
+                        if (b.type === 'table') {
+                          return (
+                            <table key={bi}>
+                              <thead>
+                                <tr>
+                                  {b.headers.map((h, hi) => (
+                                    <th key={hi} style={{ textAlign: b.aligns[hi] || 'left' }}>{renderInline(h, searchRegex)}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {b.rows.map((row, ri) => (
+                                  <tr key={ri}>
+                                    {row.map((cell, ci) => (
+                                      <td key={ci} style={{ textAlign: b.aligns[ci] || 'left' }}>{renderInline(cell, searchRegex)}</td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          );
+                        }
                         return null;
                       })}
                     </div>
-                  </div>
-                  <span className="trulin-dv-thumb-num">{pNum}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div ref={canvasRef} className="trulin-dv-canvas">
-          {loading ? (
-            <div className="trulin-dv-sheet" style={{ gap: '12px' }}>
-              <div style={{ height: '18px', width: '55%', background: '#E2E8F0', borderRadius: '4px' }} />
-              <div style={{ height: '10px', width: '92%', background: '#F1F5F9', borderRadius: '4px' }} />
-              <div style={{ height: '10px', width: '88%', background: '#F1F5F9', borderRadius: '4px' }} />
-              <div style={{ height: '10px', width: '76%', background: '#F1F5F9', borderRadius: '4px' }} />
-            </div>
-          ) : pages.length === 0 ? (
-            <div style={{ padding: '44px 24px', textAlign: 'center', color: '#64748B', background: '#FFFFFF', borderRadius: '8px', border: '1px solid #E2E8F0', maxWidth: '460px', width: '100%' }}>
-              <FileText size={26} color="#94A3B8" style={{ margin: '0 auto 8px auto', display: 'block' }} />
-              <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: '4px' }}>No readable content</div>
-              <div style={{ fontSize: '0.78rem' }}>Use Export to download the original file if available.</div>
-            </div>
-          ) : (
-            pages.map((pageBlocks, pageIdx) => (
-              <div
-                key={`page-${pageIdx}`}
-                ref={(el) => { pageRefs.current[pageIdx] = el; }}
-                className="trulin-dv-page-wrap"
-                style={{ width: `${Math.round(BASE_PAGE_WIDTH * scale)}px` }}
-              >
-                <div
-                  className="trulin-dv-sheet"
-                  style={{
-                    transform: scale !== 1 ? `scale(${scale})` : 'none',
-                  }}
-                >
-                  <div>
-                    {pageIdx === 0 && pageBlocks[0]?.type !== 'heading' && (
-                      <h1 className="trulin-dv-doc-title">{title}</h1>
-                    )}
-                    {pageBlocks.map((b, bi) => {
-                      if (b.type === 'heading') {
-                        const Tag = b.level === 1 ? 'h1' : b.level === 2 ? 'h2' : 'h3';
-                        return <Tag key={bi}>{renderInline(b.text)}</Tag>;
-                      }
-                      if (b.type === 'paragraph') return <p key={bi}>{renderInline(b.text)}</p>;
-                      if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text)}</blockquote>;
-                      if (b.type === 'hr') return <hr key={bi} />;
-                      if (b.type === 'code') return <pre key={bi}><code>{b.content}</code></pre>;
-                      if (b.type === 'list') {
-                        const ListTag = b.ordered ? 'ol' : 'ul';
-                        return (
-                          <ListTag key={bi} start={b.ordered ? b.start : undefined}>
-                            {b.items.map((item, ii) => <li key={ii}>{renderInline(item)}</li>)}
-                          </ListTag>
-                        );
-                      }
-                      if (b.type === 'table') {
-                        return (
-                          <table key={bi}>
-                            <thead>
-                              <tr>
-                                {b.headers.map((h, hi) => (
-                                  <th key={hi} style={{ textAlign: b.aligns[hi] || 'left' }}>{renderInline(h)}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {b.rows.map((row, ri) => (
-                                <tr key={ri}>
-                                  {row.map((cell, ci) => (
-                                    <td key={ci} style={{ textAlign: b.aligns[ci] || 'left' }}>{renderInline(cell)}</td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        );
-                      }
-                      return null;
-                    })}
-                  </div>
-                  <div className="trulin-dv-footer">
-                    <span>{title}</span>
-                    <span>Page {pageIdx + 1} of {pages.length}</span>
+                    <div className="trulin-dv-footer">
+                      <span>© {title}</span>
+                      <span>Page {pageIdx + 1} of {pages.length}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>
