@@ -65,6 +65,7 @@ jobs:
         run: |
           cd backend
           alembic upgrade head
+          python -c "import asyncio; from app.db.init_db import init_db_schema; asyncio.run(init_db_schema())"
 
       - name: Verify Seed Integrity
         run: |
@@ -180,10 +181,11 @@ jobs:
           pip install selenium pytest-xdist
           cd frontend && npm ci
 
-      - name: Apply Alembic Migrations
+      - name: Apply Alembic Migrations & Init Schema
         run: |
           cd backend
           alembic upgrade head
+          python -c "import asyncio; from app.db.init_db import init_db_schema; asyncio.run(init_db_schema())"
 
       - name: Run Headless Selenium E2E Suite (${{ matrix.browser }})
         run: |
