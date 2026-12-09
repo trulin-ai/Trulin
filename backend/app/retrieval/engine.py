@@ -72,6 +72,7 @@ _GENERIC_QUERY_WORDS = {
     "remote", "without", "within", "service", "services", "company", "organization", "general",
     "business", "compliance", "global", "report", "understand", "simple", "through", "from",
     "condition", "conditions", "apply", "applies", "applicable", "eligible", "eligibility",
+    "not", "want",
 }
 
 
@@ -173,6 +174,10 @@ def _compute_lexical_score(
          {"pre", "existing", "perform", "obligations", "license", "use"}),
         ({"refund", "prorated", "countries"},
          {"prorated", "refund", "portugal", "turkey", "30", "days", "first", "recurring", "billing", "date"}),
+        ({"notice", "notify", "notifies", "notification"},
+         {"notice", "notify", "notifies", "notification", "advance", "days"}),
+        ({"renew", "renewal"},
+         {"renew", "renewal", "automatic", "order", "term"}),
         ({"billing", "profile", "roles", "view"},
          {"owner", "contributor", "reader", "invoice", "manager", "billing", "profile"}),
     ]
@@ -492,6 +497,21 @@ class ContextRetrievalEngine:
             "turkey",
             "prorated refund",
         ]
+        _gov_law_query_re = re.compile(
+            r"\b(?:governing\s+law|applicable\s+law|jurisdiction|venue|arbitrat\w*|dispute\s+resolution|courts?)\b",
+            re.IGNORECASE,
+        )
+        _gov_law_claim_re = re.compile(
+            r"\b(?:governing\s+law|applicable\s+law|governed\s+by|laws\s+of|jurisdiction|exclusive\s+jurisdiction|"
+            r"venue|arbitrat\w*|dispute\s+resolution|litigated|courts?\s+of|santa\s+clara)\b",
+            re.IGNORECASE,
+        )
+        _liability_or_fee_re = re.compile(
+            r"\b(?:liabilit\w*|liable|damages|capped\s+at|aggregate\s+liability|indemnif\w*|refund\w*|fees?)\b",
+            re.IGNORECASE,
+        )
+        is_gov_law_query = bool(_gov_law_query_re.search(request_in.query))
+        found_liability_without_governing_law = False
         q_lower_rrf = request_in.query.lower()
         q_words_rrf = set(re.findall(r"[a-z0-9]+", q_lower_rrf))
         for item in claim_scores:
@@ -511,7 +531,7 @@ class ContextRetrievalEngine:
                 rrf_val += 0.008
             # Service/entity & predicate-domain alignment (elevates exact named-service/policy claims without relaxing relevance gates)
             service_phrases = (
-                "google voice", "sip link", "pre-ga", "google maps", "google apis",
+                "google voice", "sip link", "pre-ga", "google maps platform", "google maps", "google apis",
                 "generative ai", "access on demand", "access approval", "data deletion",
                 "emergency services", "emergency alerts",
             )
@@ -522,15 +542,50 @@ class ContextRetrievalEngine:
             pred_tokens = set(re.findall(r"[a-z0-9]+", str(getattr(item["claim"], "predicate", "") or "").lower())) - {"has", "is", "may", "not", "for", "of", "to", "in"}
             if pred_tokens & q_words_rrf:
                 rrf_val += 0.008
+
+            # Intent-aware retrieval alignment (no relaxation of relevance gates)
+            c_mod = str(getattr(item["claim"], "modality", "") or "").upper()
+            c_pred_low = str(getattr(item["claim"], "predicate", "") or "").lower()
+            if re.search(r"\b(?:can\s+i|may\s+i|allowed|permitted)\b", q_lower_rrf):
+                if c_mod in ("PERMISSION", "PROHIBITION") or any(t in c_pred_low for t in ("may_", "can_", "prohibit", "requires_")):
+                    rrf_val += 0.012
+            elif re.search(r"\b(?:what\s+must|must\s+|required\s+to|obligat)\b", q_lower_rrf):
+                if c_mod == "OBLIGATION" or any(t in c_pred_low for t in ("must_", "requires_")):
+                    rrf_val += 0.012
+            elif re.search(r"\b(?:how\s+long|notice|window|days?|months?|duration)\b", q_lower_rrf):
+                if any(t in c_pred_low for t in ("duration", "notice", "window", "days", "month", "due_date", "retention", "delete")):
+                    rrf_val += 0.012
+            elif re.search(r"\b(?:what\s+happens\s+if|consequence|terminat|suspend|penalt|liab)\b", q_lower_rrf):
+                if any(t in c_pred_low for t in ("terminat", "suspend", "liab", "indemn", "penalty")):
+                    rrf_val += 0.012
+            elif re.search(r"\b(?:who\s+is\s+responsible|responsib|owner)\b", q_lower_rrf):
+                if any(t in c_pred_low for t in ("responsible", "owner")):
+                    rrf_val += 0.012
+
             item['matched_service_phrase'] = matched_svc
             item['rrf_score'] = rrf_val
 
             claim_obj = item['claim']
             claim_scope_text = f"{claim_obj.claim_text} {claim_obj.subject or ''} {getattr(claim_obj, 'domain', '') or ''}"
             claim_entities = _extract_domain_entities(claim_scope_text)
-            claim_entity_stems = {e.rstrip("s") for e in claim_entities}
+            _morph_map = {
+                "notice": "notif",
+                "notify": "notif",
+                "notifies": "notif",
+                "notification": "notif",
+                "renewal": "renew",
+                "subcontracts": "subcontract",
+                "subcontracted": "subcontract",
+            }
+            query_entity_stems = {_morph_map.get(e, e.rstrip("s")) for e in query_entities}
+            claim_entity_stems = {_morph_map.get(e, e.rstrip("s")) for e in claim_entities}
             entity_overlap = sorted((query_entities & claim_entities) | (query_entity_stems & claim_entity_stems))
             item['entity_overlap'] = entity_overlap
+
+            _brand_only_tokens = {"google", "cloud", "microsoft", "azure", "aws", "platform", "term", "terms", "customer", "customers"}
+            non_brand_query_entities = [e for e in query_entities if e not in _brand_only_tokens]
+            has_non_brand_query_entity = len(non_brand_query_entities) >= 1
+            non_brand_overlap = [e for e in entity_overlap if e not in _brand_only_tokens]
 
             # Concept-group coverage check (handles synonyms like supplier/vendor, questionnaire/self-assessment)
             claim_concept_matches = InputUnderstandingService.match_concept_groups(claim_scope_text) if query_concept_matches else {}
@@ -543,15 +598,23 @@ class ContextRetrievalEngine:
                 else:
                     item['is_relevant'] = (sem_s >= 0.30) or (lex_s >= 1.5)
             elif query_entities:
-                has_entity_overlap = len(entity_overlap) >= 1
+                has_entity_overlap = (len(non_brand_overlap) >= 1) if has_non_brand_query_entity else (len(entity_overlap) >= 1)
                 if is_hash_fallback:
                     # Hash fallback is non-semantic: require strict concept-anchor + lexical match
                     required_overlap = len(query_entities) if len(query_entities) <= 2 else 2
                     item['is_relevant'] = (len(entity_overlap) >= required_overlap) and (lex_s >= min_lex_threshold)
                 else:
-                    if len(query_entities) >= 2:
-                        item['is_relevant'] = (len(entity_overlap) >= 2 and (sem_s >= 0.35 or lex_s >= min_lex_threshold)) or (
-                            has_entity_overlap and (sem_s >= 0.45 or lex_s >= min_lex_threshold)
+                    if len(non_brand_query_entities) >= 2:
+                        item['is_relevant'] = (
+                            len(non_brand_overlap) >= 2 and (sem_s >= 0.35 or lex_s >= min_lex_threshold)
+                        ) or (
+                            has_entity_overlap and (sem_s >= 0.50 or lex_s >= 10.5)
+                        )
+                    elif len(query_entities) >= 2:
+                        item['is_relevant'] = (
+                            has_entity_overlap and len(entity_overlap) >= 2 and (sem_s >= 0.35 or lex_s >= min_lex_threshold)
+                        ) or (
+                            has_entity_overlap and (sem_s >= 0.50 or lex_s >= 7.5)
                         )
                     else:
                         item['is_relevant'] = has_entity_overlap and ((sem_s >= 0.35) or (lex_s >= min_lex_threshold))
@@ -561,6 +624,32 @@ class ContextRetrievalEngine:
                     item['is_relevant'] = False
                 else:
                     item['is_relevant'] = (lex_s >= min_lex_threshold) and (sem_s >= 0.55)
+
+            # Near-miss topical-relevance guard: 'governing' as a modifier (e.g. "governing requirements for refund details")
+            # must not retrieve governing-law / venue claims unless the query explicitly asks about governing law/venue/jurisdiction.
+            if item.get('is_relevant') and not re.search(
+                r"\b(?:governing\s+law|applicable\s+law|jurisdiction|venue|arbitrat\w*|dispute|courts?)\b",
+                q_lower_rrf,
+            ):
+                primary_topic_m = re.findall(r"\b(refund|billing|return|deletion|security|sla|privacy)\b", q_lower_rrf)
+                if primary_topic_m:
+                    is_law_or_venue_claim = c_pred_low in ("has_governing_law", "has_dispute_resolution_preference") or bool(
+                        re.search(r"\b(?:governed\s+by|governing\s+law|exclusive\s+jurisdiction|venue\s+in|courts\s+of)\b", c_low_rrf)
+                    )
+                    if is_law_or_venue_claim and not any(t in c_low_rrf for t in primary_topic_m):
+                        item['is_relevant'] = False
+
+            # Compound governing-law & venue gate: liability, fee, refund, or indemnity claims must NOT
+            # be treated as evidence of governing law/venue unless they explicitly address jurisdiction/venue/disputes.
+            if is_gov_law_query:
+                has_gov_law_evidence = (
+                    c_pred_low in ("has_governing_law", "has_dispute_resolution_preference")
+                    or bool(_gov_law_claim_re.search(c_low_rrf))
+                )
+                if not has_gov_law_evidence:
+                    if _liability_or_fee_re.search(c_low_rrf):
+                        found_liability_without_governing_law = True
+                    item['is_relevant'] = False
 
         scores_by_claim_id = {item['claim'].id: item for item in claim_scores}
 
@@ -882,7 +971,11 @@ class ContextRetrievalEngine:
             claim_a_text = (c.claim_a.claim_text or "") if c.claim_a else ""
             claim_b_text = (c.claim_b.claim_text or "") if c.claim_b else ""
 
-            GENERIC_ACTORS = {"customer", "microsoft", "company", "party", "parties", "client", "vendor", "agreement", "terms"}
+            GENERIC_ACTORS = {
+                "customer", "microsoft", "google", "cloud", "platform", "maps", "company", "party",
+                "parties", "client", "vendor", "agreement", "terms", "claims", "claim", "services",
+                "service", "apply", "applies", "under",
+            }
             substantive_tokens = [w for w in q_tokens if w not in GENERIC_ACTORS]
             if any(k in ("onedrive", "retention", "retained", "cancellation", "delete") for k in substantive_tokens):
                 substantive_tokens.extend(["delete", "deletion", "deleted", "onedrive"])
@@ -896,6 +989,19 @@ class ContextRetrievalEngine:
             # 2. If query asks specifically about "material breach", do not match termination for cause unless BOTH sides explicitly mention material breach
             if "material breach" in q_clean and ("material breach" not in claim_a_text.lower() or "material breach" not in claim_b_text.lower()):
                 continue
+
+            # 3. Compound governing-law & venue conflict guard: both claims must actually address governing law/venue/disputes
+            if is_gov_law_query and not (
+                _gov_law_claim_re.search(claim_a_text) and _gov_law_claim_re.search(claim_b_text)
+            ):
+                continue
+
+            # 4. Different liability caps across distinct products/scenarios (e.g. general terms vs Pre-GA) are not a conflict
+            is_liab_pair = bool(_liability_or_fee_re.search(claim_a_text) and _liability_or_fee_re.search(claim_b_text))
+            if is_liab_pair:
+                a_low_c, b_low_c = claim_a_text.lower(), claim_b_text.lower()
+                if ("pre-ga" in a_low_c) != ("pre-ga" in b_low_c) or ("free of charge" in a_low_c) != ("free of charge" in b_low_c):
+                    continue
 
             has_substantive_match = any(
                 st in claim_a_text.lower() or st in claim_b_text.lower()
@@ -990,6 +1096,8 @@ class ContextRetrievalEngine:
             "model_version": current_emb_model,
             "detected_topics": list(query_concept_matches.keys()),
             "concept_group_matches": query_concept_matches,
+            "is_governing_law_query": is_gov_law_query,
+            "found_liability_without_governing_law": found_liability_without_governing_law,
             "scope_filters": {
                 "organization_id": str(request_in.organization_id),
                 "workspace_id": request_in.workspace_id,

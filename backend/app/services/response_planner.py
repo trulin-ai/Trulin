@@ -66,7 +66,8 @@ class ResponsePlanner:
     ]
 
     APPROVAL_AUTHORITY_PATTERNS = [
-        r"\bwho (?:can|may|is authorized to|has authority to|approves?|signs? off on)\b",
+        r"\bwho\s+(?:can|may|is\s+(?:responsible\s+(?:or|and)\s+)?authorized\s+to|has\s+authority\s+to|approves?|signs?\s+off\s+on)\b",
+        r"\bwho\b.*\b(?:approve|approver|sign\s+off)\b",
         r"\bapproval authority\b",
         r"\bapprover (?:for|of)\b",
         r"\bwhose approval is required\b",
