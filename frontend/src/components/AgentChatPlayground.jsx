@@ -1503,6 +1503,7 @@ function EvidenceSourceCard({
   return (
     <div
       id={`citation-${msgId}-${sourceIndex}`}
+      data-testid="citation-source-card"
       style={{
         background: '#FFFFFF',
         border: isHighlighted ? '2px solid #2563EB' : '1px solid #E2E8F0',
@@ -1559,8 +1560,10 @@ function EvidenceSourceCard({
       </div>
 
       {/* Verbatim Quote */}
-      <div style={{
-        borderLeft: '3px solid #3B82F6',
+      <div
+        data-testid="evidence-span"
+        style={{
+          borderLeft: '3px solid #3B82F6',
         background: '#F8FAFC',
         padding: '8px 12px',
         borderRadius: '0 6px 6px 0',
@@ -2655,6 +2658,7 @@ export default function AgentChatPlayground({
 
                   {/* Top Textarea */}
                   <textarea
+                    data-testid="chat-input"
                     className="copilot-textarea"
                     rows={2}
                     value={inputPrompt}
@@ -2688,6 +2692,7 @@ export default function AgentChatPlayground({
 
                       <button
                         type="button"
+                        data-testid="chat-send"
                         className="copilot-send-btn"
                         disabled={(!inputPrompt.trim() && !attachedFile) || isSending}
                         onClick={() => handleSendMessage()}
@@ -2779,6 +2784,7 @@ export default function AgentChatPlayground({
                     </div>
                   ) : (
                     <div
+                      data-testid="assistant-message"
                       style={{
                         width: '100%',
                         maxWidth: '100%',
@@ -3360,7 +3366,9 @@ export default function AgentChatPlayground({
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                               {/* Header Badge */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{
+                                <span
+                                  data-testid="answer-status-badge"
+                                  style={{
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '5px',
@@ -3378,8 +3386,10 @@ export default function AgentChatPlayground({
                               </div>
 
                               {/* Plain-Language Abstention */}
-                              <div style={{
-                                fontSize: '0.96rem',
+                              <div
+                                data-testid="abstention-message"
+                                style={{
+                                  fontSize: '0.96rem',
                                 lineHeight: 1.6,
                                 color: '#1C1917',
                                 fontWeight: 450
@@ -3568,8 +3578,10 @@ export default function AgentChatPlayground({
                             {/* Header: Status Badge on left, Adaptive Depth Controls [Brief | Standard | Detailed] on right */}
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '2px' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{
-                                  display: 'inline-flex',
+                                <span
+                                  data-testid="answer-status-badge"
+                                  style={{
+                                    display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '5px',
                                   fontSize: '0.72rem',
@@ -4239,6 +4251,7 @@ export default function AgentChatPlayground({
                     e.target.style.height = 'auto';
                     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
                   }}
+                  data-testid="chat-input"
                   onKeyDown={e => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
@@ -4280,6 +4293,7 @@ export default function AgentChatPlayground({
 
                   <button
                     type="button"
+                    data-testid="chat-send"
                     onClick={() => {
                       if (!isSending) handleSendMessage();
                     }}
