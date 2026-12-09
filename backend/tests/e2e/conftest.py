@@ -12,6 +12,7 @@ Supports:
 from __future__ import annotations
 
 import asyncio
+import decimal
 import json
 import os
 import socket
@@ -318,6 +319,7 @@ def e2e_seeded_corpus() -> Generator[dict[str, Any], None, None]:
                     claim_b_id=ret_b.id,
                     conflict_type="incompatible_numeric_value",
                     severity="high",
+                    confidence=decimal.Decimal("0.9500"),
                     resolution_status=ConflictStatus.DETECTED,
                 )
             )
