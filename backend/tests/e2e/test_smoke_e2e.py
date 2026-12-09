@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
@@ -151,6 +152,8 @@ def test_e2e_genuine_conflict_renders_dispute_pathways(
     text_low = last_msg.text.lower()
     assert "path a" in text_low and "path b" in text_low
     assert "disagree" in text_low or "dispute" in text_low or "conflict" in text_low
+    # Both pathways must address the same post-cancellation retention question with incompatible durations
+    assert "30 days" in text_low and "90 days" in text_low
 
 
 def test_e2e_document_preview_and_parsed_download(
@@ -167,10 +170,13 @@ def test_e2e_document_preview_and_parsed_download(
     nav_btn.click()
 
     doc_title = e2e_seeded_corpus["doc_title"]
-    doc_item = WebDriverWait(driver, 20.0).until(
-        EC.element_to_be_clickable((By.XPATH, f"//*[contains(text(), '{doc_title}')]"))
-    )
-    doc_item.click()
+
+    def _click_doc(d: Any) -> bool:
+        el = d.find_element(By.XPATH, f"//*[contains(text(), '{doc_title}')]")
+        el.click()
+        return True
+
+    WebDriverWait(driver, 20.0, ignored_exceptions=(StaleElementReferenceException,)).until(_click_doc)
 
     preview = wait_for_testid(driver, "document-preview", timeout=25.0)
     assert "Billing and refunds" in preview.text or "credit for the Services" in preview.text
