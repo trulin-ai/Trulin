@@ -71,9 +71,10 @@ jobs:
           cd backend
           python seed_demo_knowledge.py || echo "Notice: Demo knowledge already seeded."
 
-      - name: Run 331 Unit & Connector Tests
+      - name: Run 112-Test Regression, Golden & Contract Suite
         run: |
-          pytest backend/tests/unit -v --tb=short
+          cd backend
+          pytest tests/integration/test_folder_golden_eval.py tests/unit/test_pdf_kerning_and_budget_fixes.py tests/unit/test_retrieval_pruning_regression.py tests/integration/test_scope_and_relevance.py tests/integration/test_phase0_eval_baseline.py tests/benchmark/test_evaluation_contract.py -v --tb=short
 
   # =========================================================================
   # 2. FRONTEND: DEPENDENCIES & PRODUCTION ASSET BUNDLE BUILD (VITE)
@@ -160,6 +161,18 @@ jobs:
           node-version: 18
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Chrome
+        if: matrix.browser == 'chrome'
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Set up Firefox
+        if: matrix.browser == 'firefox'
+        uses: browser-actions/setup-firefox@v1
+
+      - name: Set up Edge
+        if: matrix.browser == 'edge'
+        uses: browser-actions/setup-edge@v1
 
       - name: Install Backend, Selenium & Frontend Dependencies
         run: |

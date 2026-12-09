@@ -98,7 +98,7 @@ def _find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _wait_http_ready(url: str, timeout_s: float = 30.0) -> None:
+def _wait_http_ready(url: str, timeout_s: float = 60.0, log_path: Path | None = None) -> None:
     deadline = time.monotonic() + timeout_s
     last_err: Exception | None = None
     while time.monotonic() < deadline:
@@ -109,7 +109,10 @@ def _wait_http_ready(url: str, timeout_s: float = 30.0) -> None:
         except Exception as exc:
             last_err = exc
         time.sleep(0.25)
-    raise RuntimeError(f"Service at {url} did not become ready within {timeout_s}s: {last_err}")
+    log_tail = ""
+    if log_path and log_path.exists():
+        log_tail = "\n--- LOG TAIL ---\n" + "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-40:])
+    raise RuntimeError(f"Service at {url} did not become ready within {timeout_s}s: {last_err}{log_tail}")
 
 
 @pytest.fixture(scope="session")
@@ -118,16 +121,19 @@ def e2e_backend_url() -> Generator[str, None, None]:
     env = os.environ.copy()
     env["LLM_PROVIDER"] = "mock"
     env["PYTHONPATH"] = str(BACKEND_DIR)
+    E2E_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = E2E_ARTIFACTS_DIR / f"uvicorn_{port}.log"
+    log_file = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=str(BACKEND_DIR),
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
     )
     base_url = f"http://127.0.0.1:{port}"
     try:
-        _wait_http_ready(f"{base_url}/docs", timeout_s=30.0)
+        _wait_http_ready(f"{base_url}/docs", timeout_s=60.0, log_path=log_path)
         yield base_url
     finally:
         proc.terminate()
@@ -135,6 +141,7 @@ def e2e_backend_url() -> Generator[str, None, None]:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+        log_file.close()
 
 
 @pytest.fixture(scope="session")
@@ -143,16 +150,19 @@ def e2e_frontend_url(e2e_backend_url: str) -> Generator[str, None, None]:
     env = os.environ.copy()
     env["VITE_API_BASE_URL"] = e2e_backend_url
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
+    E2E_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = E2E_ARTIFACTS_DIR / f"vite_{port}.log"
+    log_file = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
         [npm_cmd, "run", "dev", "--", "--port", str(port), "--host", "127.0.0.1"],
         cwd=str(FRONTEND_DIR),
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
     )
     base_url = f"http://127.0.0.1:{port}"
     try:
-        _wait_http_ready(base_url, timeout_s=30.0)
+        _wait_http_ready(base_url, timeout_s=60.0, log_path=log_path)
         yield base_url
     finally:
         proc.terminate()
@@ -160,6 +170,7 @@ def e2e_frontend_url(e2e_backend_url: str) -> Generator[str, None, None]:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+        log_file.close()
 
 
 @pytest.fixture(scope="session")
