@@ -729,18 +729,32 @@ export default function DocumentReader({
                     <div className="trulin-dv-export-card" role="menu">
                       <div className="trulin-dv-export-section-label">DOCUMENT</div>
                       {fileHref && (
-                        <a
-                          href={fileHref}
-                          download={`${safeTitle}.pdf`}
-                          className="trulin-dv-export-row"
-                          onClick={() => setExportOpen(false)}
-                        >
-                          <Download size={15} className="trulin-dv-export-row-icon" />
-                          <div className="trulin-dv-export-row-copy">
-                            <span className="trulin-dv-export-row-title">Download Original PDF</span>
-                            <span className="trulin-dv-export-row-sub">Original uploaded document</span>
-                          </div>
-                        </a>
+                        <>
+                          <a
+                            href={fileHref}
+                            download={`${safeTitle}.pdf`}
+                            className="trulin-dv-export-row"
+                            onClick={() => setExportOpen(false)}
+                          >
+                            <Download size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Download Original PDF</span>
+                              <span className="trulin-dv-export-row-sub">Original uploaded document</span>
+                            </div>
+                          </a>
+                          <a
+                            href={`${fileHref}${fileHref.includes('?') ? '&' : '?'}parsed=true`}
+                            download={`${safeTitle}_parsed.pdf`}
+                            className="trulin-dv-export-row"
+                            onClick={() => setExportOpen(false)}
+                          >
+                            <FileText size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Download Parsed PDF</span>
+                              <span className="trulin-dv-export-row-sub">Structured parsed text as PDF</span>
+                            </div>
+                          </a>
+                        </>
                       )}
                       {content && (
                         <>

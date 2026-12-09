@@ -442,59 +442,98 @@ def _escape_pdf_text(text: str) -> str:
     return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def _clean_inline_markdown(text: str) -> str:
+    """Strip inline markdown syntax for clean plain-text PDF rendering."""
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text or "")
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    s = re.sub(r"\*([^*]+)\*", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    return s
+
+
 def _build_pdf_bytes_from_document(title: str, external_id: str | None, content: str) -> bytes:
-    """Builds a standards-compliant multi-page PDF 1.4 binary stream from the full original document content."""
-    raw_lines = (content or "").splitlines()
+    """Builds an A4 PDF 1.4 stream styled to match the Document Preview UI (top/bottom rules, footer, structured blocks)."""
+    raw_lines = (content or "").lstrip("\ufeff").splitlines()
     if not raw_lines:
         raw_lines = [title or "Enterprise Document"]
 
-    # Prepare wrapped lines with style metadata: (text, font_key, font_size, leading, indent)
-    styled_lines: list[tuple[str, str, int, int, int]] = []
-    styled_lines.append((title or "Document", "/F2", 15, 22, 0))
-    if external_id:
-        styled_lines.append((f"Source URI: {external_id}", "/F1", 9, 16, 0))
-    styled_lines.append(("", "/F1", 10, 10, 0))
+    # Check if content already starts with an H1 matching title (avoid duplicate title)
+    first_non_empty = next((l.strip() for l in raw_lines if l.strip()), "")
+    has_leading_h1 = first_non_empty.startswith("# ")
+
+    # Styled tokens: (text, font_key, font_size, leading, indent, is_page_break)
+    styled_lines: list[tuple[str, str, int, int, int, bool]] = []
+    if not has_leading_h1:
+        doc_title = title or "Document"
+        for w in textwrap.wrap(doc_title, width=62) or [doc_title]:
+            styled_lines.append((w, "/F2", 14, 20, 0, False))
+        styled_lines.append(("", "/F1", 9, 8, 0, False))
 
     for line in raw_lines:
         stripped = line.strip()
         if not stripped:
-            styled_lines.append(("", "/F1", 10, 10, 0))
+            styled_lines.append(("", "/F1", 9, 7, 0, False))
+            continue
+        if re.match(r"^##\s*page\s+\d+\s*$", stripped, re.IGNORECASE):
+            # Explicit page break (skip if right at the very top after title)
+            if len(styled_lines) > 3:
+                styled_lines.append(("", "/F1", 9, 0, 0, True))
+            continue
+        if re.match(r"^(-{3,}|\*{3,}|_{3,})$", stripped):
+            styled_lines.append(("", "/F1", 9, 10, 0, False))
             continue
         if stripped.startswith("# "):
-            heading = stripped[2:].strip()
-            for w in textwrap.wrap(heading, width=68) or [heading]:
-                styled_lines.append((w, "/F2", 13, 19, 0))
+            heading = _clean_inline_markdown(stripped[2:].strip())
+            for w in textwrap.wrap(heading, width=62) or [heading]:
+                styled_lines.append((w, "/F2", 14, 20, 0, False))
+            styled_lines.append(("", "/F1", 9, 6, 0, False))
         elif stripped.startswith("## "):
-            heading = stripped[3:].strip()
-            for w in textwrap.wrap(heading, width=74) or [heading]:
-                styled_lines.append((w, "/F2", 11, 17, 0))
+            heading = _clean_inline_markdown(stripped[3:].strip())
+            styled_lines.append(("", "/F1", 9, 4, 0, False))
+            for w in textwrap.wrap(heading, width=72) or [heading]:
+                styled_lines.append((w, "/F2", 11, 16, 0, False))
         elif stripped.startswith("### "):
-            heading = stripped[4:].strip()
+            heading = _clean_inline_markdown(stripped[4:].strip())
             for w in textwrap.wrap(heading, width=78) or [heading]:
-                styled_lines.append((w, "/F2", 10, 15, 0))
+                styled_lines.append((w, "/F2", 10, 15, 0, False))
+        elif stripped.startswith(">"):
+            q_text = _clean_inline_markdown(stripped.lstrip(">").strip())
+            for w in textwrap.wrap(q_text, width=82) or [q_text]:
+                styled_lines.append((w, "/F1", 9, 14, 14, False))
+        elif stripped.startswith("|") and stripped.endswith("|"):
+            if re.match(r"^\|[\s:\-\|]+\|$", stripped):
+                continue
+            cells = [_clean_inline_markdown(c.strip()) for c in stripped.strip("|").split("|")]
+            row_txt = "  |  ".join(cells)
+            for w in textwrap.wrap(row_txt, width=90) or [row_txt]:
+                styled_lines.append((w, "/F1", 9, 13, 4, False))
         else:
-            clean_line = stripped.replace("**", "")
-            is_bullet = clean_line.startswith(("- ", "* "))
-            wrap_width = 84 if not is_bullet else 80
+            clean_line = _clean_inline_markdown(stripped)
+            is_bullet = bool(re.match(r"^(?:[-*+]|\d+\.)\s+", clean_line))
+            wrap_width = 86 if is_bullet else 92
             wrapped = textwrap.wrap(clean_line, width=wrap_width) or [clean_line]
-            for idx, w in enumerate(wrapped):
-                indent = 12 if (is_bullet and idx > 0) else (4 if is_bullet else 0)
-                styled_lines.append((w, "/F1", 10, 14, indent))
+            for idx_w, w in enumerate(wrapped):
+                indent = 16 if (is_bullet and idx_w > 0) else (8 if is_bullet else 0)
+                styled_lines.append((w, "/F1", 9.5, 14, indent, False))
 
-    # Paginate into US Letter (612 x 792 pt), top=740, bottom=55
+    # Paginate into A4 (595 x 842 pt): top rule y=806, body y=782..70, bottom rule y=52, footer y=34
     pages_streams: list[str] = []
     idx = 0
     total_lines = len(styled_lines)
     while idx < total_lines:
-        y = 742
-        ops = ["BT"]
-        # Top header rule
-        while idx < total_lines and y >= 60:
-            txt, font_key, fsize, leading, indent = styled_lines[idx]
+        y = 782
+        ops = ["0.059 0.090 0.165 rg", "BT"]  # #0F172A body/heading ink
+        while idx < total_lines and y >= 70:
+            txt, font_key, fsize, leading, indent, is_break = styled_lines[idx]
             idx += 1
+            if is_break:
+                # Only break if current page already has visible content
+                if y < 775:
+                    break
+                continue
             if txt:
                 esc = _escape_pdf_text(txt)
-                x = 50 + indent
+                x = 44 + indent
                 ops.append(f"{font_key} {fsize} Tf")
                 ops.append(f"1 0 0 1 {x} {y} Tm ({esc}) Tj")
             y -= leading
@@ -502,7 +541,7 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
         pages_streams.append("\n".join(ops))
 
     if not pages_streams:
-        pages_streams = ["BT /F2 14 Tf 1 0 0 1 50 730 Tm (Document) Tj ET"]
+        pages_streams = ["0.059 0.090 0.165 rg\nBT /F2 14 Tf 1 0 0 1 44 782 Tm (Document) Tj ET"]
 
     # Assemble PDF objects:
     # 1: Catalog, 2: Pages, 3: Font Regular (/F1), 4: Font Bold (/F2)
@@ -515,19 +554,28 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
     objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
     objects[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
 
+    footer_title = _escape_pdf_text(f"\xa9 {title or 'Document'}")
     for i, stream_text in enumerate(pages_streams):
         page_obj_id = 5 + 2 * i
         content_obj_id = 6 + 2 * i
-        # Add page number footer
-        footer = f"\nBT /F1 8 Tf 1 0 0 1 280 32 Tm (Page {i + 1} of {num_pages}) Tj ET"
-        full_stream = (stream_text + footer).encode("latin-1", errors="replace")
+        page_label = f"Page {i + 1} of {num_pages}"
+        page_x = max(430, 551 - int(len(page_label) * 4.3))
+        decorations = (
+            # Top & bottom horizontal rules (#D4B996 -> 0.831 0.725 0.588)
+            "\nq 0.831 0.725 0.588 RG 1.2 w 44 806 m 551 806 l S 44 52 m 551 52 l S Q\n"
+            # Footer text (#64748B -> 0.392 0.455 0.545)
+            f"0.392 0.455 0.545 rg\n"
+            f"BT /F1 8.5 Tf 1 0 0 1 44 34 Tm ({footer_title}) Tj ET\n"
+            f"BT /F1 8.5 Tf 1 0 0 1 {page_x} 34 Tm ({_escape_pdf_text(page_label)}) Tj ET"
+        )
+        full_stream = (stream_text + decorations).encode("latin-1", errors="replace")
         objects[content_obj_id] = (
             f"<< /Length {len(full_stream)} >>\nstream\n".encode("ascii")
             + full_stream
             + b"\nendstream"
         )
         objects[page_obj_id] = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
             f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
             f"/Contents {content_obj_id} 0 R >>"
         ).encode("ascii")
@@ -1307,35 +1355,37 @@ async def get_document(
 @router.get("/{document_id}/file")
 async def get_document_original_file(
     document_id: uuid.UUID,
+    parsed: bool = Query(False, description="When true, render structured parsed text as a downloadable PDF"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Serves the original uploaded PDF file directly (or renders the full uploaded document content as an inline PDF stream)."""
+    """Serves the original uploaded PDF file directly, or renders the structured parsed text as a PDF when parsed=true."""
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    # 1. If the exact uploaded PDF binary exists on disk, serve it directly
-    pdf_path = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
-    if pdf_path.exists():
-        safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
-        return Response(
-            content=pdf_path.read_bytes(),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
-        )
+    if not parsed:
+        # 1. If the exact uploaded PDF binary exists on disk, serve it directly
+        pdf_path = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+        if pdf_path.exists():
+            safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
+            return Response(
+                content=pdf_path.read_bytes(),
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
+            )
 
-    doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
-    if doc_dir.exists():
-        for child in doc_dir.iterdir():
-            if child.is_file() and child.suffix.lower() == ".pdf":
-                return Response(
-                    content=child.read_bytes(),
-                    media_type="application/pdf",
-                    headers={"Content-Disposition": f'inline; filename="{child.name}"'},
-                )
+        doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+        if doc_dir.exists():
+            for child in doc_dir.iterdir():
+                if child.is_file() and child.suffix.lower() == ".pdf":
+                    return Response(
+                        content=child.read_bytes(),
+                        media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{child.name}"'},
+                    )
 
-    # 2. Otherwise render the complete original document text (from document.content_uri) as an inline PDF
+    # 2. Render the complete parsed document text (from document.content_uri) as a PDF
     full_content = document.content_uri or ""
     if not full_content and document.versions:
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
@@ -1346,11 +1396,17 @@ async def get_document_original_file(
         external_id=document.external_id,
         content=full_content,
     )
-    safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
+    base_name = (document.title or "document").replace('"', "")
+    if parsed:
+        safe_filename = f"{base_name}_parsed.pdf"
+        disposition = f'attachment; filename="{safe_filename}"'
+    else:
+        safe_filename = f"{base_name}.pdf"
+        disposition = f'inline; filename="{safe_filename}"'
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
+        headers={"Content-Disposition": disposition},
     )
 
 
