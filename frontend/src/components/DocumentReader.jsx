@@ -22,8 +22,8 @@ import {
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
-const BASE_PAGE_WIDTH = 740;
-const BASE_PAGE_HEIGHT = 1046; // Fixed A4 page sheet proportions (1 : 1.4135)
+const BASE_PAGE_WIDTH = 680;
+const BASE_PAGE_HEIGHT = 961; // Fixed A4 page sheet proportions (1 : 1.4135)
 const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200];
 
 function parseBlocks(rawText, joinWrappedLines = false) {
@@ -169,38 +169,6 @@ function paginateBlocks(blocks) {
   return pages;
 }
 
-function buildOutline(pages, docTitle) {
-  const items = [];
-  pages.forEach((pageBlocks, pageIdx) => {
-    const pageNum = pageIdx + 1;
-    pageBlocks.forEach((blk, blkIdx) => {
-      if (blk.type === 'heading') {
-        items.push({
-          id: `h-${pageNum}-${blkIdx}`,
-          text: blk.text,
-          level: blk.level,
-          pageNum,
-        });
-      }
-    });
-  });
-  if (items.length === 0 && pages.length > 0) {
-    pages.forEach((pageBlocks, pageIdx) => {
-      const firstPara = pageBlocks.find((b) => b.type === 'paragraph' || b.type === 'list');
-      const snippet = firstPara?.text
-        ? firstPara.text.slice(0, 42) + (firstPara.text.length > 42 ? '…' : '')
-        : `${docTitle || 'Section'} — Page ${pageIdx + 1}`;
-      items.push({
-        id: `p-${pageIdx + 1}`,
-        text: `Page ${pageIdx + 1}: ${snippet}`,
-        level: 2,
-        pageNum: pageIdx + 1,
-      });
-    });
-  }
-  return items;
-}
-
 function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -289,7 +257,8 @@ export default function DocumentReader({
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState('thumbnails'); // 'thumbnails' | 'outline'
+  const [sidebarWidth, setSidebarWidth] = useState(132);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
 
   // Find bar state
@@ -305,7 +274,6 @@ export default function DocumentReader({
   const pageRefs = useRef([]);
 
   const pages = useMemo(() => paginateBlocks(parseBlocks(content, joinWrappedLines)), [content, joinWrappedLines]);
-  const outlineItems = useMemo(() => buildOutline(pages, title), [pages, title]);
   const scale = zoomMode === 'fit' ? fitScale : zoomMode / 100;
   const safeTitle = (title || 'document').replace(/[^a-zA-Z0-9._-]+/g, '_');
 
@@ -462,10 +430,33 @@ export default function DocumentReader({
 
   const displayPct = Math.round(scale * 100);
   const hasClaims = Array.isArray(claims) && claims.length > 0;
-  const activeOutlineId = useMemo(() => {
-    const onPage = outlineItems.filter((item) => item.pageNum <= activePage);
-    return onPage.length > 0 ? onPage[onPage.length - 1].id : outlineItems[0]?.id;
-  }, [outlineItems, activePage]);
+
+  const startSidebarResize = useCallback((e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setIsResizingSidebar(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMouseMove = (moveEvent) => {
+      const nextWidth = Math.min(280, Math.max(96, startWidth + (moveEvent.clientX - startX)));
+      setSidebarWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      setIsResizingSidebar(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [sidebarWidth]);
 
   return (
     <div className="trulin-doc-reader">
@@ -508,29 +499,23 @@ export default function DocumentReader({
       {/* Main Workspace: Left Sidebar (Thumbnails | Outline) + Canvas with Floating Pill Toolbar */}
       <div className="trulin-dv-body">
         {!loading && pages.length > 0 && sidebarOpen && (
-          <aside className="trulin-dv-sidebar" aria-label="Document navigation">
-            <div className="trulin-dv-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sidebarTab === 'thumbnails'}
-                className={`trulin-dv-tab ${sidebarTab === 'thumbnails' ? 'is-active' : ''}`}
-                onClick={() => setSidebarTab('thumbnails')}
-              >
-                Thumbnails
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sidebarTab === 'outline'}
-                className={`trulin-dv-tab ${sidebarTab === 'outline' ? 'is-active' : ''}`}
-                onClick={() => setSidebarTab('outline')}
-              >
-                Outline
-              </button>
-            </div>
+          <>
+            <aside
+              className="trulin-dv-sidebar"
+              aria-label="Document navigation"
+              style={{ width: `${sidebarWidth}px` }}
+            >
+              <div className="trulin-dv-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  className="trulin-dv-tab is-active"
+                >
+                  Thumbnails
+                </button>
+              </div>
 
-            {sidebarTab === 'thumbnails' ? (
               <div className="trulin-dv-rail" aria-label="Page thumbnails">
                 {pages.map((pageBlocks, idx) => {
                   const pNum = idx + 1;
@@ -561,35 +546,16 @@ export default function DocumentReader({
                   );
                 })}
               </div>
-            ) : (
-              <div className="trulin-dv-outline" aria-label="Document outline">
-                <div className="trulin-dv-outline-header">
-                  <div className="trulin-dv-outline-title">{title || 'Document Outline'}</div>
-                  <div className="trulin-dv-outline-sub">Section headings &amp; subheadings</div>
-                </div>
-                <div className="trulin-dv-outline-list">
-                  {outlineItems.map((item) => {
-                    const isSelected = activeOutlineId === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`trulin-dv-outline-item level-${item.level} ${isSelected ? 'is-active' : ''}`}
-                        onClick={() => jumpToPage(item.pageNum)}
-                        title={`Jump to page ${item.pageNum}`}
-                      >
-                        <span className="trulin-dv-outline-text">
-                          {item.level >= 2 && <span className="trulin-dv-outline-dot">•</span>}
-                          <span>{item.text}</span>
-                        </span>
-                        <span className="trulin-dv-outline-page">{item.pageNum}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </aside>
+            </aside>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize thumbnails sidebar"
+              title="Drag to resize thumbnails"
+              className={`trulin-dv-resizer ${isResizingSidebar ? 'is-resizing' : ''}`}
+              onMouseDown={startSidebarResize}
+            />
+          </>
         )}
 
         <div className="trulin-dv-stage">
