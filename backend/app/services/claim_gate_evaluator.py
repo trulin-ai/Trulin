@@ -550,7 +550,8 @@ class ClaimGateEvaluator:
                 r"\b(?:approval|approved by|manager approval|tier \d+|lead approval|director approval|"
                 r"required|requires|requirement|eligible|eligibility|not eligible|valid|validity|"
                 r"condition|subject to|applies to|minimum|maximum|limit|limited to|threshold|"
-                r"fee|fees|deposit|non-refundable|non-returnable|deadline|within \d+|per \d+|per customer)\b",
+                r"fee|fees|deposit|non-refundable|non-returnable|deadline|within \d+|per \d+|per customer|"
+                r"liable|liability|prohibited\s+by\s+law|unless\s+specifically\s+prohibited)\b",
                 text_lower,
             )
             or any(k in subj_lower for k in ("approval", "threshold", "returns without", "refund approval", "tier", "return window", "refund speed", "return shipping", "restocking fee", "processing", "warranty", "shipping"))

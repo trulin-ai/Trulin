@@ -210,3 +210,11 @@ class PolicyAnswerContract(BaseModel):
     limitations: List[str] = Field(default_factory=list)
     unanswered_parts: List[str] = Field(default_factory=list)
     wording_metadata: Optional[Dict[str, Any]] = None
+
+    # Conversational Copilot UX Fields (Additive)
+    direct_answer: Optional[str] = None
+    explanation: Optional[str] = None
+    consequences: List[str] = Field(default_factory=list)
+    confidence: Optional[float] = None
+    answer_status: Optional[str] = None
+    suggested_follow_ups: List[str] = Field(default_factory=list)

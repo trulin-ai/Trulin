@@ -30,7 +30,8 @@ class ClaimQualityGate:
         r"expire|expires|expired|terminate|terminates|terminated|notify|notifies|notified|"
         r"comply|complies|complied|report|reports|reported|use|uses|used|ensure|ensures|ensured|"
         r"maintain|maintains|maintained|operate|operates|operated|support|supports|supported|"
-        r"manage|manages|managed|describe|describes|described|include|includes|included)\b",
+        r"manage|manages|managed|describe|describes|described|include|includes|included|"
+        r"remain|remains|remained)\b",
         re.IGNORECASE,
     )
 
