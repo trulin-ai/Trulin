@@ -1,13 +1,15 @@
-"""Selenium E2E smoke tests for Trulin Copilot & Document Reader.
+"""Selenium E2E smoke & failure-state tests for Trulin Copilot & Document Reader.
 
-Covers the 6 approved smoke flows against an isolated test organization and
-MockLLMProvider:
+Covers 9 read-only flows against an isolated test organization and MockLLMProvider:
 1. Greeting ("Hi") returns a friendly reply with 0 citation cards.
 2. Verified Q&A shows an answer, status badge, and >= 1 citation card.
 3. Clicking a citation opens/highlights the evidence span.
 4. Unsupported question shows the abstention state with 0 citations.
 5. Quoted copy-pasted question with trailing `",` is treated as a clean question.
 6. Seeded document opens in preview and the parsed download works.
+7. Candidate-only claim stays excluded (NO VERIFIED RULE FOUND, 0 citations).
+8. Approval-authority query without approver evidence abstains cleanly.
+9. Genuine same-scope conflict renders dispute pathways (Path A / Path B).
 """
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
@@ -27,20 +28,22 @@ from tests.e2e.conftest import send_chat_prompt, wait_for_testid
 pytestmark = pytest.mark.e2e
 
 
-def _open_copilot(driver: webdriver.Chrome, frontend_url: str) -> None:
-    driver.get(frontend_url)
-    nav_btn = WebDriverWait(driver, 25.0).until(
-        EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="AI Copilot"]'))
-    )
-    nav_btn.click()
-    wait_for_testid(driver, "chat-input", timeout=20.0)
+def _ensure_copilot_open(driver: Any, frontend_url: str) -> None:
+    if not driver.find_elements(By.CSS_SELECTOR, '[data-testid="chat-input"]'):
+        if not driver.find_elements(By.CSS_SELECTOR, 'button[title="AI Copilot"]'):
+            driver.get(frontend_url)
+        nav_btn = WebDriverWait(driver, 25.0).until(
+            EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="AI Copilot"]'))
+        )
+        nav_btn.click()
+        wait_for_testid(driver, "chat-input", timeout=20.0)
 
 
 def test_e2e_greeting_returns_reply_with_zero_citations(
-    driver: webdriver.Chrome,
+    driver: Any,
     e2e_frontend_url: str,
 ) -> None:
-    _open_copilot(driver, e2e_frontend_url)
+    _ensure_copilot_open(driver, e2e_frontend_url)
     send_chat_prompt(driver, "Hi")
 
     last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
@@ -49,10 +52,10 @@ def test_e2e_greeting_returns_reply_with_zero_citations(
 
 
 def test_e2e_verified_qa_renders_answer_badge_and_citation_card(
-    driver: webdriver.Chrome,
+    driver: Any,
     e2e_frontend_url: str,
 ) -> None:
-    _open_copilot(driver, e2e_frontend_url)
+    _ensure_copilot_open(driver, e2e_frontend_url)
     send_chat_prompt(driver, "What refund rules apply to Google Cloud billing inaccuracies?")
 
     last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
@@ -65,11 +68,11 @@ def test_e2e_verified_qa_renders_answer_badge_and_citation_card(
 
 
 def test_e2e_clicking_citation_shows_evidence_span(
-    driver: webdriver.Chrome,
+    driver: Any,
     e2e_frontend_url: str,
     e2e_seeded_corpus: dict[str, Any],
 ) -> None:
-    _open_copilot(driver, e2e_frontend_url)
+    _ensure_copilot_open(driver, e2e_frontend_url)
     send_chat_prompt(driver, "What refund rules apply to Google Cloud billing inaccuracies?")
 
     last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
@@ -81,10 +84,10 @@ def test_e2e_clicking_citation_shows_evidence_span(
 
 
 def test_e2e_unsupported_question_shows_abstention_with_zero_citations(
-    driver: webdriver.Chrome,
+    driver: Any,
     e2e_frontend_url: str,
 ) -> None:
-    _open_copilot(driver, e2e_frontend_url)
+    _ensure_copilot_open(driver, e2e_frontend_url)
     send_chat_prompt(driver, "What is Google Cloud's uptime SLA percentage guarantee for 2027?")
 
     last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
@@ -96,10 +99,10 @@ def test_e2e_unsupported_question_shows_abstention_with_zero_citations(
 
 
 def test_e2e_quoted_json_question_is_treated_as_clean_question(
-    driver: webdriver.Chrome,
+    driver: Any,
     e2e_frontend_url: str,
 ) -> None:
-    _open_copilot(driver, e2e_frontend_url)
+    _ensure_copilot_open(driver, e2e_frontend_url)
     send_chat_prompt(driver, '"What refund rules apply to Google Cloud billing inaccuracies?",')
 
     last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
@@ -110,13 +113,54 @@ def test_e2e_quoted_json_question_is_treated_as_clean_question(
     assert len(cards) >= 1
 
 
+def test_e2e_candidate_only_claim_shows_no_verified_rule_found(
+    driver: Any,
+    e2e_frontend_url: str,
+) -> None:
+    _ensure_copilot_open(driver, e2e_frontend_url)
+    send_chat_prompt(driver, "What license does Google grant Customer to use Google Maps Core Services?")
+
+    last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
+    badge = last_msg.find_element(By.CSS_SELECTOR, '[data-testid="answer-status-badge"]')
+    assert "NO VERIFIED RULE FOUND" in badge.text
+    assert last_msg.find_elements(By.CSS_SELECTOR, '[data-testid="citation-source-card"]') == []
+
+
+def test_e2e_approval_authority_abstains_without_approver_evidence(
+    driver: Any,
+    e2e_frontend_url: str,
+) -> None:
+    _ensure_copilot_open(driver, e2e_frontend_url)
+    send_chat_prompt(driver, "Who is responsible or authorized to approve this?")
+
+    last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
+    badge = last_msg.find_element(By.CSS_SELECTOR, '[data-testid="answer-status-badge"]')
+    assert "SUPPORTED BY VERIFIED RULES" not in badge.text
+    assert ("NO VERIFIED RULE FOUND" in badge.text) or ("MISSING APPROVAL AUTHORITY" in badge.text)
+    assert last_msg.find_elements(By.CSS_SELECTOR, '[data-testid="citation-source-card"]') == []
+
+
+def test_e2e_genuine_conflict_renders_dispute_pathways(
+    driver: Any,
+    e2e_frontend_url: str,
+) -> None:
+    _ensure_copilot_open(driver, e2e_frontend_url)
+    send_chat_prompt(driver, "How long is Customer Data retained after account cancellation?")
+
+    last_msg = driver.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')[-1]
+    text_low = last_msg.text.lower()
+    assert "path a" in text_low and "path b" in text_low
+    assert "disagree" in text_low or "dispute" in text_low or "conflict" in text_low
+
+
 def test_e2e_document_preview_and_parsed_download(
-    driver: webdriver.Chrome,
+    driver: Any,
     e2e_frontend_url: str,
     e2e_seeded_corpus: dict[str, Any],
     download_dir: Path,
 ) -> None:
-    driver.get(e2e_frontend_url)
+    if not driver.find_elements(By.CSS_SELECTOR, 'button[title="Document Explorer"]'):
+        driver.get(e2e_frontend_url)
     nav_btn = WebDriverWait(driver, 25.0).until(
         EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="Document Explorer"]'))
     )
@@ -143,7 +187,7 @@ def test_e2e_document_preview_and_parsed_download(
     assert "parsed=true" in href
     dl_link.click()
 
-    def _downloaded(_d: webdriver.Chrome) -> bool:
+    def _downloaded(_d: Any) -> bool:
         files = [p for p in download_dir.iterdir() if not p.name.endswith(".crdownload")]
         return len(files) >= 1 and files[0].stat().st_size > 0
 

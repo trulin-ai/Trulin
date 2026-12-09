@@ -1,14 +1,18 @@
 """Selenium E2E test harness fixtures.
 
-Starts isolated backend (with LLM_PROVIDER=mock) and frontend (Vite) processes,
-seeds a dedicated test Organization/User/Document/Verified-Claim in PostgreSQL,
-configures headless Chrome via Selenium Manager, captures screenshot + page source
-on failure, and cleans up all seeded data on teardown.
+Supports:
+- Session-scoped isolated FastAPI backend (LLM_PROVIDER=mock) and Vite frontend
+- Session-scoped WebDriver reuse for fast execution (< 60s for smoke suite)
+- Cross-browser parameterization: Chrome, Firefox, Edge (--browser / E2E_BROWSERS)
+- Remote WebDriver / BrowserStack switching via environment variables only
+- Failure screenshots + HTML snapshots saved to backend/tests/e2e/artifacts/
+- Isolated test Organization/User/Corpus with full cascade cleanup
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import socket
 import subprocess
@@ -21,16 +25,21 @@ from typing import Any, Generator
 
 import pytest
 from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
+from selenium.common.exceptions import StaleElementReferenceException
+from selenium.webdriver.chrome.options import Options as ChromeOptions
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.edge.options import Options as EdgeOptions
+from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from sqlalchemy import delete
 
 from app.core.security import create_access_token, get_password_hash
 from app.db.database import AsyncSessionLocal
-from app.db.enums import ClaimStatus, RecordStatus, UserRole
+from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus, UserRole
 from app.db.models.claim import Claim
+from app.db.models.claim_conflict import ClaimConflict
 from app.db.models.claim_evidence import ClaimEvidence
 from app.db.models.claim_trust_score import ClaimTrustScore
 from app.db.models.data_source import DataSource
@@ -44,6 +53,7 @@ from app.llm.mock_provider import MockLLMProvider
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_DIR = REPO_ROOT / "backend"
 FRONTEND_DIR = REPO_ROOT / "frontend"
+E2E_ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -51,8 +61,28 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--headed",
         action="store_true",
         default=False,
-        help="Run Selenium Chrome browser in headed (visible) mode.",
+        help="Run Selenium browser in headed (visible) mode.",
     )
+    parser.addoption(
+        "--browser",
+        action="store",
+        default=None,
+        help="Comma-separated browsers to run: chrome, firefox, edge, or 'all'.",
+    )
+
+
+def _resolve_browsers(config: pytest.Config) -> list[str]:
+    raw = config.getoption("--browser") or os.getenv("E2E_BROWSERS") or "chrome"
+    raw = raw.strip().lower()
+    if raw == "all":
+        return ["chrome", "firefox", "edge"]
+    return [b.strip() for b in raw.split(",") if b.strip() in ("chrome", "firefox", "edge")] or ["chrome"]
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    if "browser_name" in metafunc.fixturenames:
+        browsers = _resolve_browsers(metafunc.config)
+        metafunc.parametrize("browser_name", browsers, scope="session")
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
@@ -165,67 +195,119 @@ def e2e_seeded_corpus() -> Generator[dict[str, Any], None, None]:
             session.add(ds)
             await session.flush()
 
+            async def _seed_doc_and_claim(
+                title: str,
+                section: str,
+                subject: str,
+                predicate: str,
+                text: str,
+                status: ClaimStatus,
+            ) -> tuple[Document, Claim]:
+                doc = Document(
+                    organization_id=org.id,
+                    source_id=ds.id,
+                    title=title,
+                    document_type="policy",
+                    content_uri=f"# {section}\n\n{text}\n",
+                    content_hash=f"e2e-doc-{uuid.uuid4().hex[:10]}",
+                    status=RecordStatus.ACTIVE,
+                )
+                session.add(doc)
+                await session.flush()
+                ver = DocumentVersion(
+                    document_id=doc.id,
+                    version_number=1,
+                    is_current=True,
+                    content_uri=f"# {section}\n\n{text}\n",
+                    content_hash=f"e2e-ver-{uuid.uuid4().hex[:10]}",
+                )
+                session.add(ver)
+                await session.flush()
+                emb = await provider.get_embedding(f"{text} {subject} {predicate} {section}")
+                clm = Claim(
+                    organization_id=org.id,
+                    document_version_id=ver.id,
+                    claim_text=text,
+                    subject=subject,
+                    predicate=predicate,
+                    object=text,
+                    claim_type="policy",
+                    status=status,
+                    embedding=emb,
+                    embedding_model="mock-v2",
+                    embedding_dim=len(emb),
+                )
+                session.add(clm)
+                await session.flush()
+                session.add(
+                    ClaimEvidence(
+                        claim_id=clm.id,
+                        document_id=doc.id,
+                        evidence_type="verbatim_quote",
+                        page_number=1,
+                        section=section,
+                        text_span=text,
+                    )
+                )
+                session.add(
+                    ClaimTrustScore(
+                        claim_id=clm.id,
+                        source_score=0.95,
+                        freshness_score=0.95,
+                        evidence_score=0.95,
+                        consistency_score=0.95,
+                        authority_score=0.95,
+                        overall_score=0.95,
+                    )
+                )
+                return doc, clm
+
+            # 1. Verified GCP billing refund rule (used by verified Q&A, citation click, quoted input, preview/download)
             doc_title = "Google Cloud Platform Terms Of Service"
             claim_text = "Refunds given by Google for billing inaccuracies will only be in the form of credit for the Services."
-            doc_content = f"# Billing and refunds\n\n{claim_text}\n"
-            doc = Document(
-                organization_id=org.id,
-                source_id=ds.id,
+            doc_gcp, _ = await _seed_doc_and_claim(
                 title=doc_title,
-                document_type="policy",
-                content_uri=doc_content,
-                content_hash=f"e2e-doc-{uid}",
-                status=RecordStatus.ACTIVE,
-            )
-            session.add(doc)
-            await session.flush()
-
-            ver = DocumentVersion(
-                document_id=doc.id,
-                version_number=1,
-                is_current=True,
-                content_uri=doc_content,
-                content_hash=f"e2e-ver-{uid}",
-            )
-            session.add(ver)
-            await session.flush()
-
-            emb = await provider.get_embedding(f"{claim_text} Google will_issue_refunds_solely_as_service_credits Billing and refunds")
-            claim = Claim(
-                organization_id=org.id,
-                document_version_id=ver.id,
-                claim_text=claim_text,
+                section="Billing and refunds",
                 subject="Google",
                 predicate="will_issue_refunds_solely_as_service_credits",
-                object=claim_text,
-                claim_type="policy",
+                text=claim_text,
                 status=ClaimStatus.VERIFIED,
-                embedding=emb,
-                embedding_model="mock-v2",
-                embedding_dim=len(emb),
             )
-            session.add(claim)
-            await session.flush()
 
-            session.add(
-                ClaimEvidence(
-                    claim_id=claim.id,
-                    document_id=doc.id,
-                    evidence_type="verbatim_quote",
-                    page_number=1,
-                    section="Billing and refunds",
-                    text_span=claim_text,
-                )
+            # 2. Candidate-only Maps license rule (must remain excluded -> NO VERIFIED RULE FOUND)
+            await _seed_doc_and_claim(
+                title="Google Maps Platform Terms Of Service",
+                section="License",
+                subject="Google",
+                predicate="grants",
+                text="Google grants to Customer a non-exclusive, non-transferable license to use Google Maps Core Services.",
+                status=ClaimStatus.CANDIDATE,
+            )
+
+            # 3. Genuine same-scope retention conflict pair (for dispute rendering test)
+            _, ret_a = await _seed_doc_and_claim(
+                title="Enterprise Data Retention Standard",
+                section="Post-Cancellation Retention",
+                subject="Customer Data",
+                predicate="is_retained_for_duration",
+                text="Customer Data is retained for 30 days after account cancellation before permanent deletion.",
+                status=ClaimStatus.VERIFIED,
+            )
+            _, ret_b = await _seed_doc_and_claim(
+                title="Cloud Archive Addendum",
+                section="Post-Cancellation Retention",
+                subject="Customer Data",
+                predicate="is_retained_for_duration",
+                text="Customer Data is retained for 90 days after account cancellation before permanent deletion.",
+                status=ClaimStatus.VERIFIED,
             )
             session.add(
-                ClaimTrustScore(
-                    claim_id=claim.id,
-                    source_score=0.95,
-                    freshness_score=0.95,
-                    evidence_score=0.95,
-                    consistency_score=0.95,
-                    authority_score=0.95,
-                    overall_score=0.95,
+                ClaimConflict(
+                    claim_a_id=ret_a.id,
+                    claim_b_id=ret_b.id,
+                    conflict_type="incompatible_numeric_value",
+                    severity="high",
+                    resolution_status=ConflictStatus.DETECTED,
                 )
             )
             await session.commit()
@@ -245,7 +327,7 @@ def e2e_seeded_corpus() -> Generator[dict[str, Any], None, None]:
             state["user_email"] = user.email
             state["user_name"] = user.name
             state["user_role"] = user.role.value
-            state["doc_id"] = str(doc.id)
+            state["doc_id"] = str(doc_gcp.id)
             state["doc_title"] = doc_title
             state["claim_text"] = claim_text
             state["token"] = token
@@ -264,28 +346,45 @@ def e2e_seeded_corpus() -> Generator[dict[str, Any], None, None]:
         asyncio.run(_cleanup())
 
 
-@pytest.fixture
-def download_dir(tmp_path: Path) -> Path:
-    d = tmp_path / "downloads"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+@pytest.fixture(scope="session")
+def download_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("e2e_downloads")
 
 
-@pytest.fixture
-def driver(
-    request: pytest.FixtureRequest,
-    tmp_path: Path,
-    download_dir: Path,
-    e2e_frontend_url: str,
-    e2e_seeded_corpus: dict[str, Any],
-) -> Generator[webdriver.Chrome, None, None]:
-    options = Options()
-    if not request.config.getoption("--headed"):
-        options.add_argument("--headless=new")
-    options.add_argument("--window-size=1440,960")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_experimental_option(
+def _build_browser_options(browser_name: str, headed: bool, download_dir: Path):
+    if browser_name == "firefox":
+        opts = FirefoxOptions()
+        if not headed:
+            opts.add_argument("-headless")
+        opts.set_preference("browser.download.folderList", 2)
+        opts.set_preference("browser.download.dir", str(download_dir))
+        opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "application/pdf")
+        return opts
+
+    if browser_name == "edge":
+        opts = EdgeOptions()
+        if not headed:
+            opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1440,960")
+        opts.add_argument("--no-sandbox")
+        opts.add_argument("--disable-dev-shm-usage")
+        opts.add_experimental_option(
+            "prefs",
+            {
+                "download.default_directory": str(download_dir),
+                "download.prompt_for_download": False,
+                "download.directory_upgrade": True,
+            },
+        )
+        return opts
+
+    opts = ChromeOptions()
+    if not headed:
+        opts.add_argument("--headless=new")
+    opts.add_argument("--window-size=1440,960")
+    opts.add_argument("--no-sandbox")
+    opts.add_argument("--disable-dev-shm-usage")
+    opts.add_experimental_option(
         "prefs",
         {
             "download.default_directory": str(download_dir),
@@ -293,12 +392,50 @@ def driver(
             "download.directory_upgrade": True,
         },
     )
+    return opts
 
-    drv = webdriver.Chrome(options=options)
+
+def _create_webdriver(browser_name: str, headed: bool, download_dir: Path):
+    opts = _build_browser_options(browser_name, headed, download_dir)
+
+    # Optional remote WebDriver / BrowserStack grid via environment variables only
+    remote_url = os.getenv("SELENIUM_REMOTE_URL")
+    bs_user = os.getenv("BROWSERSTACK_USERNAME")
+    bs_key = os.getenv("BROWSERSTACK_ACCESS_KEY")
+    if not remote_url and bs_user and bs_key:
+        remote_url = f"https://{bs_user}:{bs_key}@hub-cloud.browserstack.com/wd/hub"
+        opts.set_capability(
+            "bstack:options",
+            {
+                "os": os.getenv("BROWSERSTACK_OS", "Windows"),
+                "osVersion": os.getenv("BROWSERSTACK_OS_VERSION", "11"),
+                "browserVersion": os.getenv("BROWSERSTACK_BROWSER_VERSION", "latest"),
+                "projectName": os.getenv("BROWSERSTACK_PROJECT", "Trulin E2E"),
+                "buildName": os.getenv("BROWSERSTACK_BUILD", "trulin-selenium-smoke"),
+                "sessionName": f"trulin-{browser_name}",
+            },
+        )
+
+    if remote_url:
+        return webdriver.Remote(command_executor=remote_url, options=opts)
+    if browser_name == "firefox":
+        return webdriver.Firefox(options=opts)
+    if browser_name == "edge":
+        return webdriver.Edge(options=opts)
+    return webdriver.Chrome(options=opts)
+
+
+@pytest.fixture(scope="session")
+def session_driver(
+    request: pytest.FixtureRequest,
+    browser_name: str,
+    download_dir: Path,
+    e2e_frontend_url: str,
+    e2e_seeded_corpus: dict[str, Any],
+):
+    headed = bool(request.config.getoption("--headed"))
+    drv = _create_webdriver(browser_name, headed, download_dir)
     try:
-        # Inject authenticated test user + isolated org into localStorage on the frontend origin
-        import json
-
         user_obj = {
             "id": e2e_seeded_corpus["user_id"],
             "email": e2e_seeded_corpus["user_email"],
@@ -325,47 +462,42 @@ def driver(
             json.dumps([org_obj]),
             e2e_seeded_corpus["org_id"],
         )
+        drv.get(e2e_frontend_url)
         yield drv
     finally:
-        rep = getattr(request.node, "rep_call", None)
-        if rep is not None and rep.failed:
-            fail_dir = tmp_path / "e2e_failures"
-            fail_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = request.node.name.replace("/", "_").replace(":", "_")
-            try:
-                drv.save_screenshot(str(fail_dir / f"{safe_name}.png"))
-                (fail_dir / f"{safe_name}.html").write_text(drv.page_source, encoding="utf-8")
-            except Exception:
-                pass
         drv.quit()
 
 
-def wait_for_testid(drv: webdriver.Chrome, testid: str, timeout: float = 20.0):
+@pytest.fixture
+def driver(request: pytest.FixtureRequest, session_driver):
+    yield session_driver
+    rep = getattr(request.node, "rep_call", None)
+    if rep is not None and rep.failed:
+        E2E_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+        safe_name = request.node.name.replace("/", "_").replace(":", "_").replace("[", "_").replace("]", "")
+        try:
+            session_driver.save_screenshot(str(E2E_ARTIFACTS_DIR / f"{safe_name}.png"))
+            (E2E_ARTIFACTS_DIR / f"{safe_name}.html").write_text(session_driver.page_source, encoding="utf-8")
+        except Exception:
+            pass
+
+
+def wait_for_testid(drv: Any, testid: str, timeout: float = 20.0):
     return WebDriverWait(drv, timeout).until(
         EC.visibility_of_element_located((By.CSS_SELECTOR, f'[data-testid="{testid}"]'))
     )
 
 
-def wait_for_all_testid(drv: webdriver.Chrome, testid: str, timeout: float = 20.0):
-    return WebDriverWait(drv, timeout).until(
-        EC.presence_of_all_elements_located((By.CSS_SELECTOR, f'[data-testid="{testid}"]'))
-    )
-
-
-def send_chat_prompt(drv: webdriver.Chrome, prompt: str, timeout: float = 25.0) -> None:
+def send_chat_prompt(drv: Any, prompt: str, timeout: float = 25.0) -> None:
     prior_count = len(drv.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]'))
     chat_input = WebDriverWait(drv, timeout).until(
         EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="chat-input"]'))
     )
     chat_input.clear()
     chat_input.send_keys(prompt)
-    send_btn = WebDriverWait(drv, timeout).until(
-        EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="chat-send"]'))
-    )
-    send_btn.click()
+    chat_input.send_keys(Keys.RETURN)
 
-    # Wait for the new assistant message to appear AND finish streaming/rendering
-    def _done(d: webdriver.Chrome) -> bool:
+    def _done(d: Any) -> bool:
         msgs = d.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')
         if len(msgs) <= prior_count:
             return False
@@ -374,4 +506,4 @@ def send_chat_prompt(drv: webdriver.Chrome, prompt: str, timeout: float = 25.0) 
             return False
         return bool(msgs[-1].text.strip())
 
-    WebDriverWait(drv, timeout).until(_done)
+    WebDriverWait(drv, timeout, ignored_exceptions=(StaleElementReferenceException,)).until(_done)

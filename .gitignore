@@ -44,3 +44,6 @@ backend/storage/
 
 # Scratch workspace
 scratch/
+
+# E2E failure screenshots & HTML snapshots
+backend/tests/e2e/artifacts/
