@@ -42,6 +42,7 @@ jobs:
       POSTGRES_USER: context_user
       POSTGRES_PASSWORD: context_password
       APP_ENV: test
+      LLM_PROVIDER: mock
       SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long
       JWT_SECRET: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
 
@@ -173,7 +174,11 @@ jobs:
 
       - name: Set up Edge
         if: matrix.browser == 'edge'
-        uses: browser-actions/setup-edge@v1
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-edge.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main" | sudo tee /etc/apt/sources.list.d/microsoft-edge.list
+          sudo apt-get update
+          sudo apt-get install -y microsoft-edge-stable
 
       - name: Install Backend, Selenium & Frontend Dependencies
         run: |
