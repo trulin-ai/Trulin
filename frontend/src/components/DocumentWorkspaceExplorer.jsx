@@ -307,6 +307,36 @@ export default function DocumentWorkspaceExplorer({
 
   const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
   const directoryContainerRef = useRef(null);
+  const [customDirectoryWidth, setCustomDirectoryWidth] = useState(null);
+  const [isResizingDirectory, setIsResizingDirectory] = useState(false);
+  const effectiveDirectoryWidth = customDirectoryWidth ?? (selectedDocId ? 216 : 260);
+
+  const startDirectoryResize = useCallback((e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = effectiveDirectoryWidth;
+    setIsResizingDirectory(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMouseMove = (moveEvent) => {
+      const nextWidth = Math.min(440, Math.max(170, startWidth + (moveEvent.clientX - startX)));
+      setCustomDirectoryWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      setIsResizingDirectory(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [effectiveDirectoryWidth]);
 
   // Dismiss context menu
   useEffect(() => {
@@ -1617,9 +1647,9 @@ export default function DocumentWorkspaceExplorer({
           }
         }}
         style={{
-          width: '280px',
-          minWidth: '250px',
-          maxWidth: '340px',
+          width: `${effectiveDirectoryWidth}px`,
+          minWidth: '170px',
+          maxWidth: '440px',
           flexShrink: 0,
           background: '#FAF8F5',
           borderRadius: 0,
@@ -1629,13 +1659,14 @@ export default function DocumentWorkspaceExplorer({
           height: '100%',
           maxHeight: '100%',
           overflow: 'hidden',
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
+          transition: isResizingDirectory ? 'none' : 'width 0.18s ease, min-width 0.18s ease'
         }}
       >
         {/* Directory Top Bar */}
         <div
           style={{
-            padding: '12px 14px 10px 14px',
+            padding: '10px 10px 8px 10px',
             borderBottom: '1px solid #E8E3DC',
             background: '#FAF8F5',
             borderRadius: 0,
@@ -1647,14 +1678,14 @@ export default function DocumentWorkspaceExplorer({
           }}
         >
           {/* Header Title + Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
               <Folder size={14} style={{ color: '#EA580C', flexShrink: 0 }} />
-              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1C1917', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#1C1917', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                 Directory
               </span>
               {folderTree.length > 0 && (
-                <span style={{ fontSize: '0.66rem', fontWeight: 600, color: '#78716C', background: '#EFECE6', padding: '1px 6px', borderRadius: '10px' }}>
+                <span style={{ fontSize: '0.64rem', fontWeight: 600, color: '#78716C', background: '#EFECE6', padding: '1px 5px', borderRadius: '10px' }}>
                   {folderTree.length}
                 </span>
               )}
@@ -1662,11 +1693,11 @@ export default function DocumentWorkspaceExplorer({
                 title="Tip: Right-click any folder or file for options (rename, move, delete, upload)"
                 style={{ display: 'inline-flex', alignItems: 'center', cursor: 'help' }}
               >
-                <Info size={13} style={{ color: '#A8A29E' }} />
+                <Info size={12} style={{ color: '#A8A29E' }} />
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
               {readOnly && (
                 <span
                   style={{
@@ -1700,11 +1731,11 @@ export default function DocumentWorkspaceExplorer({
                     borderRadius: '5px',
                     cursor: 'pointer',
                     color: '#2563EB',
-                    padding: '3px 8px',
+                    padding: '2px 6px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '0.70rem',
+                    gap: '3px',
+                    fontSize: '0.68rem',
                     fontWeight: 600,
                     boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
                     transition: 'all 0.15s ease'
@@ -1829,6 +1860,31 @@ export default function DocumentWorkspaceExplorer({
         </div>
       </div>
 
+      {/* Directory Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize directory sidebar"
+        title="Drag to resize directory"
+        onMouseDown={startDirectoryResize}
+        style={{
+          width: '5px',
+          marginLeft: '-3px',
+          flexShrink: 0,
+          cursor: 'col-resize',
+          position: 'relative',
+          zIndex: 25,
+          background: isResizingDirectory ? 'rgba(249, 115, 22, 0.35)' : 'transparent',
+          transition: 'background 0.15s ease'
+        }}
+        onMouseEnter={(e) => {
+          if (!isResizingDirectory) e.currentTarget.style.background = 'rgba(249, 115, 22, 0.25)';
+        }}
+        onMouseLeave={(e) => {
+          if (!isResizingDirectory) e.currentTarget.style.background = 'transparent';
+        }}
+      />
+
       {/* ── RIGHT PANE: LIVE DOCUMENT PREVIEW & WORKSPACE ── */}
       <div
         style={{
@@ -1898,7 +1954,7 @@ export default function DocumentWorkspaceExplorer({
                 loading={loadingPreview}
                 fileHref={`/v1/documents/${selectedDocDetails.id}/file`}
                 claims={claimsList}
-                showHeader={true}
+                showHeader={false}
                 docType={selectedDocDetails.document_type || 'PDF'}
                 statusLabel={selectedDocDetails.status && selectedDocDetails.status !== 'READY' ? selectedDocDetails.status : 'Processed Successfully'}
                 versionLabel={selectedDocDetails.versions?.[0]?.version_number ? `v${selectedDocDetails.versions[0].version_number}` : 'v1.0'}
@@ -1916,61 +1972,13 @@ export default function DocumentWorkspaceExplorer({
                   background: '#FFFFFF',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
+                  justifyContent: 'flex-end',
                   gap: '12px',
                   flexShrink: 0,
                   minHeight: '50px',
                   boxSizing: 'border-box'
                 }}
               >
-                {/* Left: Concise Status Pills */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '7px',
-                      padding: '5px 11px',
-                      borderRadius: '999px',
-                      background: '#F0FDF4',
-                      border: '1px solid #BBF7D0',
-                      color: '#15803D',
-                      fontSize: '0.76rem',
-                      fontWeight: 700,
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    <CheckCircle2 size={14} />
-                    <span>{claimsList.length} Extracted Claim{claimsList.length === 1 ? '' : 's'}</span>
-                  </span>
-
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '5px 11px',
-                      borderRadius: '999px',
-                      background: candidateCount > 0 ? '#FFF7ED' : '#F8FAFC',
-                      border: `1px solid ${candidateCount > 0 ? '#FED7AA' : '#E2E8F0'}`,
-                      color: candidateCount > 0 ? '#C2410C' : '#475569',
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: '7px',
-                        height: '7px',
-                        borderRadius: '999px',
-                        background: candidateCount > 0 ? '#F97316' : '#94A3B8'
-                      }}
-                    />
-                    <span>{candidateCount > 0 ? `${candidateCount} Need Review` : '0 Pending Review'}</span>
-                  </span>
-                </div>
-
                 {/* Right: Clean Action Buttons */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
                   <button
