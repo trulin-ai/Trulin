@@ -307,6 +307,36 @@ export default function DocumentWorkspaceExplorer({
 
   const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
   const directoryContainerRef = useRef(null);
+  const [customDirectoryWidth, setCustomDirectoryWidth] = useState(null);
+  const [isResizingDirectory, setIsResizingDirectory] = useState(false);
+  const effectiveDirectoryWidth = customDirectoryWidth ?? (selectedDocId ? 216 : 260);
+
+  const startDirectoryResize = useCallback((e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = effectiveDirectoryWidth;
+    setIsResizingDirectory(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMouseMove = (moveEvent) => {
+      const nextWidth = Math.min(440, Math.max(170, startWidth + (moveEvent.clientX - startX)));
+      setCustomDirectoryWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      setIsResizingDirectory(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [effectiveDirectoryWidth]);
 
   // Dismiss context menu
   useEffect(() => {
@@ -1617,9 +1647,9 @@ export default function DocumentWorkspaceExplorer({
           }
         }}
         style={{
-          width: '280px',
-          minWidth: '250px',
-          maxWidth: '340px',
+          width: `${effectiveDirectoryWidth}px`,
+          minWidth: '170px',
+          maxWidth: '440px',
           flexShrink: 0,
           background: '#FAF8F5',
           borderRadius: 0,
@@ -1629,13 +1659,14 @@ export default function DocumentWorkspaceExplorer({
           height: '100%',
           maxHeight: '100%',
           overflow: 'hidden',
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
+          transition: isResizingDirectory ? 'none' : 'width 0.18s ease, min-width 0.18s ease'
         }}
       >
         {/* Directory Top Bar */}
         <div
           style={{
-            padding: '12px 14px 10px 14px',
+            padding: '10px 10px 8px 10px',
             borderBottom: '1px solid #E8E3DC',
             background: '#FAF8F5',
             borderRadius: 0,
@@ -1647,14 +1678,14 @@ export default function DocumentWorkspaceExplorer({
           }}
         >
           {/* Header Title + Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
               <Folder size={14} style={{ color: '#EA580C', flexShrink: 0 }} />
-              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1C1917', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#1C1917', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                 Directory
               </span>
               {folderTree.length > 0 && (
-                <span style={{ fontSize: '0.66rem', fontWeight: 600, color: '#78716C', background: '#EFECE6', padding: '1px 6px', borderRadius: '10px' }}>
+                <span style={{ fontSize: '0.64rem', fontWeight: 600, color: '#78716C', background: '#EFECE6', padding: '1px 5px', borderRadius: '10px' }}>
                   {folderTree.length}
                 </span>
               )}
@@ -1662,11 +1693,11 @@ export default function DocumentWorkspaceExplorer({
                 title="Tip: Right-click any folder or file for options (rename, move, delete, upload)"
                 style={{ display: 'inline-flex', alignItems: 'center', cursor: 'help' }}
               >
-                <Info size={13} style={{ color: '#A8A29E' }} />
+                <Info size={12} style={{ color: '#A8A29E' }} />
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
               {readOnly && (
                 <span
                   style={{
@@ -1700,11 +1731,11 @@ export default function DocumentWorkspaceExplorer({
                     borderRadius: '5px',
                     cursor: 'pointer',
                     color: '#2563EB',
-                    padding: '3px 8px',
+                    padding: '2px 6px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '0.70rem',
+                    gap: '3px',
+                    fontSize: '0.68rem',
                     fontWeight: 600,
                     boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
                     transition: 'all 0.15s ease'
@@ -1829,6 +1860,31 @@ export default function DocumentWorkspaceExplorer({
         </div>
       </div>
 
+      {/* Directory Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize directory sidebar"
+        title="Drag to resize directory"
+        onMouseDown={startDirectoryResize}
+        style={{
+          width: '5px',
+          marginLeft: '-3px',
+          flexShrink: 0,
+          cursor: 'col-resize',
+          position: 'relative',
+          zIndex: 25,
+          background: isResizingDirectory ? 'rgba(249, 115, 22, 0.35)' : 'transparent',
+          transition: 'background 0.15s ease'
+        }}
+        onMouseEnter={(e) => {
+          if (!isResizingDirectory) e.currentTarget.style.background = 'rgba(249, 115, 22, 0.25)';
+        }}
+        onMouseLeave={(e) => {
+          if (!isResizingDirectory) e.currentTarget.style.background = 'transparent';
+        }}
+      />
+
       {/* ── RIGHT PANE: LIVE DOCUMENT PREVIEW & WORKSPACE ── */}
       <div
         style={{
@@ -1897,115 +1953,97 @@ export default function DocumentWorkspaceExplorer({
                 content={rawReaderContent}
                 loading={loadingPreview}
                 fileHref={`/v1/documents/${selectedDocDetails.id}/file`}
+                claims={claimsList}
+                showHeader={false}
+                docType={selectedDocDetails.document_type || 'PDF'}
+                statusLabel={selectedDocDetails.status && selectedDocDetails.status !== 'READY' ? selectedDocDetails.status : 'Processed Successfully'}
+                versionLabel={selectedDocDetails.versions?.[0]?.version_number ? `v${selectedDocDetails.versions[0].version_number}` : 'v1.0'}
+                onClose={() => setSelectedDocId(null)}
               />
 
               {/* Bottom Metadata & Navigation Bridges to Curator and Vault */}
               <div
                 style={{
-                  padding: '8px 16px',
+                  position: 'sticky',
+                  bottom: 0,
+                  zIndex: 30,
+                  padding: '10px 20px',
                   borderTop: '1px solid #E2E8F0',
                   background: '#FFFFFF',
-                  borderRadius: 0,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '0.74rem',
-                  gap: '10px',
-                  flexWrap: 'wrap',
+                  justifyContent: 'flex-end',
+                  gap: '12px',
                   flexShrink: 0,
-                  minHeight: '44px',
+                  minHeight: '50px',
                   boxSizing: 'border-box'
                 }}
               >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span
-                      style={{
-                        fontSize: '0.68rem',
-                        padding: '2px 8px',
-                        borderRadius: 0,
-                        background: '#F0FDF4',
-                        color: '#15803D',
-                        border: '1px solid #BBF7D0',
-                        fontWeight: 700
-                      }}
-                    >
-                      {claimsList.length} Extracted Claim{claimsList.length === 1 ? '' : 's'}
-                    </span>
-                    <span style={{ color: '#64748B' }}>
-                      Hash: <code style={{ fontSize: '0.70rem', background: '#F1F5F9', padding: '1px 4px', borderRadius: 0 }}>{selectedDocDetails.content_hash?.substring(0, 10)}...</code>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(selectedDocDetails.content_hash)}
-                      style={{ background: 'none', border: 'none', color: '#2563EB', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center' }}
-                      title="Copy SHA-256 hash"
-                    >
-                      {copiedHash ? <Check size={13} style={{ color: '#16A34A' }} /> : <Copy size={13} />}
-                    </button>
-                  </div>
+                {/* Right: Clean Action Buttons */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onNavigateToCuratorApprovals) {
+                        onNavigateToCuratorApprovals(selectedDocDetails.id);
+                      } else {
+                        window.location.href = `/curator/approvals?doc=${selectedDocDetails.id}`;
+                      }
+                    }}
+                    style={{
+                      padding: '7px 14px',
+                      fontSize: '0.76rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      background: candidateCount > 0 ? '#FEF3C7' : '#EFF6FF',
+                      border: `1px solid ${candidateCount > 0 ? '#F59E0B' : '#BFDBFE'}`,
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      color: candidateCount > 0 ? '#B45309' : '#1D4ED8',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      transition: 'all 0.15s ease'
+                    }}
+                    title="Open Candidate Claim Approvals in Context Curator"
+                  >
+                    <ShieldCheck size={14} />
+                    <span>{candidateCount > 0 ? `Review ${candidateCount} Candidates` : 'Curator Approvals'}</span>
+                  </button>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {/* Bridge 1: Curator Approvals */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onNavigateToCuratorApprovals) {
-                          onNavigateToCuratorApprovals(selectedDocDetails.id);
-                        } else {
-                          window.location.href = `/curator/approvals?doc=${selectedDocDetails.id}`;
-                        }
-                      }}
-                      style={{
-                        padding: '4px 10px',
-                        fontSize: '0.74rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        background: candidateCount > 0 ? '#FEF3C7' : '#F1F5F9',
-                        border: `1px solid ${candidateCount > 0 ? '#FDE68A' : '#CBD5E1'}`,
-                        borderRadius: 0,
-                        cursor: 'pointer',
-                        color: candidateCount > 0 ? '#B45309' : '#475569',
-                        fontWeight: 700,
-                        transition: 'all 0.15s ease'
-                      }}
-                      title="Open Candidate Claim Approvals in Context Curator"
-                    >
-                      <ShieldCheck size={13} style={{ color: candidateCount > 0 ? '#D97706' : '#64748B' }} />
-                      <span>{candidateCount > 0 ? `Review ${candidateCount} Candidates in Curator ➔` : 'Approvals in Curator ➔'}</span>
-                    </button>
-
-                    {/* Bridge 2: 360 Lineage in Vault */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onViewClaims) {
-                          onViewClaims(selectedDocDetails, 'summary');
-                        } else {
-                          window.location.href = `/vault?doc=${selectedDocDetails.id}`;
-                        }
-                      }}
-                      style={{
-                        padding: '4px 10px',
-                        fontSize: '0.74rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        background: 'linear-gradient(135deg, #EA580C 0%, #F97316 100%)',
-                        border: 'none',
-                        color: '#FFFFFF',
-                        borderRadius: 0,
-                        cursor: 'pointer',
-                        fontWeight: 700,
-                        transition: 'all 0.15s ease'
-                      }}
-                      title="Inspect full 360° Lineage DAG & Evidence in Context Vault"
-                    >
-                      <Sparkles size={12} />
-                      <span>View 360° in Vault ↗</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onViewClaims) {
+                        onViewClaims(selectedDocDetails, 'summary');
+                      } else {
+                        window.location.href = `/vault?doc=${selectedDocDetails.id}`;
+                      }
+                    }}
+                    style={{
+                      padding: '7px 14px',
+                      fontSize: '0.76rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      background: 'linear-gradient(135deg, #EA580C 0%, #F97316 100%)',
+                      border: 'none',
+                      color: '#FFFFFF',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)',
+                      transition: 'opacity 0.15s ease'
+                    }}
+                    title="Inspect full 360° Lineage DAG & Evidence in Context Vault"
+                  >
+                    <Shield size={13} />
+                    <span>View 360° in Vault</span>
+                    <ExternalLink size={12} />
+                  </button>
                 </div>
+              </div>
 
             </>
           );
