@@ -13,6 +13,7 @@ MockLLMProvider, and verifies:
 
 from __future__ import annotations
 
+import decimal
 import json
 import uuid
 from pathlib import Path
@@ -529,6 +530,7 @@ async def test_maps_governing_law_does_not_treat_liability_caps_as_dispute():
                     claim_b_id=cap_prega.id,
                     conflict_type="incompatible_numeric_value",
                     severity="high",
+                    confidence=decimal.Decimal("0.9500"),
                     resolution_status=ConflictStatus.DETECTED,
                 )
             )
