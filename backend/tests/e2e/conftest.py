@@ -55,6 +55,68 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_DIR = REPO_ROOT / "backend"
 FRONTEND_DIR = REPO_ROOT / "frontend"
 E2E_ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
+_SESSION_FAILURES: dict[str, list[str]] = {}
+
+
+def _is_remote_grid() -> bool:
+    return bool(
+        os.getenv("SELENIUM_REMOTE_URL")
+        or (os.getenv("BROWSERSTACK_USERNAME") and os.getenv("BROWSERSTACK_ACCESS_KEY"))
+    )
+
+
+def get_e2e_wait_timeout(base: float = 20.0) -> float:
+    """Return explicit wait timeout, configurable via E2E_WAIT_TIMEOUT / E2E_WAIT_MULTIPLIER and longer on remote."""
+    explicit = os.getenv("E2E_WAIT_TIMEOUT")
+    if explicit:
+        try:
+            val = float(explicit)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    default_mult = "2.0" if _is_remote_grid() else "1.0"
+    try:
+        mult = max(0.5, float(os.getenv("E2E_WAIT_MULTIPLIER", default_mult)))
+    except ValueError:
+        mult = float(default_mult)
+    return round(base * mult, 2)
+
+
+def _git_short_sha() -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(REPO_ROOT),
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        return out or "local"
+    except Exception:
+        return "local"
+
+
+def _parse_browserstack_targets() -> dict[str, tuple[str, str]]:
+    """Parse BROWSERSTACK_TARGETS='chrome:Windows:11,firefox:OS X:Sonoma' into {browser: (os, os_version)}."""
+    raw = (os.getenv("BROWSERSTACK_TARGETS") or "").strip()
+    targets: dict[str, tuple[str, str]] = {}
+    if not raw:
+        return targets
+    for entry in raw.split(","):
+        parts = [p.strip() for p in entry.split(":")]
+        if len(parts) >= 3 and parts[0].lower() in ("chrome", "firefox", "edge"):
+            targets[parts[0].lower()] = (parts[1], parts[2])
+    return targets
+
+
+def _resolve_os_for_browser(browser_name: str) -> tuple[str, str]:
+    targets = _parse_browserstack_targets()
+    if browser_name in targets:
+        return targets[browser_name]
+    b_key = browser_name.upper()
+    bs_os = os.getenv(f"BROWSERSTACK_OS_{b_key}") or os.getenv("BROWSERSTACK_OS") or "Windows"
+    bs_os_ver = os.getenv(f"BROWSERSTACK_OS_VERSION_{b_key}") or os.getenv("BROWSERSTACK_OS_VERSION") or "11"
+    return bs_os, bs_os_ver
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -73,7 +135,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def _resolve_browsers(config: pytest.Config) -> list[str]:
-    raw = config.getoption("--browser") or os.getenv("E2E_BROWSERS") or "chrome"
+    raw = config.getoption("--browser") or os.getenv("E2E_BROWSERS")
+    if not raw:
+        targets = _parse_browserstack_targets()
+        if targets:
+            return list(targets.keys())
+        raw = "chrome"
     raw = raw.strip().lower()
     if raw == "all":
         return ["chrome", "firefox", "edge"]
@@ -84,6 +151,15 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     if "browser_name" in metafunc.fixturenames:
         browsers = _resolve_browsers(metafunc.config)
         metafunc.parametrize("browser_name", browsers, scope="session")
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Keep all tests for a given browser_name in the same xdist worker so each browser opens 1 session."""
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        if callspec and "browser_name" in callspec.params:
+            bname = callspec.params["browser_name"]
+            item.add_marker(pytest.mark.xdist_group(name=f"e2e-{bname}"))
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
@@ -364,20 +440,39 @@ def download_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("e2e_downloads")
 
 
-def _build_browser_options(browser_name: str, headed: bool, download_dir: Path):
+def _build_browser_options(browser_name: str, headed: bool, download_dir: Path, is_remote: bool = False):
     if browser_name == "firefox":
         opts = FirefoxOptions()
-        if not headed:
+        if not headed and not is_remote:
             opts.add_argument("-headless")
-        opts.set_preference("browser.download.folderList", 2)
-        opts.set_preference("browser.download.dir", str(download_dir))
-        opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "application/pdf")
+        if not is_remote:
+            opts.set_preference("browser.download.folderList", 2)
+            opts.set_preference("browser.download.dir", str(download_dir))
+            opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "application/pdf")
         return opts
 
     if browser_name == "edge":
         opts = EdgeOptions()
-        if not headed:
+        if not headed and not is_remote:
             opts.add_argument("--headless=new")
+        if not is_remote:
+            opts.add_argument("--window-size=1440,960")
+            opts.add_argument("--no-sandbox")
+            opts.add_argument("--disable-dev-shm-usage")
+            opts.add_experimental_option(
+                "prefs",
+                {
+                    "download.default_directory": str(download_dir),
+                    "download.prompt_for_download": False,
+                    "download.directory_upgrade": True,
+                },
+            )
+        return opts
+
+    opts = ChromeOptions()
+    if not headed and not is_remote:
+        opts.add_argument("--headless=new")
+    if not is_remote:
         opts.add_argument("--window-size=1440,960")
         opts.add_argument("--no-sandbox")
         opts.add_argument("--disable-dev-shm-usage")
@@ -389,45 +484,103 @@ def _build_browser_options(browser_name: str, headed: bool, download_dir: Path):
                 "download.directory_upgrade": True,
             },
         )
-        return opts
-
-    opts = ChromeOptions()
-    if not headed:
-        opts.add_argument("--headless=new")
-    opts.add_argument("--window-size=1440,960")
-    opts.add_argument("--no-sandbox")
-    opts.add_argument("--disable-dev-shm-usage")
-    opts.add_experimental_option(
-        "prefs",
-        {
-            "download.default_directory": str(download_dir),
-            "download.prompt_for_download": False,
-            "download.directory_upgrade": True,
-        },
-    )
     return opts
 
 
-def _create_webdriver(browser_name: str, headed: bool, download_dir: Path):
-    opts = _build_browser_options(browser_name, headed, download_dir)
-
-    # Optional remote WebDriver / BrowserStack grid via environment variables only
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Start one shared BrowserStack Local tunnel on the controller process for -n N workers."""
+    if hasattr(session.config, "workerinput") or getattr(session.config.option, "collectonly", False):
+        return
+    mark_expr = str(session.config.getoption("-m") or "")
+    args_str = " ".join(str(a) for a in (session.config.args or []))
+    if "e2e" not in mark_expr and "e2e" not in args_str:
+        return
     remote_url = os.getenv("SELENIUM_REMOTE_URL")
     bs_user = os.getenv("BROWSERSTACK_USERNAME")
     bs_key = os.getenv("BROWSERSTACK_ACCESS_KEY")
+    use_local = os.getenv("BROWSERSTACK_LOCAL", "true").strip().lower() not in ("0", "false", "no")
+    if remote_url or not (bs_user and bs_key) or not use_local or os.getenv("BROWSERSTACK_LOCAL_IDENTIFIER"):
+        return
+
+    from browserstack.local import Local
+
+    local_id = f"trulin-{uuid.uuid4().hex[:8]}"
+    bs_local = Local()
+    bs_local.start(key=bs_key, localIdentifier=local_id)
+    session.config._bs_local = bs_local  # type: ignore[attr-defined]
+    os.environ["BROWSERSTACK_LOCAL_IDENTIFIER"] = local_id
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    bs_local = getattr(session.config, "_bs_local", None)
+    if bs_local is not None:
+        try:
+            bs_local.stop()
+        except Exception:
+            pass
+
+
+@pytest.fixture(scope="session")
+def browserstack_local_id() -> Generator[str | None, None, None]:
+    """Return shared BrowserStack Local identifier (or start one if controller didn't)."""
+    existing_id = os.getenv("BROWSERSTACK_LOCAL_IDENTIFIER")
+    if existing_id:
+        yield existing_id
+        return
+
+    remote_url = os.getenv("SELENIUM_REMOTE_URL")
+    bs_user = os.getenv("BROWSERSTACK_USERNAME")
+    bs_key = os.getenv("BROWSERSTACK_ACCESS_KEY")
+    use_local = os.getenv("BROWSERSTACK_LOCAL", "true").strip().lower() not in ("0", "false", "no")
+
+    if remote_url or not (bs_user and bs_key) or not use_local:
+        yield None
+        return
+
+    from browserstack.local import Local  # lazy import so non-BrowserStack runs need no extra dependency
+
+    local_id = f"trulin-{uuid.uuid4().hex[:8]}"
+    bs_local = Local()
+    bs_local.start(key=bs_key, localIdentifier=local_id)
+    try:
+        yield local_id
+    finally:
+        try:
+            bs_local.stop()
+        except Exception:
+            pass
+
+
+def _create_webdriver(
+    browser_name: str,
+    headed: bool,
+    download_dir: Path,
+    local_id: str | None = None,
+):
+    remote_url = os.getenv("SELENIUM_REMOTE_URL")
+    bs_user = os.getenv("BROWSERSTACK_USERNAME")
+    bs_key = os.getenv("BROWSERSTACK_ACCESS_KEY")
+    is_remote = bool(remote_url or (bs_user and bs_key))
+
+    opts = _build_browser_options(browser_name, headed, download_dir, is_remote=is_remote)
+
     if not remote_url and bs_user and bs_key:
         remote_url = f"https://{bs_user}:{bs_key}@hub-cloud.browserstack.com/wd/hub"
-        opts.set_capability(
-            "bstack:options",
-            {
-                "os": os.getenv("BROWSERSTACK_OS", "Windows"),
-                "osVersion": os.getenv("BROWSERSTACK_OS_VERSION", "11"),
-                "browserVersion": os.getenv("BROWSERSTACK_BROWSER_VERSION", "latest"),
-                "projectName": os.getenv("BROWSERSTACK_PROJECT", "Trulin E2E"),
-                "buildName": os.getenv("BROWSERSTACK_BUILD", "trulin-selenium-smoke"),
-                "sessionName": f"trulin-{browser_name}",
-            },
-        )
+        bs_os, bs_os_ver = _resolve_os_for_browser(browser_name)
+        safe_os = f"{bs_os}-{bs_os_ver}".replace(" ", "").lower()
+        default_build = f"trulin-{_git_short_sha()}-{browser_name}-{safe_os}"
+        bstack_opts: dict[str, Any] = {
+            "os": bs_os,
+            "osVersion": bs_os_ver,
+            "browserVersion": os.getenv("BROWSERSTACK_BROWSER_VERSION", "latest"),
+            "projectName": os.getenv("BROWSERSTACK_PROJECT", "Trulin E2E"),
+            "buildName": os.getenv("BROWSERSTACK_BUILD") or default_build,
+            "sessionName": f"trulin-{browser_name}-{safe_os}",
+        }
+        if local_id:
+            bstack_opts["local"] = True
+            bstack_opts["localIdentifier"] = local_id
+        opts.set_capability("bstack:options", bstack_opts)
 
     if remote_url:
         return webdriver.Remote(command_executor=remote_url, options=opts)
@@ -445,9 +598,11 @@ def session_driver(
     download_dir: Path,
     e2e_frontend_url: str,
     e2e_seeded_corpus: dict[str, Any],
+    browserstack_local_id: str | None,
 ):
     headed = bool(request.config.getoption("--headed"))
-    drv = _create_webdriver(browser_name, headed, download_dir)
+    _SESSION_FAILURES[browser_name] = []
+    drv = _create_webdriver(browser_name, headed, download_dir, local_id=browserstack_local_id)
     try:
         user_obj = {
             "id": e2e_seeded_corpus["user_id"],
@@ -478,12 +633,38 @@ def session_driver(
         drv.get(e2e_frontend_url)
         yield drv
     finally:
+        if not os.getenv("SELENIUM_REMOTE_URL") and os.getenv("BROWSERSTACK_USERNAME") and os.getenv("BROWSERSTACK_ACCESS_KEY"):
+            bs_os, bs_os_ver = _resolve_os_for_browser(browser_name)
+            failures = _SESSION_FAILURES.get(browser_name, [])
+            if failures:
+                bs_status = "failed"
+                bs_reason = "; ".join(failures)[:250]
+            else:
+                bs_status = "passed"
+                bs_reason = f"All E2E tests passed on {browser_name} ({bs_os} {bs_os_ver})"[:250]
+            try:
+                drv.execute_script(
+                    "browserstack_executor: "
+                    + json.dumps({"action": "setSessionStatus", "arguments": {"status": bs_status, "reason": bs_reason}})
+                )
+            except Exception:
+                pass
         drv.quit()
 
 
 @pytest.fixture
-def driver(request: pytest.FixtureRequest, session_driver):
+def driver(request: pytest.FixtureRequest, browser_name: str, session_driver):
     yield session_driver
+    for phase in ("rep_setup", "rep_call"):
+        rep = getattr(request.node, phase, None)
+        if rep is not None and rep.failed:
+            short_reason = ""
+            if hasattr(rep, "longreprtext") and rep.longreprtext:
+                lines = [ln.strip() for ln in rep.longreprtext.splitlines() if ln.strip()]
+                short_reason = lines[-1] if lines else ""
+            _SESSION_FAILURES.setdefault(browser_name, []).append(
+                f"{request.node.name}: {short_reason}"[:180]
+            )
     rep = getattr(request.node, "rep_call", None)
     if rep is not None and rep.failed:
         E2E_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -495,15 +676,17 @@ def driver(request: pytest.FixtureRequest, session_driver):
             pass
 
 
-def wait_for_testid(drv: Any, testid: str, timeout: float = 20.0):
-    return WebDriverWait(drv, timeout).until(
+def wait_for_testid(drv: Any, testid: str, timeout: float | None = None):
+    effective_timeout = timeout if timeout is not None else get_e2e_wait_timeout(20.0)
+    return WebDriverWait(drv, effective_timeout).until(
         EC.visibility_of_element_located((By.CSS_SELECTOR, f'[data-testid="{testid}"]'))
     )
 
 
-def send_chat_prompt(drv: Any, prompt: str, timeout: float = 25.0) -> None:
+def send_chat_prompt(drv: Any, prompt: str, timeout: float | None = None) -> None:
+    effective_timeout = timeout if timeout is not None else get_e2e_wait_timeout(25.0)
     prior_count = len(drv.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]'))
-    chat_input = WebDriverWait(drv, timeout).until(
+    chat_input = WebDriverWait(drv, effective_timeout).until(
         EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="chat-input"]'))
     )
     chat_input.clear()
@@ -519,4 +702,4 @@ def send_chat_prompt(drv: Any, prompt: str, timeout: float = 25.0) -> None:
             return False
         return bool(msgs[-1].text.strip())
 
-    WebDriverWait(drv, timeout, ignored_exceptions=(StaleElementReferenceException,)).until(_done)
+    WebDriverWait(drv, effective_timeout, ignored_exceptions=(StaleElementReferenceException,)).until(_done)

@@ -14,6 +14,7 @@ Covers 9 read-only flows against an isolated test organization and MockLLMProvid
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
-from tests.e2e.conftest import send_chat_prompt, wait_for_testid
+from tests.e2e.conftest import get_e2e_wait_timeout, send_chat_prompt, wait_for_testid
 
 
 pytestmark = pytest.mark.e2e
@@ -33,11 +34,11 @@ def _ensure_copilot_open(driver: Any, frontend_url: str) -> None:
     if not driver.find_elements(By.CSS_SELECTOR, '[data-testid="chat-input"]'):
         if not driver.find_elements(By.CSS_SELECTOR, 'button[title="AI Copilot"]'):
             driver.get(frontend_url)
-        nav_btn = WebDriverWait(driver, 25.0).until(
+        nav_btn = WebDriverWait(driver, get_e2e_wait_timeout(25.0)).until(
             EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="AI Copilot"]'))
         )
         nav_btn.click()
-        wait_for_testid(driver, "chat-input", timeout=20.0)
+        wait_for_testid(driver, "chat-input")
 
 
 def test_e2e_greeting_returns_reply_with_zero_citations(
@@ -164,7 +165,7 @@ def test_e2e_document_preview_and_parsed_download(
 ) -> None:
     if not driver.find_elements(By.CSS_SELECTOR, 'button[title="Document Explorer"]'):
         driver.get(e2e_frontend_url)
-    nav_btn = WebDriverWait(driver, 25.0).until(
+    nav_btn = WebDriverWait(driver, get_e2e_wait_timeout(25.0)).until(
         EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="Document Explorer"]'))
     )
     nav_btn.click()
@@ -176,25 +177,30 @@ def test_e2e_document_preview_and_parsed_download(
         el.click()
         return True
 
-    WebDriverWait(driver, 20.0, ignored_exceptions=(StaleElementReferenceException,)).until(_click_doc)
+    WebDriverWait(driver, get_e2e_wait_timeout(20.0), ignored_exceptions=(StaleElementReferenceException,)).until(_click_doc)
 
-    preview = wait_for_testid(driver, "document-preview", timeout=25.0)
+    preview = wait_for_testid(driver, "document-preview", timeout=get_e2e_wait_timeout(25.0))
     assert "Billing and refunds" in preview.text or "credit for the Services" in preview.text
 
-    export_btn = WebDriverWait(driver, 15.0).until(
+    export_btn = WebDriverWait(driver, get_e2e_wait_timeout(15.0)).until(
         EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="document-export-trigger"]'))
     )
     export_btn.click()
 
-    dl_link = WebDriverWait(driver, 10.0).until(
+    dl_link = WebDriverWait(driver, get_e2e_wait_timeout(10.0)).until(
         EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-testid="document-download"]'))
     )
     href = dl_link.get_attribute("href") or ""
     assert "parsed=true" in href
     dl_link.click()
 
-    def _downloaded(_d: Any) -> bool:
-        files = [p for p in download_dir.iterdir() if not p.name.endswith(".crdownload")]
-        return len(files) >= 1 and files[0].stat().st_size > 0
+    is_remote = bool(
+        os.getenv("SELENIUM_REMOTE_URL")
+        or (os.getenv("BROWSERSTACK_USERNAME") and os.getenv("BROWSERSTACK_ACCESS_KEY"))
+    )
+    if not is_remote:
+        def _downloaded(_d: Any) -> bool:
+            files = [p for p in download_dir.iterdir() if not p.name.endswith(".crdownload")]
+            return len(files) >= 1 and files[0].stat().st_size > 0
 
-    WebDriverWait(driver, 15.0).until(_downloaded)
+        WebDriverWait(driver, 15.0).until(_downloaded)
