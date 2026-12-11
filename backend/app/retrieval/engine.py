@@ -639,6 +639,19 @@ class ContextRetrievalEngine:
                     if is_law_or_venue_claim and not any(t in c_low_rrf for t in primary_topic_m):
                         item['is_relevant'] = False
 
+            # Specific financial-remedy topic guard: queries asking about refunds/reimbursements
+            # (even with a product/domain qualifier like "Maps billing refund details" or "security refund details")
+            # must only treat claims mentioning refund/billing/credit/payment/fee terms as relevant.
+            if item.get('is_relevant') and re.search(
+                r"\b(?:refunds?|reimbursements?|chargebacks?)\b",
+                q_lower_rrf,
+            ):
+                if not re.search(
+                    r"\b(?:refund\w*|credit\w*|billing|invoice\w*|payment\w*|fees?|reimburse\w*|chargeback\w*|prorated|returns?)\b",
+                    c_low_rrf,
+                ):
+                    item['is_relevant'] = False
+
             # Compound governing-law & venue gate: liability, fee, refund, or indemnity claims must NOT
             # be treated as evidence of governing law/venue unless they explicitly address jurisdiction/venue/disputes.
             if is_gov_law_query:

@@ -677,3 +677,125 @@ def test_who_is_responsible_or_authorized_to_approve_abstains_without_approver_e
     assert contract.verification_status == "NO_VERIFIED_RULE"
     assert contract.relevance.abstention_reason == "approval_authority_not_established"
     assert contract.verified_claims_used == []
+
+
+
+@pytest.mark.asyncio
+async def test_near_miss_refund_queries_with_product_qualifiers_abstain():
+    """Refund queries with product/domain qualifiers (GenAI, Maps, Security, Workspace) must not cite non-refund claims."""
+    uid = uuid.uuid4().hex[:8]
+    provider = MockLLMProvider()
+    org_id: uuid.UUID | None = None
+
+    async with AsyncSessionLocal() as session:
+        try:
+            org = Organization(name=f"NearMiss Refund Org {uid}", slug=f"nearmiss-ref-{uid}")
+            session.add(org)
+            await session.flush()
+            org_id = org.id
+
+            ds = DataSource(
+                organization_id=org.id,
+                name="NearMiss Corpus",
+                source_type="file_upload",
+                external_id=f"nm-{uid}",
+                authority_level=90,
+            )
+            session.add(ds)
+            await session.flush()
+
+            non_refund_claims = [
+                ("Generative AI-Prohibited Use Policy", "Prohibited Uses", "Customer", "prohibits_clinical_or_medical_ai_use",
+                 "Customer must not use generative AI services for clinical or medical diagnosis."),
+                ("Google Maps Platform Terms Of Service", "License", "Google", "grants_license",
+                 "Google grants Customer a non-exclusive license to use Google Maps Core Services."),
+                ("Google security overview", "Vulnerability Management", "Google", "uses_vulnerability_scanning",
+                 "Google uses automated vulnerability scanning and penetration testing to secure its infrastructure."),
+                ("Google Workspace – Specific Terms", "Customer Responsibilities", "Customer", "is_responsible_for",
+                 "Customer is responsible for maintaining security of Workspace End User Accounts."),
+            ]
+            for doc_title, section, subject, predicate, text in non_refund_claims:
+                doc = Document(
+                    organization_id=org.id,
+                    source_id=ds.id,
+                    title=doc_title,
+                    document_type="policy",
+                    content_hash=f"h-{uuid.uuid4().hex[:12]}",
+                )
+                session.add(doc)
+                await session.flush()
+                ver = DocumentVersion(
+                    document_id=doc.id,
+                    version_number=1,
+                    is_current=True,
+                    content_hash=f"v-{uuid.uuid4().hex[:12]}",
+                )
+                session.add(ver)
+                await session.flush()
+                emb = await provider.get_embedding(f"{text} {subject} {predicate} {section}")
+                clm = Claim(
+                    organization_id=org.id,
+                    document_version_id=ver.id,
+                    claim_text=text,
+                    subject=subject,
+                    predicate=predicate,
+                    object=text,
+                    claim_type="policy",
+                    status=ClaimStatus.VERIFIED,
+                    embedding=emb,
+                    embedding_model="mock-v2",
+                    embedding_dim=len(emb),
+                )
+                session.add(clm)
+                await session.flush()
+                session.add(
+                    ClaimEvidence(
+                        claim_id=clm.id,
+                        document_id=doc.id,
+                        evidence_type="verbatim_quote",
+                        page_number=1,
+                        section=section,
+                        text_span=text,
+                    )
+                )
+                session.add(
+                    ClaimTrustScore(
+                        claim_id=clm.id,
+                        source_score=0.95,
+                        freshness_score=0.95,
+                        evidence_score=0.95,
+                        consistency_score=0.95,
+                        authority_score=0.95,
+                        overall_score=0.95,
+                    )
+                )
+
+            await session.commit()
+
+            near_miss_queries = [
+                "What are the governing requirements for generative AI refund details?",
+                "What are the governing requirements for Maps billing refund details?",
+                "What are the governing requirements for security refund details?",
+                "What are the governing requirements for Workspace billing refund details?",
+            ]
+            with patch("app.llm.factory.get_llm_provider", return_value=provider):
+                chat = ChatService(session)
+                chat.llm = provider
+                for q in near_miss_queries:
+                    sess = await chat.create_session(
+                        organization_id=org.id,
+                        user_id=None,
+                        user_name="NearMissTester",
+                        user_role="admin",
+                        title=q[:40],
+                    )
+                    res = await chat.process_user_message(uuid.UUID(sess["id"]), org.id, q)
+                    msg = res.get("assistant_message") or {}
+                    meta = msg.get("metadata_json") or {}
+                    assert meta.get("decision") == "CLARIFY", f"Expected CLARIFY for {q!r}, got {meta.get('decision')}"
+                    assert (meta.get("citations") or []) == [], f"Expected 0 citations for {q!r}"
+        finally:
+            if org_id is not None:
+                await session.rollback()
+                await session.execute(delete(Organization).where(Organization.id == org_id))
+                await session.commit()
