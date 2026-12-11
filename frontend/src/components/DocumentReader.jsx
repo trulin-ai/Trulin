@@ -11,14 +11,22 @@ import {
   Code2,
   Copy,
   Download,
+  Edit3,
   FileText,
+  Highlighter,
   Info,
   Minus,
   Plus,
+  Redo2,
+  Save,
   Search,
   Table2,
+  Undo2,
   X,
 } from 'lucide-react';
+import SpreadsheetViewer from './document_viewers/SpreadsheetViewer';
+import SlideDeckViewer from './document_viewers/SlideDeckViewer';
+import ImageOcrViewer from './document_viewers/ImageOcrViewer';
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
@@ -249,6 +257,8 @@ export default function DocumentReader({
   statusLabel = 'Processed Successfully',
   versionLabel = 'v1.0',
   onClose = null,
+  structuredDoc = null,
+  onSaveStructured = null,
 }) {
   const [activePage, setActivePage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
@@ -260,6 +270,13 @@ export default function DocumentReader({
   const [sidebarWidth, setSidebarWidth] = useState(132);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+  const [viewMode, setViewMode] = useState('structured'); // 'structured' | 'original' | 'edit'
+  const [highlightClaims, setHighlightClaims] = useState(false);
+  const [editBlocks, setEditBlocks] = useState([]);
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState('');
 
   // Find bar state
   const [findOpen, setFindOpen] = useState(false);
@@ -428,6 +445,90 @@ export default function DocumentReader({
     }
   };
 
+  const structuredType = (structuredDoc?.document_type || docType || 'PDF').toUpperCase();
+  const isSpreadsheet = ['XLSX', 'XLS', 'CSV', 'TSV'].includes(structuredType) && (structuredDoc?.tables?.length > 0);
+  const isSlideDeck = ['PPTX', 'PPT'].includes(structuredType) && (structuredDoc?.structure?.some((b) => b.block_type === 'slide'));
+  const isImageDoc = structuredType === 'IMAGE';
+
+  // Sync working-copy editBlocks when structuredDoc or content changes
+  useEffect(() => {
+    const baseBlocks = structuredDoc?.structure?.length
+      ? structuredDoc.structure.map((b) => ({ ...b }))
+      : parseBlocks(content, joinWrappedLines).map((b, i) => ({
+          id: `blk_edit_${i + 1}`,
+          block_type: b.type === 'heading' ? 'heading' : 'paragraph',
+          text: b.text || b.content || '',
+          heading_level: b.level || null,
+        }));
+    setEditBlocks(baseBlocks);
+    setUndoStack([]);
+    setRedoStack([]);
+  }, [structuredDoc, content, joinWrappedLines]);
+
+  const updateEditBlockText = (idx, nextText) => {
+    setUndoStack((u) => [...u.slice(-24), editBlocks]);
+    setRedoStack([]);
+    setEditBlocks((prev) => prev.map((b, i) => (i === idx ? { ...b, text: nextText } : b)));
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((u) => u.slice(0, -1));
+    setRedoStack((r) => [...r, editBlocks]);
+    setEditBlocks(prev);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const nxt = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u, editBlocks]);
+    setEditBlocks(nxt);
+  };
+
+  const handleSaveWorkingCopy = async () => {
+    if (!onSaveStructured) return;
+    setSavingEdit(true);
+    setSaveFeedback('');
+    try {
+      const basePayload = structuredDoc
+        ? { ...structuredDoc, structure: editBlocks }
+        : {
+            schema_version: '2.0',
+            document_type: structuredType,
+            metadata: { title: title || 'Document', source_filename: title || 'document' },
+            structure: editBlocks,
+          };
+      const res = await onSaveStructured(basePayload);
+      setSaveFeedback(res?.saved_version ? `Saved v${res.saved_version}` : 'Saved');
+      setTimeout(() => setSaveFeedback(''), 2400);
+    } catch {
+      setSaveFeedback('Save failed');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const activeSearchRegex = useMemo(() => {
+    if (searchRegex) return searchRegex;
+    if (highlightClaims && Array.isArray(claims) && claims.length > 0) {
+      const snippets = claims
+        .map((c) => (c.evidence?.[0]?.text_span || '').trim())
+        .filter((s) => s.length >= 12 && s.length <= 160)
+        .slice(0, 20)
+        .map((s) => escapeRegExp(s));
+      if (snippets.length > 0) {
+        try {
+          return new RegExp(`(${snippets.join('|')})`, 'gi');
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  }, [searchRegex, highlightClaims, claims]);
+
   const displayPct = Math.round(scale * 100);
   const hasClaims = Array.isArray(claims) && claims.length > 0;
 
@@ -471,6 +572,79 @@ export default function DocumentReader({
             {docType && <span className="trulin-dv-type-pill">{String(docType).toUpperCase()}</span>}
           </div>
           <div className="trulin-dv-header-right">
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                background: '#F1F5F9',
+                borderRadius: '7px',
+                padding: '2px',
+                gap: '2px',
+              }}
+              role="group"
+              aria-label="Document view mode"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('structured')}
+                style={{
+                  padding: '3px 9px',
+                  fontSize: '0.72rem',
+                  fontWeight: viewMode === 'structured' ? 700 : 600,
+                  borderRadius: '5px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: viewMode === 'structured' ? '#FFFFFF' : 'transparent',
+                  color: viewMode === 'structured' ? '#0F172A' : '#64748B',
+                  boxShadow: viewMode === 'structured' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+                }}
+              >
+                Structured
+              </button>
+              {fileHref && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('original')}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '0.72rem',
+                    fontWeight: viewMode === 'original' ? 700 : 600,
+                    borderRadius: '5px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: viewMode === 'original' ? '#FFFFFF' : 'transparent',
+                    color: viewMode === 'original' ? '#0F172A' : '#64748B',
+                    boxShadow: viewMode === 'original' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+                  }}
+                >
+                  Original
+                </button>
+              )}
+              {onSaveStructured && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('edit')}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '0.72rem',
+                    fontWeight: viewMode === 'edit' ? 700 : 600,
+                    borderRadius: '5px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    background: viewMode === 'edit' ? '#FFFFFF' : 'transparent',
+                    color: viewMode === 'edit' ? '#C2410C' : '#64748B',
+                    boxShadow: viewMode === 'edit' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+                  }}
+                >
+                  <Edit3 size={11} />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+
             <span className="trulin-dv-status-pill">
               <CheckCircle2 size={13} />
               <span>{statusLabel}</span>
@@ -496,7 +670,128 @@ export default function DocumentReader({
         </div>
       )}
 
-      {/* Main Workspace: Left Sidebar (Thumbnails | Outline) + Canvas with Floating Pill Toolbar */}
+      {/* Main Workspace: Format-Aware Viewers, Original PDF, Edit Mode, or Structured A4 Reader */}
+      {viewMode === 'original' && fileHref ? (
+        <div className="trulin-dv-body" style={{ background: '#525659' }}>
+          <iframe
+            src={fileHref}
+            title={`Original ${title || 'Document'}`}
+            style={{ width: '100%', height: '100%', border: 'none' }}
+          />
+        </div>
+      ) : viewMode === 'edit' ? (
+        <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#F7F5F0' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 18px',
+              background: '#FFFFFF',
+              borderBottom: '1px solid #E2E8F0',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#0F172A' }}>
+                Working-Copy Block Editor
+              </span>
+              <span style={{ fontSize: '0.70rem', color: '#64748B' }}>
+                (Original uploaded file is preserved untouched)
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                className="trulin-dv-pill-icon-btn"
+                title="Undo"
+                aria-label="Undo"
+                style={{ border: '1px solid #CBD5E1', width: 'auto', padding: '0 8px', gap: '4px', fontSize: '0.73rem', fontWeight: 600 }}
+              >
+                <Undo2 size={13} /> Undo
+              </button>
+              <button
+                type="button"
+                disabled={redoStack.length === 0}
+                onClick={handleRedo}
+                className="trulin-dv-pill-icon-btn"
+                title="Redo"
+                aria-label="Redo"
+                style={{ border: '1px solid #CBD5E1', width: 'auto', padding: '0 8px', gap: '4px', fontSize: '0.73rem', fontWeight: 600 }}
+              >
+                <Redo2 size={13} /> Redo
+              </button>
+              {saveFeedback && (
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#15803D' }}>{saveFeedback}</span>
+              )}
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={handleSaveWorkingCopy}
+                style={{
+                  padding: '5px 12px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #F97316 0%, #EA580C 100%)',
+                  color: '#FFFFFF',
+                  cursor: savingEdit ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <Save size={13} />
+                <span>{savingEdit ? 'Saving...' : 'Save New Version'}</span>
+              </button>
+            </div>
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+            <div style={{ width: '100%', maxWidth: '760px', background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {editBlocks.map((blk, idx) => (
+                <div key={blk.id || idx} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#EA580C', textTransform: 'uppercase' }}>
+                    {blk.block_type === 'heading' ? `Heading ${blk.heading_level || 2}` : blk.block_type}
+                  </span>
+                  <textarea
+                    value={blk.text || ''}
+                    rows={blk.block_type === 'heading' ? 1 : Math.min(6, Math.max(2, Math.ceil((blk.text || '').length / 90)))}
+                    onChange={(e) => updateEditBlockText(idx, e.target.value)}
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '8px 10px',
+                      fontSize: blk.block_type === 'heading' ? '0.92rem' : '0.80rem',
+                      fontWeight: blk.block_type === 'heading' ? 700 : 400,
+                      fontFamily: 'inherit',
+                      color: '#0F172A',
+                      background: '#F8FAFC',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '6px',
+                      resize: 'vertical',
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : isSpreadsheet ? (
+        <div className="trulin-dv-body">
+          <SpreadsheetViewer structuredDoc={structuredDoc} />
+        </div>
+      ) : isSlideDeck ? (
+        <div className="trulin-dv-body">
+          <SlideDeckViewer structuredDoc={structuredDoc} />
+        </div>
+      ) : isImageDoc ? (
+        <div className="trulin-dv-body">
+          <ImageOcrViewer title={title} fileHref={fileHref} structuredDoc={structuredDoc} />
+        </div>
+      ) : (
       <div className="trulin-dv-body">
         {!loading && pages.length > 0 && sidebarOpen && (
           <>
@@ -679,6 +974,19 @@ export default function DocumentReader({
                   <Search size={14} />
                 </button>
 
+                {Array.isArray(claims) && claims.length > 0 && (
+                  <button
+                    type="button"
+                    className={`trulin-dv-pill-icon-btn ${highlightClaims ? 'is-active' : ''}`}
+                    title={highlightClaims ? 'Hide claim evidence highlights' : 'Highlight extracted claim passages'}
+                    aria-label="Highlight claim passages"
+                    aria-pressed={highlightClaims}
+                    onClick={() => setHighlightClaims((v) => !v)}
+                  >
+                    <Highlighter size={14} />
+                  </button>
+                )}
+
                 <div ref={exportRef} style={{ position: 'relative' }}>
                   <button
                     type="button"
@@ -718,6 +1026,30 @@ export default function DocumentReader({
                             <div className="trulin-dv-export-row-copy">
                               <span className="trulin-dv-export-row-title">Download Parsed PDF</span>
                               <span className="trulin-dv-export-row-sub">Structured parsed text as PDF</span>
+                            </div>
+                          </a>
+                          <a
+                            href={fileHref.replace(/\/file(?:\?.*)?$/, '/export?format=docx')}
+                            download={`${safeTitle}.docx`}
+                            className="trulin-dv-export-row"
+                            onClick={() => setExportOpen(false)}
+                          >
+                            <FileText size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Export Word (.docx)</span>
+                              <span className="trulin-dv-export-row-sub">Reconstructed Word document</span>
+                            </div>
+                          </a>
+                          <a
+                            href={fileHref.replace(/\/file(?:\?.*)?$/, '/export?format=html')}
+                            download={`${safeTitle}.html`}
+                            className="trulin-dv-export-row"
+                            onClick={() => setExportOpen(false)}
+                          >
+                            <Code2 size={15} className="trulin-dv-export-row-icon" />
+                            <div className="trulin-dv-export-row-copy">
+                              <span className="trulin-dv-export-row-title">Export HTML (.html)</span>
+                              <span className="trulin-dv-export-row-sub">Clean styled HTML5 document</span>
                             </div>
                           </a>
                         </>
@@ -917,22 +1249,22 @@ export default function DocumentReader({
                     <div className="trulin-dv-sheet-rule" aria-hidden="true" />
                     <div className="trulin-dv-sheet-body">
                       {pageIdx === 0 && pageBlocks[0]?.type !== 'heading' && (
-                        <h1 className="trulin-dv-doc-title">{highlightText(title, searchRegex)}</h1>
+                        <h1 className="trulin-dv-doc-title">{highlightText(title, activeSearchRegex)}</h1>
                       )}
                       {pageBlocks.map((b, bi) => {
                         if (b.type === 'heading') {
                           const Tag = b.level === 1 ? 'h1' : b.level === 2 ? 'h2' : 'h3';
-                          return <Tag key={bi}>{renderInline(b.text, searchRegex)}</Tag>;
+                          return <Tag key={bi}>{renderInline(b.text, activeSearchRegex)}</Tag>;
                         }
-                        if (b.type === 'paragraph') return <p key={bi}>{renderInline(b.text, searchRegex)}</p>;
-                        if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text, searchRegex)}</blockquote>;
+                        if (b.type === 'paragraph') return <p key={bi}>{renderInline(b.text, activeSearchRegex)}</p>;
+                        if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text, activeSearchRegex)}</blockquote>;
                         if (b.type === 'hr') return <hr key={bi} />;
-                        if (b.type === 'code') return <pre key={bi}><code>{highlightText(b.content, searchRegex)}</code></pre>;
+                        if (b.type === 'code') return <pre key={bi}><code>{highlightText(b.content, activeSearchRegex)}</code></pre>;
                         if (b.type === 'list') {
                           const ListTag = b.ordered ? 'ol' : 'ul';
                           return (
                             <ListTag key={bi} start={b.ordered ? b.start : undefined}>
-                              {b.items.map((item, ii) => <li key={ii}>{renderInline(item, searchRegex)}</li>)}
+                              {b.items.map((item, ii) => <li key={ii}>{renderInline(item, activeSearchRegex)}</li>)}
                             </ListTag>
                           );
                         }
@@ -942,7 +1274,7 @@ export default function DocumentReader({
                               <thead>
                                 <tr>
                                   {b.headers.map((h, hi) => (
-                                    <th key={hi} style={{ textAlign: b.aligns[hi] || 'left' }}>{renderInline(h, searchRegex)}</th>
+                                    <th key={hi} style={{ textAlign: b.aligns[hi] || 'left' }}>{renderInline(h, activeSearchRegex)}</th>
                                   ))}
                                 </tr>
                               </thead>
@@ -950,7 +1282,7 @@ export default function DocumentReader({
                                 {b.rows.map((row, ri) => (
                                   <tr key={ri}>
                                     {row.map((cell, ci) => (
-                                      <td key={ci} style={{ textAlign: b.aligns[ci] || 'left' }}>{renderInline(cell, searchRegex)}</td>
+                                      <td key={ci} style={{ textAlign: b.aligns[ci] || 'left' }}>{renderInline(cell, activeSearchRegex)}</td>
                                     ))}
                                   </tr>
                                 ))}
@@ -972,6 +1304,7 @@ export default function DocumentReader({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

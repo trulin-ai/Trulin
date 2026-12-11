@@ -235,6 +235,7 @@ export default function DocumentWorkspaceExplorer({
   const [selectedDocId, setSelectedDocId] = useState(null);
   const [selectedDocDetails, setSelectedDocDetails] = useState(null);
   const [selectedDocArtifacts, setSelectedDocArtifacts] = useState(null);
+  const [selectedDocStructured, setSelectedDocStructured] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
   const [activeFacilityTab, setActiveFacilityTab] = useState('preview'); // 'preview' | 'claims'
@@ -685,6 +686,7 @@ export default function DocumentWorkspaceExplorer({
     if (!selectedDocId) {
       setSelectedDocDetails(null);
       setSelectedDocArtifacts(null);
+      setSelectedDocStructured(null);
       setSelectedClaimId(null);
       return;
     }
@@ -697,15 +699,22 @@ export default function DocumentWorkspaceExplorer({
         if (token) headers['Authorization'] = `Bearer ${token}`;
         headers['X-Organization-Id'] = orgId;
 
-        const [docRes, artRes] = await Promise.all([
+        const [docRes, artRes, structRes] = await Promise.all([
           fetch(`/v1/documents/${selectedDocId}`, { headers }),
-          fetch(`/v1/documents/${selectedDocId}/artifacts`, { headers })
+          fetch(`/v1/documents/${selectedDocId}/artifacts`, { headers }),
+          fetch(`/v1/documents/${selectedDocId}/structured`, { headers }).catch(() => null),
         ]);
 
         if (isMounted) {
           if (docRes.ok) {
             const docData = await docRes.json();
             setSelectedDocDetails(docData);
+          }
+          if (structRes && structRes.ok) {
+            const structData = await structRes.json();
+            setSelectedDocStructured(structData);
+          } else {
+            setSelectedDocStructured(null);
           }
           if (artRes.ok) {
             const artData = await artRes.json();
@@ -1954,6 +1963,20 @@ export default function DocumentWorkspaceExplorer({
                 loading={loadingPreview}
                 fileHref={`/v1/documents/${selectedDocDetails.id}/file`}
                 claims={claimsList}
+                structuredDoc={selectedDocStructured}
+                onSaveStructured={async (payload) => {
+                  const headers = { 'Content-Type': 'application/json', 'X-Organization-Id': orgId };
+                  if (token) headers['Authorization'] = `Bearer ${token}`;
+                  const res = await fetch(`/v1/documents/${selectedDocDetails.id}/structured`, {
+                    method: 'PUT',
+                    headers,
+                    body: JSON.stringify(payload),
+                  });
+                  if (!res.ok) throw new Error('Failed to save structured copy');
+                  const data = await res.json();
+                  setSelectedDocStructured(payload);
+                  return data;
+                }}
                 showHeader={false}
                 docType={selectedDocDetails.document_type || 'PDF'}
                 statusLabel={selectedDocDetails.status && selectedDocDetails.status !== 'READY' ? selectedDocDetails.status : 'Processed Successfully'}

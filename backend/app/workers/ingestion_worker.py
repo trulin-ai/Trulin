@@ -263,6 +263,23 @@ class IngestionWorker:
                     doc.content_uri = parsed_content
                     await db.commit()
 
+                # Persist CanonicalDocument JSON v2.0 alongside content_uri (non-blocking)
+                try:
+                    from app.ingestion.document_engine import default_processor_registry
+                    import app.ingestion.document_engine.processors  # noqa: F401
+                    from app.ingestion.document_engine.storage import default_canonical_store
+
+                    if default_processor_registry.get_processor(job.filename, raw_bytes) is not None:
+                        canon_doc = default_processor_registry.process(
+                            raw_bytes=raw_bytes,
+                            filename=job.filename,
+                            title=doc.title,
+                            document_id=str(doc.id),
+                        )
+                        default_canonical_store.save(canon_doc, str(doc.id), version=1)
+                except Exception as canon_err:
+                    logger.debug("CanonicalDocument persistence skipped for %s: %s", doc.id, canon_err)
+
                 resolved_intent = SourceIntent.GOVERNANCE_POLICY
                 if job.source_intent:
                     try:

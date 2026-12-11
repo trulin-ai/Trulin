@@ -1348,6 +1348,139 @@ async def get_document(
     return resp
 
 
+@router.get("/{document_id}/structured")
+async def get_document_structured(
+    document_id: uuid.UUID,
+    version: int | None = Query(None, description="Optional canonical version number"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns CanonicalDocument v2.0 JSON for format-aware preview, outline, tables, and editing."""
+    from app.ingestion.document_engine import default_processor_registry
+    import app.ingestion.document_engine.processors  # noqa: F401
+    from app.ingestion.document_engine.storage import default_canonical_store
+
+    repo = DocumentRepository(db)
+    document = await repo.get_by_id_with_versions(document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    if version is not None:
+        loaded = default_canonical_store.load(str(document_id), version=version)
+        if not loaded:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Canonical version {version} not found")
+        return loaded.model_dump()
+
+    cached = default_canonical_store.load(str(document_id))
+    if cached is not None:
+        return cached.model_dump()
+
+    # On-demand generation from stored original binary or Markdown content_uri fallback
+    doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+    pdf_fallback = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+    raw_bytes: bytes | None = None
+    filename = f"{document.title or 'document'}.md"
+
+    if doc_dir.exists():
+        for child in doc_dir.iterdir():
+            if child.is_file():
+                raw_bytes = child.read_bytes()
+                filename = child.name
+                break
+    if raw_bytes is None and pdf_fallback.exists():
+        raw_bytes = pdf_fallback.read_bytes()
+        filename = f"{document.title or 'document'}.pdf"
+
+    if raw_bytes is not None and default_processor_registry.get_processor(filename, raw_bytes) is not None:
+        canon = default_processor_registry.process(
+            raw_bytes=raw_bytes,
+            filename=filename,
+            title=document.title,
+            document_id=str(document_id),
+        )
+        default_canonical_store.save(canon, str(document_id), version=1)
+        return canon.model_dump()
+
+    full_content = document.content_uri or ""
+    if not full_content and document.versions:
+        latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
+        full_content = latest_ver.content_uri or ""
+
+    canon = default_processor_registry.process(
+        raw_bytes=full_content.encode("utf-8"),
+        filename=f"{document.title or 'document'}.md",
+        title=document.title,
+        document_id=str(document_id),
+    )
+    return canon.model_dump()
+
+
+@router.put("/{document_id}/structured")
+async def save_document_structured(
+    document_id: uuid.UUID,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Saves an edited working copy of CanonicalDocument as a new version without mutating the original upload."""
+    from app.ingestion.document_engine.schema import CanonicalDocument
+    from app.ingestion.document_engine.storage import default_canonical_store
+
+    repo = DocumentRepository(db)
+    document = await repo.get_by_id_with_versions(document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    try:
+        canon = CanonicalDocument.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid CanonicalDocument payload: {exc}")
+
+    existing_versions = default_canonical_store.list_versions(str(document_id))
+    next_version = (max(existing_versions) + 1) if existing_versions else 1
+    default_canonical_store.save(canon, str(document_id), version=next_version)
+    return {
+        "success": True,
+        "document_id": str(document_id),
+        "saved_version": next_version,
+        "available_versions": default_canonical_store.list_versions(str(document_id)),
+    }
+
+
+@router.get("/{document_id}/export")
+async def export_structured_document(
+    document_id: uuid.UUID,
+    format: str = Query("pdf", pattern="^(pdf|docx|html)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Exports the reconstructed CanonicalDocument to PDF, DOCX, or HTML."""
+    from app.ingestion.document_engine.exporters import DocxExporter, HtmlExporter, PdfExporter
+    from app.ingestion.document_engine.schema import CanonicalDocument
+
+    raw_struct = await get_document_structured(document_id=document_id, version=None, db=db)
+    canon = CanonicalDocument.model_validate(raw_struct)
+    base_name = (canon.metadata.title or "document").replace('"', "").replace(" ", "_")
+
+    if format == "docx":
+        data = DocxExporter.export(canon)
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="{base_name}.docx"'},
+        )
+    if format == "html":
+        data = HtmlExporter.export(canon)
+        return Response(
+            content=data,
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{base_name}.html"'},
+        )
+    data = PdfExporter.export(canon)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{base_name}_structured.pdf"'},
+    )
+
+
 
 
 
