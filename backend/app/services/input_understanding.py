@@ -91,6 +91,22 @@ CONCEPT_GROUP_REGISTRY: Dict[str, Dict[str, Any]] = {
             "What conditions apply to a refund request?",
         ],
     },
+    "vulnerability_management": {
+        "display_name": "Vulnerability management",
+        "minimum_groups": 2,
+        "groups": [
+            ["vulnerability", "vulnerabilities", "vulnerability scanning", "penetration testing", "vulnerability reward"],
+            ["remediate", "remediation", "patch", "detect", "identify"],
+        ],
+        "clarification_question": (
+            "It looks like you are asking about vulnerability detection or remediation. "
+            "What specific security requirement would you like to check?"
+        ),
+        "suggested_questions": [
+            "How does Google detect and remediate software vulnerabilities across its infrastructure?",
+            "What penetration testing or vulnerability scanning controls apply?",
+        ],
+    },
     "governing_law_and_venue": {
         "display_name": "Governing law & venue",
         "minimum_groups": 1,

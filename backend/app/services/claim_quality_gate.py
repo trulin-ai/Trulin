@@ -51,7 +51,10 @@ class ClaimQualityGate:
         # Detects multi-column PDF interleaving where mid-sentence capitalized multi-word headings
         # collide with lowercase fragments (e.g. "report through managers, HR Business comprehensible language workers")
         # or heading+body stitch artifacts like "Status of a Items that may be eligible..."
-        r"(?:\b[a-z]{3,}[,;:]?\s+[A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+\s+[a-z]{3,}\s+[a-z]{3,}|"
+        # Avoid false positives on single defined legal terms like "any Core Services unless replaced".
+        r"(?:\b[a-z]{3,}[,;:]\s+[A-Z]{2,}\s+[A-Z][a-zA-Z]+\s+[a-z]{3,}\s+[a-z]{3,}|"
+        r"\b(?:can|may|must|shall|will|are|is)\s+[A-Z][a-zA-Z]+[,;:]\s+(?:the|a|an)\s+[A-Z][a-zA-Z]+|"
+        r"(?:\b[a-z]{3,}\s+[A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+\s+[a-z]{3,}\s+[a-z]{3,}){2,}|"
         r"\b(?:a|an)\s+[A-Z][a-z]{2,}s\s+(?:that|which|who|may|must|can|are)\b|"
         r"\bStatus\s+of\s+a\s+[A-Z])",
     )

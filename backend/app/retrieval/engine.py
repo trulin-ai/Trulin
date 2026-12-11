@@ -180,6 +180,8 @@ def _compute_lexical_score(
          {"renew", "renewal", "automatic", "order", "term"}),
         ({"billing", "profile", "roles", "view"},
          {"owner", "contributor", "reader", "invoice", "manager", "billing", "profile"}),
+        ({"detect", "remediate", "remediation", "vulnerability", "vulnerabilities", "patch", "scan", "scanning"},
+         {"vulnerability", "vulnerabilities", "scanning", "penetration", "patch", "identify", "remediate", "reward"}),
     ]
     for query_concepts, claim_concepts in concept_clusters:
         if any(qc in q_words for qc in query_concepts):

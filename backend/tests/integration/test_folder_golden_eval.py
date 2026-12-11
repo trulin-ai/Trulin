@@ -799,3 +799,31 @@ async def test_near_miss_refund_queries_with_product_qualifiers_abstain():
                 await session.rollback()
                 await session.execute(delete(Organization).where(Organization.id == org_id))
                 await session.commit()
+
+
+
+def test_claim_quality_gate_allows_capitalized_legal_defined_terms():
+    """Clean legal sentences with defined capitalized terms (e.g., Core Services) must not trigger interleaved_column_artifact."""
+    from app.services.claim_quality_gate import ClaimQualityGate
+
+    clean_legal = (
+        "Google will notify Customer at least 12 months before discontinuing any Core Services "
+        "unless replaced by a materially similar service."
+    )
+    res = ClaimQualityGate.validate(clean_legal)
+    assert res.is_coherent is True
+    assert res.reason is None
+
+
+def test_vulnerability_management_concept_group_matches_detect_and_remediate():
+    """Concept-group matching bridges 'detect and remediate vulnerabilities' to 'vulnerability scanning ... identify and patch'."""
+    from app.services.input_understanding import InputUnderstandingService
+
+    q_matches = InputUnderstandingService.match_concept_groups(
+        "How does Google detect and remediate software vulnerabilities across its infrastructure?"
+    )
+    c_matches = InputUnderstandingService.match_concept_groups(
+        "Google uses automated vulnerability scanning, external penetration testing, and a Vulnerability Reward Program to identify and patch vulnerabilities."
+    )
+    assert "vulnerability_management" in q_matches
+    assert "vulnerability_management" in c_matches
