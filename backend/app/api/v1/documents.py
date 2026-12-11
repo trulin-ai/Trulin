@@ -452,7 +452,7 @@ def _clean_inline_markdown(text: str) -> str:
 
 
 def _build_pdf_bytes_from_document(title: str, external_id: str | None, content: str) -> bytes:
-    """Builds an A4 PDF 1.4 stream styled to match the Document Preview UI (top/bottom rules, footer, structured blocks)."""
+    """Builds an A4 PDF 1.4 stream styled to match the Document Preview UI (top/bottom rules, footer, structured blocks & tables)."""
     raw_lines = (content or "").lstrip("\ufeff").splitlines()
     if not raw_lines:
         raw_lines = [title or "Enterprise Document"]
@@ -461,52 +461,104 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
     first_non_empty = next((l.strip() for l in raw_lines if l.strip()), "")
     has_leading_h1 = first_non_empty.startswith("# ")
 
-    # Styled tokens: (text, font_key, font_size, leading, indent, is_page_break)
-    styled_lines: list[tuple[str, str, int, int, int, bool]] = []
+    # Render items:
+    # ("text", text, font_key, font_size, leading, indent)
+    # ("break",)
+    # ("table_row", wrapped_cells_per_col, col_widths, is_header, row_height)
+    render_items: list[tuple] = []
     if not has_leading_h1:
         doc_title = title or "Document"
         for w in textwrap.wrap(doc_title, width=62) or [doc_title]:
-            styled_lines.append((w, "/F2", 14, 20, 0, False))
-        styled_lines.append(("", "/F1", 9, 8, 0, False))
+            render_items.append(("text", w, "/F2", 14, 20, 0))
+        render_items.append(("text", "", "/F1", 9, 8, 0))
 
-    for line in raw_lines:
-        stripped = line.strip()
+    def _flush_table_block(tbl_lines: list[str]) -> None:
+        parsed_rows: list[list[str]] = []
+        for tl in tbl_lines:
+            if re.match(r"^\|[\s:\-\|]+\|$", tl):
+                continue
+            cells = [_clean_inline_markdown(c.strip()) for c in tl.strip("|").split("|")]
+            if any(cells):
+                parsed_rows.append(cells)
+        if not parsed_rows:
+            return
+        num_cols = max(len(r) for r in parsed_rows)
+        if num_cols <= 0:
+            return
+        norm_rows = [r + [""] * (num_cols - len(r)) for r in parsed_rows]
+
+        # Compute proportional column widths across 507pt (x=44..551)
+        total_w = 507.0
+        col_weights = []
+        for c_i in range(num_cols):
+            max_len = max([len(r[c_i]) for r in norm_rows] + [6])
+            col_weights.append(min(max(max_len, 8), 48))
+        weight_sum = sum(col_weights) or 1
+        min_col_w = min(64.0, total_w / num_cols)
+        raw_widths = [max(min_col_w, (w / weight_sum) * total_w) for w in col_weights]
+        scale = total_w / sum(raw_widths)
+        col_widths = [round(w * scale, 2) for w in raw_widths]
+        # Adjust rounding drift on last column
+        col_widths[-1] = round(total_w - sum(col_widths[:-1]), 2)
+
+        render_items.append(("text", "", "/F1", 9, 4, 0))
+        for r_idx, row in enumerate(norm_rows):
+            is_header = r_idx == 0
+            wrapped_cols: list[list[str]] = []
+            for c_i, cell_txt in enumerate(row):
+                usable_w = max(24.0, col_widths[c_i] - 10.0)
+                max_chars = max(6, int(usable_w / 4.65))
+                w_lines = textwrap.wrap(cell_txt, width=max_chars, break_long_words=True) if cell_txt else [""]
+                wrapped_cols.append(w_lines or [""])
+            max_lines = max(len(wl) for wl in wrapped_cols)
+            row_h = max(18.0, max_lines * 11.5 + 8.0)
+            render_items.append(("table_row", wrapped_cols, col_widths, is_header, row_h))
+        render_items.append(("text", "", "/F1", 9, 6, 0))
+
+    i = 0
+    while i < len(raw_lines):
+        stripped = raw_lines[i].strip()
         if not stripped:
-            styled_lines.append(("", "/F1", 9, 7, 0, False))
+            render_items.append(("text", "", "/F1", 9, 7, 0))
+            i += 1
             continue
+        if stripped.startswith("|") and stripped.endswith("|"):
+            tbl_buf: list[str] = []
+            while i < len(raw_lines):
+                cand = raw_lines[i].strip()
+                if cand.startswith("|") and cand.endswith("|"):
+                    tbl_buf.append(cand)
+                    i += 1
+                else:
+                    break
+            _flush_table_block(tbl_buf)
+            continue
+        i += 1
         if re.match(r"^##\s*page\s+\d+\s*$", stripped, re.IGNORECASE):
-            # Explicit page break (skip if right at the very top after title)
-            if len(styled_lines) > 3:
-                styled_lines.append(("", "/F1", 9, 0, 0, True))
+            if len(render_items) > 3:
+                render_items.append(("break",))
             continue
         if re.match(r"^(-{3,}|\*{3,}|_{3,})$", stripped):
-            styled_lines.append(("", "/F1", 9, 10, 0, False))
+            render_items.append(("text", "", "/F1", 9, 10, 0))
             continue
         if stripped.startswith("# "):
             heading = _clean_inline_markdown(stripped[2:].strip())
             for w in textwrap.wrap(heading, width=62) or [heading]:
-                styled_lines.append((w, "/F2", 14, 20, 0, False))
-            styled_lines.append(("", "/F1", 9, 6, 0, False))
+                render_items.append(("text", w, "/F2", 14, 20, 0))
+            render_items.append(("text", "", "/F1", 9, 6, 0))
         elif stripped.startswith("## "):
             heading = _clean_inline_markdown(stripped[3:].strip())
-            styled_lines.append(("", "/F1", 9, 4, 0, False))
+            render_items.append(("text", "", "/F1", 9, 4, 0))
             for w in textwrap.wrap(heading, width=72) or [heading]:
-                styled_lines.append((w, "/F2", 11, 16, 0, False))
+                render_items.append(("text", w, "/F2", 11, 16, 0))
         elif stripped.startswith("### "):
             heading = _clean_inline_markdown(stripped[4:].strip())
             for w in textwrap.wrap(heading, width=78) or [heading]:
-                styled_lines.append((w, "/F2", 10, 15, 0, False))
+                render_items.append(("text", w, "/F2", 10, 15, 0))
         elif stripped.startswith(">"):
             q_text = _clean_inline_markdown(stripped.lstrip(">").strip())
             for w in textwrap.wrap(q_text, width=82) or [q_text]:
-                styled_lines.append((w, "/F1", 9, 14, 14, False))
-        elif stripped.startswith("|") and stripped.endswith("|"):
-            if re.match(r"^\|[\s:\-\|]+\|$", stripped):
-                continue
-            cells = [_clean_inline_markdown(c.strip()) for c in stripped.strip("|").split("|")]
-            row_txt = "  |  ".join(cells)
-            for w in textwrap.wrap(row_txt, width=90) or [row_txt]:
-                styled_lines.append((w, "/F1", 9, 13, 4, False))
+                render_items.append(("text", w, "/F1", 9, 14, 14))
         else:
             clean_line = _clean_inline_markdown(stripped)
             is_bullet = bool(re.match(r"^(?:[-*+]|\d+\.)\s+", clean_line))
@@ -514,30 +566,78 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
             wrapped = textwrap.wrap(clean_line, width=wrap_width) or [clean_line]
             for idx_w, w in enumerate(wrapped):
                 indent = 16 if (is_bullet and idx_w > 0) else (8 if is_bullet else 0)
-                styled_lines.append((w, "/F1", 9.5, 14, indent, False))
+                render_items.append(("text", w, "/F1", 9.5, 14, indent))
 
     # Paginate into A4 (595 x 842 pt): top rule y=806, body y=782..70, bottom rule y=52, footer y=34
     pages_streams: list[str] = []
     idx = 0
-    total_lines = len(styled_lines)
-    while idx < total_lines:
-        y = 782
-        ops = ["0.059 0.090 0.165 rg", "BT"]  # #0F172A body/heading ink
-        while idx < total_lines and y >= 70:
-            txt, font_key, fsize, leading, indent, is_break = styled_lines[idx]
-            idx += 1
-            if is_break:
-                # Only break if current page already has visible content
-                if y < 775:
+    total_items = len(render_items)
+    while idx < total_items:
+        y = 782.0
+        ops: list[str] = []
+        in_text = False
+        while idx < total_items and y >= 70.0:
+            item = render_items[idx]
+            kind = item[0]
+            if kind == "break":
+                idx += 1
+                if y < 775.0:
                     break
                 continue
+            if kind == "table_row":
+                _, wrapped_cols, col_widths, is_header, row_h = item
+                if y - row_h < 68.0 and y < 775.0:
+                    break
+                idx += 1
+                if in_text:
+                    ops.append("ET")
+                    in_text = False
+                row_top = y + 10.0
+                row_bot = row_top - row_h
+                x_cursor = 44.0
+                # Background fill for header or alternating subtle tint
+                if is_header:
+                    ops.append("0.945 0.953 0.969 rg")
+                    ops.append(f"44.0 {row_bot:.2f} 507.0 {row_h:.2f} re f")
+                # Cell borders
+                ops.append("0.796 0.835 0.882 RG 0.5 w")
+                ops.append(f"44.0 {row_bot:.2f} 507.0 {row_h:.2f} re S")
+                for cw in col_widths[:-1]:
+                    x_cursor += cw
+                    ops.append(f"{x_cursor:.2f} {row_bot:.2f} m {x_cursor:.2f} {row_top:.2f} l S")
+                # Cell text
+                ops.append("0.059 0.090 0.165 rg")
+                ops.append("BT")
+                font_key = "/F2" if is_header else "/F1"
+                ops.append(f"{font_key} 8.5 Tf")
+                cx = 44.0
+                for c_i, w_lines in enumerate(wrapped_cols):
+                    for l_i, c_line in enumerate(w_lines):
+                        if not c_line:
+                            continue
+                        cy = row_top - 11.5 - (l_i * 11.5)
+                        esc = _escape_pdf_text(c_line)
+                        ops.append(f"1 0 0 1 {cx + 5.0:.2f} {cy:.2f} Tm ({esc}) Tj")
+                    cx += col_widths[c_i]
+                ops.append("ET")
+                y -= row_h
+                continue
+
+            # Regular text line
+            _, txt, font_key, fsize, leading, indent = item
+            idx += 1
             if txt:
+                if not in_text:
+                    ops.append("0.059 0.090 0.165 rg")
+                    ops.append("BT")
+                    in_text = True
                 esc = _escape_pdf_text(txt)
                 x = 44 + indent
                 ops.append(f"{font_key} {fsize} Tf")
-                ops.append(f"1 0 0 1 {x} {y} Tm ({esc}) Tj")
+                ops.append(f"1 0 0 1 {x} {y:.2f} Tm ({esc}) Tj")
             y -= leading
-        ops.append("ET")
+        if in_text:
+            ops.append("ET")
         pages_streams.append("\n".join(ops))
 
     if not pages_streams:
@@ -1518,11 +1618,23 @@ async def get_document_original_file(
                         headers={"Content-Disposition": f'inline; filename="{child.name}"'},
                     )
 
-    # 2. Render the complete parsed document text (from document.content_uri) as a PDF
-    full_content = document.content_uri or ""
-    if not full_content and document.versions:
-        latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
-        full_content = latest_ver.content_uri or ""
+    # 2. Render the complete parsed document text (prefer CanonicalDocument markdown if available, else document.content_uri) as a PDF
+    full_content = ""
+    if parsed:
+        try:
+            from app.ingestion.document_engine.storage import default_canonical_store
+
+            canon = default_canonical_store.load(str(document_id))
+            if canon is not None and canon.pages:
+                full_content = canon.to_markdown()
+        except Exception:
+            full_content = ""
+
+    if not full_content:
+        full_content = document.content_uri or ""
+        if not full_content and document.versions:
+            latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
+            full_content = latest_ver.content_uri or ""
 
     pdf_bytes = _build_pdf_bytes_from_document(
         title=document.title,

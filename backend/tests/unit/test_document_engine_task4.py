@@ -75,3 +75,56 @@ def test_canonical_document_store_versioning():
         assert store.load("doc-1", version=1).structure[0].text == "Version 1 text"
         assert store.load("doc-1", version=2).structure[0].text == "Version 2 edited text"
         assert store.load("doc-1").structure[0].text == "Version 2 edited text"
+
+
+def test_spatial_layout_table_preservation_in_pdf_extractor():
+    from app.ingestion.document_engine.layout_engine.header_footer import HeaderFooterDetector
+    from app.ingestion.document_engine.layout_engine.pdf_extractor import SinglePassPdfExtractor
+
+    layout_text = (
+        "1. Policy Overview\n\n"
+        "Topic                       Summary                          Window\n"
+        "Standard items              Original packaging required      30 days\n"
+        "Digital downloads           Non-refundable after download    0 days\n\n"
+        "Acme Corp Handbook v1.0 Page 2\n"
+    )
+    blocks = SinglePassPdfExtractor._split_layout_blocks(layout_text)
+    page_blocks = [
+        CanonicalBlock(id=f"b_{i}", text=b, page_number=1, reading_order=i)
+        for i, b in enumerate(blocks, start=1)
+    ]
+    pages = [CanonicalPage(page_number=1, text=layout_text, blocks=page_blocks)]
+    _, footers = HeaderFooterDetector.separate(pages)
+    tables = TableDetector.detect_pipe_tables_in_pages(pages)
+
+    assert len(tables) == 1
+    assert tables[0].headers == ["Topic", "Summary", "Window"]
+    assert len(tables[0].rows) == 2
+    assert any(b.block_type == CanonicalBlockType.TABLE for b in pages[0].blocks)
+    assert any("Page 2" in f for f in footers)
+
+
+def test_pdf_export_renders_structured_table_grid():
+    import io
+    import pypdf
+    from app.api.v1.documents import _build_pdf_bytes_from_document
+
+    md_content = (
+        "# Service Policy\n\n"
+        "| Category | Condition | Timeline |\n"
+        "| --- | --- | --- |\n"
+        "| Hardware | Unopened box with receipt | 30 days |\n"
+        "| Software | License key unused | 14 days |\n"
+    )
+    pdf_bytes = _build_pdf_bytes_from_document("Service Policy", "DOC-1", md_content)
+    assert pdf_bytes.startswith(b"%PDF-1.4")
+    # Verify table cell borders and header shading are emitted in stream
+    assert b"re f" in pdf_bytes
+    assert b"re S" in pdf_bytes
+
+    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+    assert len(reader.pages) >= 1
+    extracted = reader.pages[0].extract_text() or ""
+    assert "Category" in extracted
+    assert "Hardware" in extracted
+    assert "30 days" in extracted

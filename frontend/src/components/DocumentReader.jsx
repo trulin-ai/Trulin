@@ -27,6 +27,8 @@ import {
 import SpreadsheetViewer from './document_viewers/SpreadsheetViewer';
 import SlideDeckViewer from './document_viewers/SlideDeckViewer';
 import ImageOcrViewer from './document_viewers/ImageOcrViewer';
+import FaithfulHtmlViewer from './document_viewers/FaithfulHtmlViewer';
+import PdfOverlayViewer from './document_viewers/PdfOverlayViewer';
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
@@ -245,6 +247,41 @@ function claimsToCsv(claims) {
   return rows.join('\n');
 }
 
+function canonicalToBlocks(structuredDoc) {
+  const items = structuredDoc?.structure;
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const out = [];
+  for (const blk of items) {
+    const bt = blk.block_type;
+    const txt = (blk.text || '').trim();
+    if (bt === 'page_break') {
+      continue;
+    }
+    if (bt === 'heading' && txt) {
+      out.push({ id: blk.id, type: 'heading', level: Math.min(3, Math.max(1, blk.heading_level || 2)), text: txt, weight: 120 });
+    } else if (bt === 'table' && blk.table_data) {
+      const headers = blk.table_data.headers || [];
+      const rows = blk.table_data.rows || [];
+      const aligns = headers.map(() => 'left');
+      out.push({ id: blk.id, type: 'table', headers, aligns, rows, weight: 160 + rows.length * 90 });
+    } else if (bt === 'quote' && txt) {
+      out.push({ id: blk.id, type: 'blockquote', text: txt, weight: Math.max(100, txt.length) });
+    } else if (bt === 'code_block' && txt) {
+      out.push({ id: blk.id, type: 'code', content: txt, weight: Math.max(180, txt.length) });
+    } else if (txt) {
+      out.push({
+        id: blk.id,
+        type: 'paragraph',
+        text: txt,
+        indentation: blk.indentation || 0,
+        isBold: Boolean(blk.formatting?.bold),
+        weight: Math.max(70, txt.length),
+      });
+    }
+  }
+  return out;
+}
+
 export default function DocumentReader({
   title,
   content,
@@ -270,7 +307,9 @@ export default function DocumentReader({
   const [sidebarWidth, setSidebarWidth] = useState(132);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
-  const [viewMode, setViewMode] = useState('structured'); // 'structured' | 'original' | 'edit'
+  const [viewMode, setViewMode] = useState('structured'); // 'structured' | 'faithful' | 'original' | 'overlay' | 'edit'
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [selectedBlockId, setSelectedBlockId] = useState(null);
   const [highlightClaims, setHighlightClaims] = useState(false);
   const [editBlocks, setEditBlocks] = useState([]);
   const [undoStack, setUndoStack] = useState([]);
@@ -290,7 +329,13 @@ export default function DocumentReader({
   const findInputRef = useRef(null);
   const pageRefs = useRef([]);
 
-  const pages = useMemo(() => paginateBlocks(parseBlocks(content, joinWrappedLines)), [content, joinWrappedLines]);
+  const pages = useMemo(() => {
+    const canonBlocks = canonicalToBlocks(structuredDoc);
+    if (canonBlocks.length > 0) {
+      return paginateBlocks(canonBlocks);
+    }
+    return paginateBlocks(parseBlocks(content, joinWrappedLines));
+  }, [structuredDoc, content, joinWrappedLines]);
   const scale = zoomMode === 'fit' ? fitScale : zoomMode / 100;
   const safeTitle = (title || 'document').replace(/[^a-zA-Z0-9._-]+/g, '_');
 
@@ -670,13 +715,55 @@ export default function DocumentReader({
         </div>
       )}
 
-      {/* Main Workspace: Format-Aware Viewers, Original PDF, Edit Mode, or Structured A4 Reader */}
-      {viewMode === 'original' && fileHref ? (
-        <div className="trulin-dv-body" style={{ background: '#525659' }}>
-          <iframe
-            src={fileHref}
-            title={`Original ${title || 'Document'}`}
-            style={{ width: '100%', height: '100%', border: 'none' }}
+      {/* Main Workspace: Format-Aware Viewers, Original/Overlay (pdf.js), Faithful HTML, Edit Mode, or Structured A4 Reflow */}
+      {(viewMode === 'original' || viewMode === 'overlay') && fileHref ? (
+        <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#525659' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#FFFFFF', borderBottom: '1px solid #E2E8F0', fontSize: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontWeight: 700, color: '#0F172A' }}>
+                {viewMode === 'overlay' ? 'Original PDF + BBox Overlay' : 'Original PDF (pdf.js)'}
+              </span>
+              {selectedBlockId && (
+                <span style={{ fontSize: '0.68rem', color: '#C2410C', background: '#FFF7ED', padding: '2px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                  Selected: {selectedBlockId}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Reflow</button>
+              {structuredDoc?.pages?.length > 0 && (
+                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('faithful')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Faithful HTML</button>
+              )}
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode(viewMode === 'overlay' ? 'original' : 'overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #FDBA74', background: viewMode === 'overlay' ? '#FFF7ED' : '#FFFFFF', color: '#C2410C' }}>
+                {viewMode === 'overlay' ? 'Hide Overlay' : 'Show BBox Overlay'}
+              </button>
+            </div>
+          </div>
+          <PdfOverlayViewer
+            fileHref={fileHref}
+            structuredDoc={structuredDoc}
+            zoomPct={displayPct}
+            showOverlay={viewMode === 'overlay'}
+            selectedBlockId={selectedBlockId}
+            onSelectBlock={(bid) => setSelectedBlockId(bid)}
+          />
+        </div>
+      ) : viewMode === 'faithful' && structuredDoc ? (
+        <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#F7F5F0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#FFFFFF', borderBottom: '1px solid #E2E8F0', fontSize: '0.75rem' }}>
+            <span style={{ fontWeight: 700, color: '#0F172A' }}>Faithful HTML (Point-Positioned Spans)</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Reflow</button>
+              {fileHref && (
+                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Original + Overlay</button>
+              )}
+            </div>
+          </div>
+          <FaithfulHtmlViewer
+            structuredDoc={structuredDoc}
+            zoomPct={displayPct}
+            selectedBlockId={selectedBlockId}
+            onSelectBlock={(bid) => setSelectedBlockId(bid)}
           />
         </div>
       ) : viewMode === 'edit' ? (
@@ -987,6 +1074,54 @@ export default function DocumentReader({
                   </button>
                 )}
 
+                {(fileHref || structuredDoc?.pages?.length > 0 || onSaveStructured) && (
+                  <div style={{ position: 'relative' }}>
+                    <button
+                      type="button"
+                      className="trulin-dv-zoom-trigger"
+                      aria-expanded={viewMenuOpen}
+                      onClick={() => setViewMenuOpen((v) => !v)}
+                      title="Switch document view mode"
+                    >
+                      <span>
+                        {viewMode === 'faithful'
+                          ? 'Faithful'
+                          : viewMode === 'original'
+                            ? 'Original'
+                            : viewMode === 'overlay'
+                              ? 'Overlay'
+                              : viewMode === 'edit'
+                                ? 'Edit'
+                                : 'Reflow'}
+                      </span>
+                      <ChevronDown size={13} />
+                    </button>
+                    {viewMenuOpen && (
+                      <div className="trulin-dv-zoom-menu" role="menu" style={{ width: '138px' }}>
+                        {[
+                          { id: 'structured', label: 'Reflow' },
+                          ...(structuredDoc?.pages?.length ? [{ id: 'faithful', label: 'Faithful HTML' }] : []),
+                          ...(fileHref ? [{ id: 'original', label: 'Original (pdf.js)' }, { id: 'overlay', label: 'BBox Overlay' }] : []),
+                          ...(onSaveStructured ? [{ id: 'edit', label: 'Edit Copy' }] : []),
+                        ].map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`trulin-dv-zoom-option ${viewMode === m.id ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              setViewMode(m.id);
+                              setViewMenuOpen(false);
+                            }}
+                          >
+                            <span>{m.label}</span>
+                            {viewMode === m.id && <Check size={12} />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div ref={exportRef} style={{ position: 'relative' }}>
                   <button
                     type="button"
@@ -1252,11 +1387,35 @@ export default function DocumentReader({
                         <h1 className="trulin-dv-doc-title">{highlightText(title, activeSearchRegex)}</h1>
                       )}
                       {pageBlocks.map((b, bi) => {
+                        const isSel = b.id && selectedBlockId === b.id;
                         if (b.type === 'heading') {
                           const Tag = b.level === 1 ? 'h1' : b.level === 2 ? 'h2' : 'h3';
-                          return <Tag key={bi}>{renderInline(b.text, activeSearchRegex)}</Tag>;
+                          return (
+                            <Tag
+                              key={bi}
+                              onClick={() => b.id && setSelectedBlockId(b.id)}
+                              style={isSel ? { backgroundColor: '#FFF7ED', outline: '1.5px solid #F97316', borderRadius: '3px', cursor: 'pointer' } : (b.id ? { cursor: 'pointer' } : undefined)}
+                            >
+                              {renderInline(b.text, activeSearchRegex)}
+                            </Tag>
+                          );
                         }
-                        if (b.type === 'paragraph') return <p key={bi}>{renderInline(b.text, activeSearchRegex)}</p>;
+                        if (b.type === 'paragraph') {
+                          return (
+                            <p
+                              key={bi}
+                              onClick={() => b.id && setSelectedBlockId(b.id)}
+                              style={{
+                                ...(b.indentation ? { paddingLeft: `${b.indentation * 18}px` } : {}),
+                                ...(b.isBold ? { fontWeight: 600 } : {}),
+                                ...(isSel ? { backgroundColor: '#FFF7ED', outline: '1.5px solid #F97316', borderRadius: '3px' } : {}),
+                                ...(b.id ? { cursor: 'pointer' } : {}),
+                              }}
+                            >
+                              {renderInline(b.text, activeSearchRegex)}
+                            </p>
+                          );
+                        }
                         if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text, activeSearchRegex)}</blockquote>;
                         if (b.type === 'hr') return <hr key={bi} />;
                         if (b.type === 'code') return <pre key={bi}><code>{highlightText(b.content, activeSearchRegex)}</code></pre>;

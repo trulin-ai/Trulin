@@ -8,7 +8,7 @@ from typing import List, Optional, Tuple
 from app.ingestion.document_engine.schema import CanonicalBlock, CanonicalBlockType
 
 _BULLET_RE = re.compile(r"^([•●❖\-*])\s+(.+)$")
-_ALPHA_LIST_RE = re.compile(r"^\(?([a-z])\)\s+(.+)$")
+_ALPHA_LIST_RE = re.compile(r"^(?:\(([a-z])\)|([a-z])\.)\s+(.+)$")
 _ROMAN_LIST_RE = re.compile(r"^\((i{1,3}|iv|vi{0,3}|ix|x)\)\s+(.+)$", re.IGNORECASE)
 _NUM_LIST_RE = re.compile(r"^(\d+\.)\s+(.+)$")
 
@@ -47,9 +47,10 @@ class ListAndIndentationAnalyzer:
                 blk.section_number = f"({m_roman.group(1)})"
                 blk.indentation = max(2, indent_from_bbox)
             elif m_alpha:
+                marker = m_alpha.group(1) or m_alpha.group(2)
                 blk.block_type = CanonicalBlockType.LIST_ITEM
                 blk.list_type = "alpha"
-                blk.section_number = f"({m_alpha.group(1)})"
+                blk.section_number = f"({marker})" if blk.text.startswith("(") else f"{marker}."
                 blk.indentation = max(1, indent_from_bbox)
             elif m_bullet:
                 blk.block_type = CanonicalBlockType.LIST_ITEM

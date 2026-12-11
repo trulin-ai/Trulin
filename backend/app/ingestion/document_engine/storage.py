@@ -1,4 +1,4 @@
-"""Canonical Document JSON Artifact Storage (non-destructive, versioned)."""
+"""Canonical Document JSON Artifact Storage (non-destructive, versioned, hash+parser_version aware)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ CANONICAL_ARTIFACTS_DIR = Path(__file__).resolve().parents[3] / "storage" / "art
 
 
 class CanonicalDocumentStore:
-    """Persists and loads CanonicalDocument v2.0 JSON files alongside existing storage."""
+    """Persists and loads CanonicalDocument JSON files with (content_hash, parser_version) invalidation."""
 
     def __init__(self, base_dir: Path = CANONICAL_ARTIFACTS_DIR) -> None:
         self.base_dir = Path(base_dir)
@@ -46,6 +46,22 @@ class CanonicalDocumentStore:
         except Exception as exc:
             logger.warning("Failed to load canonical document %s: %s", target, exc)
             return None
+
+    def load_if_fresh(
+        self,
+        document_id: str,
+        content_hash: Optional[str] = None,
+        parser_version: Optional[str] = None,
+    ) -> Optional[CanonicalDocument]:
+        """Return cached CanonicalDocument only if content_hash and parser_version match."""
+        doc = self.load(document_id)
+        if doc is None:
+            return None
+        if content_hash and doc.metadata.content_hash != content_hash:
+            return None
+        if parser_version and doc.processing.parser_version != parser_version:
+            return None
+        return doc
 
     def list_versions(self, document_id: str) -> list[int]:
         doc_dir = self.base_dir / str(document_id)

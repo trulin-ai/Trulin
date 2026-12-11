@@ -179,6 +179,9 @@ class DocumentSemanticRestructurer:
                     if cls.is_prose_line(cur):
                         break
 
+                    if re.search(r"\bPage\s+\d+(?:\s+of\s+\d+)?\s*$", cur_s, re.IGNORECASE):
+                        break
+
                     cur_cols = [c.strip() for c in re.split(r"\s{3,}|\t+", cur_s) if c.strip()]
                     if len(cur_cols) >= 2 or (len(cur_cols) == 1 and len(block) > 0 and len(cur_s) < 40):
                         block.append(cur)

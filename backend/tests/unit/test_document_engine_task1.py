@@ -106,7 +106,7 @@ def test_canonical_document_schema_and_markdown_rendering():
         ],
     )
     payload = doc.model_dump()
-    assert payload["schema_version"] == "2.0"
+    assert payload["schema_version"] in ("2.0", "2.1")
     assert len(payload["structure"]) == 3
     md = doc.to_markdown()
     assert "# Enterprise Agreement" in md

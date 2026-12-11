@@ -9,10 +9,11 @@ from typing import List, Tuple
 from app.ingestion.document_engine.schema import CanonicalBlock, CanonicalPage
 
 _PAGE_NUM_TRAILER_RE = re.compile(
-    r"(?:\b[A-Z0-9]{2,}[-A-Za-z0-9(),/]*\s+)?\bPage\s+\d+\s+of\s+\d+(?:\s+Document\s+[A-Z0-9-]+)?\s*$",
+    r"(?:\b[A-Z0-9]{2,}[-A-Za-z0-9(),/]*\s+)?\bPage\s+\d+(?:\s+of\s+\d+)?(?:\s+Document\s+[A-Z0-9-]+)?\s*$",
     re.IGNORECASE,
 )
 _STANDALONE_PAGE_RE = re.compile(r"^(?:Page\s+)?\d+(?:\s+of\s+\d+)?$", re.IGNORECASE)
+_WATERMARK_RE = re.compile(r"^(?:CONFIDENTIAL|DRAFT|INTERNAL\s+USE\s+ONLY|DO\s+NOT\s+DISTRIBUTE|SAMPLE|COPY)$", re.IGNORECASE)
 
 
 def _normalize_hf_key(text: str) -> str:
@@ -85,6 +86,12 @@ class HeaderFooterDetector:
                     if ftr_fragment not in detected_footers:
                         detected_footers.append(ftr_fragment)
 
-            page.text = "\n\n".join(b.text for b in page.blocks if b.text)
+            # Tag watermark / stamp decoration blocks
+            for blk in list(page.blocks):
+                if _WATERMARK_RE.match((blk.text or "").strip()):
+                    blk.decoration = True
+                    blk.furniture = True
+
+            page.text = "\n\n".join(b.text for b in page.blocks if b.text and not b.decoration)
 
         return detected_headers, detected_footers

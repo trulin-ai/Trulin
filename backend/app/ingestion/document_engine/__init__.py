@@ -15,10 +15,13 @@ from app.ingestion.document_engine.processor_registry import (
 )
 from app.ingestion.document_engine.schema import (
     BoundingBox,
+    CanonicalAnnotation,
     CanonicalBlock,
     CanonicalBlockType,
     CanonicalDocument,
+    CanonicalFormField,
     CanonicalImage,
+    CanonicalLink,
     CanonicalPage,
     CanonicalTable,
     DocumentFormat,
@@ -26,15 +29,20 @@ from app.ingestion.document_engine.schema import (
     ProcessingInfo,
     SourceProvenance,
     TextFormatting,
+    TextSpan,
+    TocEntry,
 )
 
 __all__ = [
     "BaseDocumentProcessor",
     "BoundingBox",
+    "CanonicalAnnotation",
     "CanonicalBlock",
     "CanonicalBlockType",
     "CanonicalDocument",
+    "CanonicalFormField",
     "CanonicalImage",
+    "CanonicalLink",
     "CanonicalPage",
     "CanonicalTable",
     "DocumentFormat",
@@ -45,6 +53,8 @@ __all__ = [
     "ProcessorRegistry",
     "SourceProvenance",
     "TextFormatting",
+    "TextSpan",
+    "TocEntry",
     "UnsupportedOperationError",
     "default_processor_registry",
     "detect_document_format",
