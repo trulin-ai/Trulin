@@ -3,12 +3,17 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
 from app.services.mcp_middleware_service import intercept_tool_call
 from app.schemas.mcp_middleware import ToolCallProposal, ToolInterceptionResult
 
 
+DEFAULT_DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
+
+
 class ThirdPartyToolDefinition(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    organization_id: Optional[str] = None
     name: str
     provider: str  # "Stripe", "PostgreSQL", "GitHub", "Slack", "Jira", "Custom"
     description: str
@@ -24,8 +29,7 @@ class ThirdPartyToolDefinition(BaseModel):
 class ProxyToolExecuteRequest(BaseModel):
     tool_id: str
     arguments: Dict[str, Any]
-    actor_id: str = "autonomous-agent"
-    actor_role: str = "developer"
+    simulate_role: Optional[str] = None
     justification: Optional[str] = None
 
 
@@ -36,6 +40,7 @@ class ProxyToolExecuteResponse(BaseModel):
     provider: str
     guardrail_verdict: str  # "PERMIT", "BLOCK", "REQUIRE_REVIEW"
     permit_token: Optional[str] = None
+    simulated: bool = False
     reasons: List[str] = Field(default_factory=list)
     risk_score: float = 0.0
     liability_prevented_usd: float = 0.0
@@ -50,13 +55,16 @@ class MCPProxyService:
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super(MCPProxyService, cls).__new__(cls)
-            cls._instance._init_seed_tools()
+            cls._instance._tools = {}
+            if settings.is_dev_env():
+                cls._instance._init_seed_tools()
         return cls._instance
 
     def _init_seed_tools(self):
         seed_list = [
             ThirdPartyToolDefinition(
                 id="tool-postgres-query",
+                organization_id=DEFAULT_DEMO_ORG_ID,
                 name="execute_sql_query",
                 provider="PostgreSQL",
                 description="Executes arbitrary SQL queries against production reporting read/write replica.",
@@ -70,6 +78,7 @@ class MCPProxyService:
             ),
             ThirdPartyToolDefinition(
                 id="tool-stripe-refund",
+                organization_id=DEFAULT_DEMO_ORG_ID,
                 name="issue_customer_refund",
                 provider="Stripe",
                 description="Issues charge refunds, dispute waivers, or balance credits to enterprise customer cards.",
@@ -83,6 +92,7 @@ class MCPProxyService:
             ),
             ThirdPartyToolDefinition(
                 id="tool-github-merge",
+                organization_id=DEFAULT_DEMO_ORG_ID,
                 name="merge_pull_request",
                 provider="GitHub",
                 description="Merges pull requests directly into protected main/production branches.",
@@ -96,6 +106,7 @@ class MCPProxyService:
             ),
             ThirdPartyToolDefinition(
                 id="tool-slack-announce",
+                organization_id=DEFAULT_DEMO_ORG_ID,
                 name="post_channel_announcement",
                 provider="Slack",
                 description="Broadcasts company-wide policy updates or alert notifications to public channels.",
@@ -109,6 +120,7 @@ class MCPProxyService:
             ),
             ThirdPartyToolDefinition(
                 id="tool-aws-firewall",
+                organization_id=DEFAULT_DEMO_ORG_ID,
                 name="update_security_group_ingress",
                 provider="AWS SecOps",
                 description="Modifies VPC Security Group rules to allow external CIDR ingress traffic.",
@@ -124,37 +136,48 @@ class MCPProxyService:
         for t in seed_list:
             self._tools[t.id] = t
 
-    def list_proxy_tools(self) -> List[ThirdPartyToolDefinition]:
-        return list(self._tools.values())
+    def list_proxy_tools(self, organization_id: str) -> List[ThirdPartyToolDefinition]:
+        return [
+            t for t in self._tools.values()
+            if t.organization_id == organization_id
+        ]
 
-    def register_tool(self, tool: ThirdPartyToolDefinition) -> ThirdPartyToolDefinition:
-        self._tools[tool.id] = tool
-        return tool
+    def register_tool(self, tool: ThirdPartyToolDefinition, organization_id: str) -> ThirdPartyToolDefinition:
+        scoped = tool.model_copy(update={"organization_id": organization_id})
+        self._tools[scoped.id] = scoped
+        return scoped
 
-    async def execute_proxy_tool(self, req: ProxyToolExecuteRequest) -> ProxyToolExecuteResponse:
+    async def execute_proxy_tool(
+        self,
+        req: ProxyToolExecuteRequest,
+        organization_id: str,
+        actor_id: str,
+        actor_role: str,
+        workspace_id: Optional[str] = None,
+        simulated: bool = False,
+    ) -> ProxyToolExecuteResponse:
         tool_def = self._tools.get(req.tool_id)
         if not tool_def:
-            # Try to match by name
             for t in self._tools.values():
-                if t.name == req.tool_id:
+                if t.name == req.tool_id and t.organization_id == organization_id:
                     tool_def = t
                     break
-        
-        if not tool_def:
-            raise ValueError(f"Third-party tool '{req.tool_id}' not found in proxy registry")
 
-        # 1. Run through Zero-Trust Pre-Execution Interception Guardrail
+        if not tool_def or tool_def.organization_id != organization_id:
+            raise ValueError(f"Third-party tool '{req.tool_id}' not found in organization proxy registry")
+
         proposal = ToolCallProposal(
             tool_name=tool_def.name,
             arguments=req.arguments,
-            actor_id=req.actor_id,
-            actor_role=req.actor_role,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            organization_id=uuid.UUID(str(organization_id)),
+            workspace_id=workspace_id,
             justification=req.justification or f"Autonomous execution via {tool_def.provider} Proxy Wrapper",
         )
 
-        guardrail_res: ToolInterceptionResult = await intercept_tool_call(proposal)
+        guardrail_res: ToolInterceptionResult = await intercept_tool_call(proposal, simulated=simulated)
 
-        # 2. If permitted, execute simulated tool action
         simulated_output = None
         if guardrail_res.verdict == "PERMIT":
             if tool_def.provider == "PostgreSQL":
@@ -204,6 +227,7 @@ class MCPProxyService:
             provider=tool_def.provider,
             guardrail_verdict=guardrail_res.verdict,
             permit_token=guardrail_res.permit_token,
+            simulated=guardrail_res.simulated,
             reasons=guardrail_res.reasons,
             risk_score=guardrail_res.risk_score,
             liability_prevented_usd=guardrail_res.liability_prevented_usd,

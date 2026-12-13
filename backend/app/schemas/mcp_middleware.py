@@ -26,7 +26,8 @@ class ToolCallProposal(BaseModel):
 
 class ToolInterceptionResult(BaseModel):
     verdict: str  # "PERMIT", "BLOCK", "REQUIRE_REVIEW", "SANITIZE_AND_PERMIT"
-    permit_token: Optional[str] = Field(default=None, description="Cryptographic SHA-256 execution permit granted to tool")
+    permit_token: Optional[str] = Field(default=None, description="Cryptographic HMAC-SHA256 execution permit granted to tool")
+    simulated: bool = Field(default=False, description="True if issued under admin role simulation; rejected by real enforcement points")
     risk_tier: ToolRiskTier
     risk_score: float  # 0.0 to 100.0
     reasons: List[str] = Field(default_factory=list)
@@ -35,6 +36,22 @@ class ToolInterceptionResult(BaseModel):
     suggested_action: Optional[str] = None
     execution_ms: int = 0
     timestamp: datetime = Field(default_factory=lambda: datetime.now())
+
+
+class PermitVerifyRequest(BaseModel):
+    permit_token: str
+    tool_name: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    organization_id: str
+    workspace_id: Optional[str] = None
+    agent_id: Optional[str] = None
+
+
+class PermitVerifyResponse(BaseModel):
+    valid: bool
+    reason: Optional[str] = None
+    jti: Optional[str] = None
+    decision_id: Optional[str] = None
 
 
 class WorkflowPlanStep(BaseModel):
