@@ -15,12 +15,15 @@ from app.workers.ingestion_worker import global_ingestion_worker
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Fail startup immediately if permit keyring is invalid outside dev environments
+    # Fail startup immediately if permit keyring or operator UUIDs are invalid outside dev
     settings.get_permit_keyring()
-    try:
-        await init_db_schema()
-    except Exception as e:
-        print(f"Warning: Failed to auto-initialize DB schema: {e}")
+    settings.get_platform_operator_user_ids()
+    # In production, Alembic migrations are the sole schema path.
+    if settings.is_dev_env():
+        try:
+            await init_db_schema()
+        except Exception as e:
+            print(f"Warning: Failed to auto-initialize DB schema: {e}")
     scheduler.start()
     global_ingestion_worker.start()
     yield

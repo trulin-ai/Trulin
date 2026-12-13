@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import uuid
 from typing import Dict, Tuple
 
 from pydantic import AliasChoices, Field, model_validator
@@ -130,8 +131,9 @@ class Settings(BaseSettings):
         if self.database_url and "sslmode=" in self.database_url:
             self.database_url = self.database_url.replace("sslmode=", "ssl=")
 
-        # Validate permit keyring on startup outside explicit dev environments
+        # Validate permit keyring and platform operator UUIDs on startup
         self.get_permit_keyring()
+        self.get_platform_operator_user_ids()
 
         return self
 
@@ -148,9 +150,17 @@ class Settings(BaseSettings):
     def get_platform_operator_user_ids(self) -> frozenset[str]:
         if not self.platform_operator_user_ids:
             return frozenset()
-        return frozenset(
-            u.strip().lower() for u in self.platform_operator_user_ids.split(",") if u.strip()
-        )
+        result = set()
+        for raw in self.platform_operator_user_ids.split(","):
+            val = raw.strip()
+            if not val:
+                continue
+            try:
+                parsed = uuid.UUID(val)
+            except ValueError as exc:
+                raise ValueError(f"Invalid UUID in PLATFORM_OPERATOR_USER_IDS: '{val}'") from exc
+            result.add(str(parsed).lower())
+        return frozenset(result)
 
     def get_permit_keyring(self) -> Tuple[str, Dict[str, str]]:
         """
