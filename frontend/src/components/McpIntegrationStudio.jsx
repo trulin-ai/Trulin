@@ -142,6 +142,15 @@ export default function McpIntegrationStudio({
     return jwt ? { Authorization: `Bearer ${jwt}`, ...extra } : { ...extra };
   };
 
+  const formatApiError = (errData, status) => {
+    if (!errData) return `Request failed (${status})`;
+    if (typeof errData.detail === 'string') return errData.detail;
+    if (Array.isArray(errData.detail)) {
+      return errData.detail.map(d => d?.msg || JSON.stringify(d)).join('; ');
+    }
+    return `Request failed (${status})`;
+  };
+
   // Fetch telemetry
   const fetchTelemetry = async () => {
     try {
@@ -413,7 +422,7 @@ export default function McpIntegrationStudio({
         showToast?.("API Token created! Copy the secret now—it won't be shown again.");
       } else {
         const errData = await res.json().catch(() => ({}));
-        const msg = errData.detail || `Failed to create token (${res.status})`;
+        const msg = formatApiError(errData, res.status);
         setTokenFormError(msg);
         showToast?.(msg, "error");
       }
@@ -1166,6 +1175,11 @@ export default function McpIntegrationStudio({
                   <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B', display: 'block', marginBottom: '6px' }}>
                     Allowed Tools (empty = deny all; select explicitly for least privilege)
                   </label>
+                  {newTokenTools.length === 0 && (
+                    <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', borderRadius: '6px', padding: '6px 10px', fontSize: '0.7rem', marginBottom: '6px' }}>
+                      No tools selected — this token will be denied all tool calls until granted explicitly.
+                    </div>
+                  )}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '10px' }}>
                     {toolsList.map((tool) => {
                       const checked = newTokenTools.includes(tool.id);
@@ -1188,26 +1202,13 @@ export default function McpIntegrationStudio({
                 </div>
                 <div>
                   <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B', display: 'block', marginBottom: '4px' }}>
-                    Scopes (permits:verify is reserved for platform enforcement gateways)
+                    Scope
                   </label>
-                  <div style={{ display: 'flex', gap: '14px', fontSize: '0.74rem', color: '#334155' }}>
-                    {['mcp:tools', 'tokens:manage'].map((sc) => {
-                      const checked = newTokenScopes.includes(sc);
-                      return (
-                        <label key={sc} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              setNewTokenScopes(prev =>
-                                checked ? prev.filter(s => s !== sc) : [...prev, sc]
-                              );
-                            }}
-                          />
-                          <code>{sc}</code>
-                        </label>
-                      );
-                    })}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.74rem', color: '#334155' }}>
+                    <code style={{ background: '#F1F5F9', padding: '2px 8px', borderRadius: '5px' }}>mcp:tools</code>
+                    <span style={{ fontSize: '0.68rem', color: '#64748B' }}>
+                      (Privileged scopes like <code>tokens:manage</code> and <code>permits:verify</code> cannot be granted from the UI.)
+                    </span>
                   </div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>

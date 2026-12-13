@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_optional_current_user
+from app.core.config import settings
 from app.db.database import get_db
 from app.db.models.organization import Organization
 from app.db.models.user import User
@@ -38,7 +39,14 @@ async def _resolve_organization_id(
     if current_user and current_user.organization_id:
         return current_user.organization_id
 
-    # Fallback for unauthenticated development / demo mode
+    if not settings.is_dev_env():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to access folders.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Fallback for unauthenticated local development / demo mode only
     if org_header:
         try:
             return uuid.UUID(org_header)
