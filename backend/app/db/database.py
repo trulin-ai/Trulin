@@ -13,13 +13,26 @@ connect_args = {}
 if "ssl=" not in (settings.database_url or ""):
     connect_args["ssl"] = False
 
-engine = create_async_engine(
-    settings.database_url,
-    echo=False,
-    pool_pre_ping=True,
-    poolclass=NullPool,
-    connect_args=connect_args,
-)
+# Keep NullPool in test mode (avoids cross-loop asyncpg pool issues in pytest);
+# use persistent pooling in dev/staging/production for fast response times.
+if (settings.app_env or "").strip().lower() == "test":
+    engine = create_async_engine(
+        settings.database_url,
+        echo=False,
+        pool_pre_ping=True,
+        poolclass=NullPool,
+        connect_args=connect_args,
+    )
+else:
+    engine = create_async_engine(
+        settings.database_url,
+        echo=False,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=20,
+        pool_recycle=1800,
+        connect_args=connect_args,
+    )
 
 
 AsyncSessionLocal = async_sessionmaker(

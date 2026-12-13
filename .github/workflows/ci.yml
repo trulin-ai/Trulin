@@ -7,6 +7,9 @@ on:
     branches: [ main, feat/selenium-e2e-harness ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -64,11 +67,13 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install -r backend/requirements.txt
 
-      - name: Validate Alembic Schema Migrations
+      - name: Validate Alembic Schema Migrations (Round-Trip)
         run: |
           cd backend
           alembic upgrade head
-          python -c "import asyncio; from app.db.init_db import init_db_schema; asyncio.run(init_db_schema())"
+          alembic downgrade -1
+          alembic upgrade head
+          alembic check
 
       - name: Verify Seed Integrity
         run: |
@@ -108,12 +113,93 @@ jobs:
           cd frontend
           npm ci
 
+      - name: Run Frontend Unit Tests
+        run: |
+          cd frontend
+          npm test
+
       - name: Verify Production Vite Bundle
         run: |
           cd frontend
           npm run build
         env:
           VITE_API_BASE_URL: https://api.trulin.ai
+
+  # =========================================================================
+  # 2b. PRODUCTION-MODE SECURITY GATE (APP_ENV=production)
+  # =========================================================================
+  prod-security-gate:
+    name: Production-Mode Security Gate
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: context_trust_prod_check
+          POSTGRES_USER: context_user
+          POSTGRES_PASSWORD: context_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U context_user -d context_trust_prod_check"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://context_user:context_password@localhost:5432/context_trust_prod_check
+      POSTGRES_SERVER: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: context_trust_prod_check
+      POSTGRES_USER: context_user
+      POSTGRES_PASSWORD: context_password
+      APP_ENV: production
+      LLM_PROVIDER: mock
+      SECRET_KEY: ci-prod-secret-key-at-least-thirty-two-chars-long
+      JWT_SECRET_KEY: ci-prod-jwt-secret-key-at-least-thirty-two-chars-long
+      MCP_PERMIT_KEYS: '{"v1":"ci-prod-mcp-permit-signing-key-at-least-32-chars"}'
+      MCP_PERMIT_ACTIVE_KID: v1
+      CORS_ORIGINS: https://app.trulin.ai
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run Migrations
+        run: cd backend && alembic upgrade head
+
+      - name: Run Auth Gates Under APP_ENV=production
+        run: |
+          cd backend
+          pytest tests/unit/test_auth_gates.py -v --tb=short
+
+  # =========================================================================
+  # 2c. SECRET SCANNING (GITLEAKS)
+  # =========================================================================
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # =========================================================================
   # 3. SELENIUM E2E SMOKE SUITE (HEADLESS CROSS-BROWSER + FAILURE ARTIFACTS)
@@ -219,7 +305,7 @@ jobs:
   # =========================================================================
   ci-status-gate:
     name: CI Quality Gate Summary
-    needs: [backend-gate, frontend-gate, e2e-gate]
+    needs: [backend-gate, frontend-gate, prod-security-gate, e2e-gate]
     runs-on: ubuntu-latest
     if: always()
     steps:
@@ -227,6 +313,10 @@ jobs:
         run: |
           if [ "${{ needs.backend-gate.result }}" != "success" ]; then
             echo "::error::Backend test suite or migration gate failed."
+            exit 1
+          fi
+          if [ "${{ needs.prod-security-gate.result }}" != "success" ]; then
+            echo "::error::Production-mode security gate failed."
             exit 1
           fi
           if [ "${{ needs.frontend-gate.result }}" != "success" ]; then
