@@ -91,6 +91,12 @@ async def test_mcp_jsonrpc_resources_and_prompts():
 async def test_mcp_telemetry_and_tokens():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Execute a real tool call so Postgres telemetry contains at least 1 event
+        await client.post(
+            "/v1/mcp/invoke",
+            headers=ADMIN_MCP_HEADERS,
+            json={"tool": "context_trust_search_claims", "arguments": {"search_text": "refund"}},
+        )
         # Telemetry stats & events
         res_t = await client.get("/v1/mcp/telemetry", headers=ADMIN_MCP_HEADERS)
         assert res_t.status_code == 200

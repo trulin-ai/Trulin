@@ -21,7 +21,7 @@ from app.db.models.user import User
 from app.db.models.user_activity import UserActivityLog
 from app.db.models.webhook import WebhookSubscription, WebhookDispatchLog
 from app.db.models.hitl_escalation import HitlEscalation
-from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpRateLimitWindow
+from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpRateLimitWindow, McpTelemetryEventRow
 
 __all__ = [
     "Base",
@@ -52,5 +52,6 @@ __all__ = [
     "McpAgentToken",
     "McpConsumedPermit",
     "McpRateLimitWindow",
+    "McpTelemetryEventRow",
 ]
 

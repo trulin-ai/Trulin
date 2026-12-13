@@ -430,7 +430,8 @@ async def invoke_mcp_tool_rest(
         verdict = res.get("decision") or res.get("verdict") or ("ALLOW" if res.get("status") == "success" or res.get("is_safe", True) else "REVIEW")
         score = float(res.get("trust_score", 0.90))
 
-        mcp_telemetry_service.record_event(
+        await mcp_telemetry_service.record_event_db(
+            db=db,
             tool_name=req.tool,
             arguments=req.arguments,
             client_type=req.client_type or "REST Client",
@@ -680,7 +681,8 @@ async def handle_mcp_jsonrpc(
             verdict = tool_res.get("decision") or tool_res.get("verdict") or ("ALLOW" if tool_res.get("status") == "success" or tool_res.get("is_safe", True) else "REVIEW")
             score = float(tool_res.get("trust_score", 0.90))
 
-            mcp_telemetry_service.record_event(
+            await mcp_telemetry_service.record_event_db(
+                db=db,
                 tool_name=tool_name,
                 arguments=args,
                 client_type="Claude / Cursor JSON-RPC",
@@ -828,8 +830,8 @@ async def get_mcp_telemetry(
         if (organization_id and principal.is_platform_operator)
         else principal.organization_id
     )
-    events = mcp_telemetry_service.get_events(limit=limit, tool_filter=filter, organization_id=effective_org)
-    stats = mcp_telemetry_service.get_stats(organization_id=effective_org)
+    events = await mcp_telemetry_service.get_events_db(db, limit=limit, tool_filter=filter, organization_id=effective_org)
+    stats = await mcp_telemetry_service.get_stats_db(db, organization_id=effective_org)
     return {
         "stats": stats.model_dump(),
         "events": [e.model_dump() for e in events]
@@ -837,11 +839,21 @@ async def get_mcp_telemetry(
 
 
 @router.delete("/telemetry")
-async def clear_mcp_telemetry(request: Request, db: AsyncSession = Depends(get_db)):
-    """Clears in-memory telemetry buffer for the caller's own organization only (admin role required)."""
+async def clear_mcp_telemetry(
+    request: Request,
+    organization_id: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Clears telemetry for an organization (platform operators only; audit records are append-only for org admins)."""
     principal = await require_mcp_or_ui_auth(request, db, require_admin=True)
-    cleared = mcp_telemetry_service.clear(organization_id=principal.organization_id)
-    return {"status": "cleared", "organization_id": principal.organization_id, "cleared_count": cleared}
+    if not principal.is_platform_operator:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Only platform operators may delete telemetry records.",
+        )
+    target_org = organization_id or principal.organization_id
+    cleared = await mcp_telemetry_service.clear_db(db, organization_id=target_org)
+    return {"status": "cleared", "organization_id": target_org, "cleared_count": cleared}
 
 
 # -------------------------------------------------------------
@@ -1161,7 +1173,8 @@ async def execute_proxy_tool(
             workspace_id=effective_principal.workspace_id,
             simulated=effective_principal.simulated,
         )
-        mcp_telemetry_service.record_event(
+        await mcp_telemetry_service.record_event_db(
+            db=db,
             tool_name=res.tool_name,
             arguments=req.arguments,
             client_type=f"{res.provider} Proxy Wrapper",
@@ -1248,7 +1261,8 @@ async def intercept_tool(
     )
     is_simulated = bool(effective_principal.simulated or principal.auth_source == "ui_jwt")
     res = await intercept_tool_call(scoped_proposal, simulated=is_simulated)
-    mcp_telemetry_service.record_event(
+    await mcp_telemetry_service.record_event_db(
+        db=db,
         tool_name=scoped_proposal.tool_name,
         arguments=scoped_proposal.arguments,
         client_type="Gateway Interceptor",

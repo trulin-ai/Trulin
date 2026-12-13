@@ -319,6 +319,27 @@ async def init_db_schema():
         );
         """,
         "CREATE INDEX IF NOT EXISTS idx_mcp_rate_limit_window_start ON mcp_rate_limit_windows(window_start);",
+        """
+        CREATE TABLE IF NOT EXISTS mcp_telemetry_events (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            organization_id UUID,
+            tool_name VARCHAR(255) NOT NULL,
+            client_type VARCHAR(120) NOT NULL DEFAULT 'REST Client',
+            actor_id VARCHAR(255) NOT NULL DEFAULT 'mcp-agent',
+            actor_role VARCHAR(64) NOT NULL DEFAULT 'support',
+            simulated BOOLEAN NOT NULL DEFAULT FALSE,
+            args_hash VARCHAR(64),
+            verdict VARCHAR(64) NOT NULL DEFAULT 'ALLOW',
+            trust_score DOUBLE PRECISION NOT NULL DEFAULT 0.90,
+            latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+            error TEXT,
+            response_summary TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_mcp_telemetry_org ON mcp_telemetry_events(organization_id);",
+        "CREATE INDEX IF NOT EXISTS idx_mcp_telemetry_tool ON mcp_telemetry_events(tool_name);",
+        "CREATE INDEX IF NOT EXISTS idx_mcp_telemetry_created_at ON mcp_telemetry_events(created_at);",
     ]
 
     async with engine.begin() as conn:

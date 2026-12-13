@@ -1284,6 +1284,45 @@ async def execute_mcp_resource(
         except Exception:
             pass
 
+    elif uri.startswith("context://documents/"):
+        doc_id_str = uri.replace("context://documents/", "").strip()
+        try:
+            did = uuid.UUID(doc_id_str)
+            d_stmt = select(Document).where(Document.id == did, Document.organization_id == org_id)
+            if allowed_folder_ids is not None:
+                d_stmt = d_stmt.where(Document.folder_id.in_(allowed_folder_ids))
+            d_res = await session.execute(d_stmt)
+            doc = d_res.scalar_one_or_none()
+            if doc:
+                c_stmt = (
+                    select(Claim)
+                    .where(Claim.organization_id == org_id)
+                    .where(Claim.evidence.any(ClaimEvidence.document_id == did))
+                    .options(selectinload(Claim.evidence))
+                    .limit(50)
+                )
+                c_res = await session.execute(c_stmt)
+                claims_list = []
+                for c in c_res.scalars().all():
+                    claims_list.append({
+                        "id": str(c.id),
+                        "claim_text": c.claim_text,
+                        "status": str(c.status.value if hasattr(c.status, "value") else c.status),
+                    })
+                return {
+                    "uri": uri,
+                    "mimeType": "application/json",
+                    "text": json.dumps({
+                        "document_id": str(doc.id),
+                        "title": doc.title,
+                        "source_type": doc.source_type,
+                        "claims_count": len(claims_list),
+                        "claims": claims_list,
+                    }, indent=2)
+                }
+        except Exception:
+            pass
+
     return {
         "uri": uri,
         "mimeType": "application/json",

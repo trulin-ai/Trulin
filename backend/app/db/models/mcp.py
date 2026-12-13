@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,3 +66,24 @@ class McpRateLimitWindow(Base):
     __table_args__ = (
         Index("idx_mcp_rate_limit_window_start", "window_start"),
     )
+
+
+class McpTelemetryEventRow(Base):
+    """Durable, org-scoped MCP invocation telemetry persisted in PostgreSQL."""
+
+    __tablename__ = "mcp_telemetry_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    tool_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    client_type: Mapped[str] = mapped_column(String(120), nullable=False, default="REST Client")
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False, default="mcp-agent")
+    actor_role: Mapped[str] = mapped_column(String(64), nullable=False, default="support")
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    args_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    verdict: Mapped[str] = mapped_column(String(64), nullable=False, default="ALLOW")
+    trust_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.90)
+    latency_ms: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
