@@ -531,7 +531,13 @@ async def sso_sandbox_login(
     req: SSOSandboxLoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Instant corporate domain SSO login for developer testing and multi-tenant domain verification."""
+    """Instant corporate domain SSO login for developer testing (dev environments only)."""
+    from app.core.config import settings
+    if not settings.is_dev_env():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="SSO sandbox login is disabled outside development environments.",
+        )
     return await SSOService.sandbox_login(db=db, req=req)
 
 

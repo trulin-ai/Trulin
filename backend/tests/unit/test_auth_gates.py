@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import uuid
 
 import pytest
@@ -97,3 +100,79 @@ async def test_setup_wizard_requires_strict_admin_and_own_org():
             await db.execute(delete(User).where(User.id.in_([viewer_id, admin_id])))
             await db.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
             await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_sso_sandbox_login_disabled_outside_dev(monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "production")
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/v1/auth/sso/sandbox-login",
+            json={"provider": "google", "corporate_email": "demo@example.com", "full_name": "Demo"},
+        )
+        assert res.status_code == 403
+
+
+def test_jwt_secret_required_outside_dev_subprocess():
+    base_env = os.environ.copy()
+    base_env["APP_ENV"] = "production"
+    base_env["TRULIN_MCP_PERMIT_SECRET"] = "p" * 40
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+    for bad_secret in ("", "short", "ctl_enterprise_secret_key_super_secure_928471029481"):
+        env = base_env.copy()
+        if bad_secret:
+            env["JWT_SECRET_KEY"] = bad_secret
+        else:
+            env.pop("JWT_SECRET_KEY", None)
+        proc = subprocess.run(
+            [sys.executable, "-c", "import app.core.security"],
+            cwd=backend_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode != 0
+        assert "JWT_SECRET_KEY" in (proc.stderr + proc.stdout)
+
+
+@pytest.mark.asyncio
+async def test_mcp_routes_require_auth_in_production(monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "production")
+    public_allowlist = {
+        ("GET", "/v1/mcp/manifest"),
+        ("GET", "/v1/mcp/tools"),
+    }
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        for route in app.routes:
+            path = getattr(route, "path", "")
+            if not path.startswith("/v1/mcp"):
+                continue
+            methods = getattr(route, "methods", set()) - {"HEAD", "OPTIONS"}
+            # Substitute dummy path param if present
+            concrete_path = path.replace("{token_id}", "00000000-0000-0000-0000-000000000000").replace("{prompt_name}", "governed_financial_decision")
+            for method in methods:
+                if (method, path) in public_allowlist:
+                    continue
+                if method == "GET":
+                    if path == "/v1/mcp/sse":
+                        async with client.stream("GET", concrete_path) as resp:
+                            assert resp.status_code in (401, 403), f"Unauth {method} {path} returned {resp.status_code}"
+                    else:
+                        resp = await client.get(concrete_path)
+                        if path == "/v1/mcp/resources/read":
+                            assert resp.status_code in (401, 403, 422)
+                        else:
+                            assert resp.status_code in (401, 403), f"Unauth {method} {path} returned {resp.status_code}"
+                elif method == "POST":
+                    resp = await client.post(concrete_path, json={"jsonrpc": "2.0", "method": "tools/list", "id": 1})
+                    if path in ("/v1/mcp", "/v1/mcp/messages"):
+                        assert resp.status_code == 200
+                        assert resp.json().get("error", {}).get("code") == -32001
+                    else:
+                        assert resp.status_code in (401, 403, 422), f"Unauth {method} {path} returned {resp.status_code}"
+                elif method == "DELETE":
+                    resp = await client.delete(concrete_path)
+                    assert resp.status_code in (401, 403), f"Unauth {method} {path} returned {resp.status_code}"

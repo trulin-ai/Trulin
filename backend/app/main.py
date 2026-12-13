@@ -15,6 +15,8 @@ from app.workers.ingestion_worker import global_ingestion_worker
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail startup immediately if permit keyring is invalid outside dev environments
+    settings.get_permit_keyring()
     try:
         await init_db_schema()
     except Exception as e:
