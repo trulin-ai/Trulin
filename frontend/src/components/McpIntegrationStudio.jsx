@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Compass,
   Terminal,
@@ -82,9 +83,13 @@ export default function McpIntegrationStudio({
   const [newTokenName, setNewTokenName] = useState('');
   const [newTokenAgentId, setNewTokenAgentId] = useState('');
   const [newTokenRole, setNewTokenRole] = useState('developer');
-  const [newTokenTools, setNewTokenTools] = useState(['*']);
+  const [newTokenTools, setNewTokenTools] = useState([]);
+  const [newTokenScopes, setNewTokenScopes] = useState(['mcp:tools']);
+  const [newTokenExpiresDays, setNewTokenExpiresDays] = useState(90);
   const [newTokenRpm, setNewTokenRpm] = useState(60);
+  const [tokenFormError, setTokenFormError] = useState('');
   const [isCreatingToken, setIsCreatingToken] = useState(false);
+  const [newlyCreatedToken, setNewlyCreatedToken] = useState(null);
   const [copiedTokenId, setCopiedTokenId] = useState(null);
 
   // Resources & Prompts State
@@ -172,8 +177,8 @@ export default function McpIntegrationStudio({
   const fetchResourcesAndPrompts = async () => {
     try {
       const [resR, resP] = await Promise.all([
-        fetch('/v1/mcp/resources'),
-        fetch('/v1/mcp/prompts')
+        fetch('/v1/mcp/resources', { headers: getStudioAuthHeaders() }),
+        fetch('/v1/mcp/prompts', { headers: getStudioAuthHeaders() })
       ]);
       if (resR.ok) {
         const dataR = await resR.json();
@@ -191,7 +196,7 @@ export default function McpIntegrationStudio({
   // Fetch Proxy Tools
   const fetchProxyTools = async () => {
     try {
-      const res = await fetch('/v1/mcp/proxies');
+      const res = await fetch('/v1/mcp/proxies', { headers: getStudioAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
         setProxyTools(data.tools || []);
@@ -305,9 +310,7 @@ export default function McpIntegrationStudio({
         body: JSON.stringify({
           tool: selectedTool,
           arguments: args,
-          client_type: 'MCP Studio',
-          actor_id: actorId,
-          actor_role: actorRole
+          client_type: 'MCP Studio'
         })
       });
 
@@ -376,7 +379,11 @@ export default function McpIntegrationStudio({
 
   const handleCreateToken = async (e) => {
     e.preventDefault();
-    if (!newTokenName || !newTokenAgentId) return;
+    if (!newTokenName || !newTokenAgentId) {
+      setTokenFormError('Token label and Agent ID are required.');
+      return;
+    }
+    setTokenFormError('');
     setIsCreatingToken(true);
     try {
       const res = await fetch('/v1/mcp/tokens', {
@@ -387,19 +394,31 @@ export default function McpIntegrationStudio({
           agent_id: newTokenAgentId,
           role: newTokenRole,
           allowed_tools: newTokenTools,
+          scopes: newTokenScopes.length > 0 ? newTokenScopes : ['mcp:tools'],
           rate_limit_rpm: Number(newTokenRpm),
-          organization_id: activeOrg?.id || '11111111-1111-1111-1111-111111111111'
+          expires_in_days: Number(newTokenExpiresDays)
         })
       });
       if (res.ok) {
         const created = await res.json();
+        setNewlyCreatedToken(created);
         setAgentTokens(prev => [created, ...prev]);
         setShowCreateTokenModal(false);
         setNewTokenName('');
         setNewTokenAgentId('');
-        showToast?.("API Token created!");
+        setNewTokenTools([]);
+        setNewTokenScopes(['mcp:tools']);
+        setNewTokenExpiresDays(90);
+        setTokenFormError('');
+        showToast?.("API Token created! Copy the secret now—it won't be shown again.");
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        const msg = errData.detail || `Failed to create token (${res.status})`;
+        setTokenFormError(msg);
+        showToast?.(msg, "error");
       }
     } catch (e) {
+      setTokenFormError(e.message);
       showToast?.(`Failed to create token: ${e.message}`, "error");
     } finally {
       setIsCreatingToken(false);
@@ -432,8 +451,7 @@ export default function McpIntegrationStudio({
         body: JSON.stringify({
           tool_id: selectedProxyTool.id,
           arguments: parsedArgs,
-          actor_id: 'autonomous-proxy-agent',
-          actor_role: proxyActorRole
+          simulate_role: proxyActorRole
         })
       });
       if (res.ok) {
@@ -449,16 +467,19 @@ export default function McpIntegrationStudio({
   };
 
   const getClientConfigCode = () => {
-    const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
+    const apiBase = (typeof window !== 'undefined' && window.location?.origin)
+      ? `${window.location.origin}/v1/mcp`
+      : 'http://127.0.0.1:8000/v1/mcp';
+    const tokenPlaceholder = newlyCreatedToken?.token || '<YOUR_TOKEN>';
     if (activeSnippet === 'claude') {
       return JSON.stringify({
         mcpServers: {
           "context-trust-layer": {
             command: "python",
-            args: ["-m", "app.mcp.client_stdio"],
+            args: ["backend/mcp_stdio.py"],
             env: {
-              CONTEXT_LAYER_API_URL: "http://127.0.0.1:8000/v1/mcp",
-              CONTEXT_LAYER_ORG_ID: orgId
+              CONTEXT_LAYER_API_URL: apiBase,
+              TRULIN_MCP_TOKEN: tokenPlaceholder
             }
           }
         }
@@ -467,8 +488,10 @@ export default function McpIntegrationStudio({
       return JSON.stringify({
         mcpServers: {
           "context-trust-layer": {
-            url: "http://127.0.0.1:8000/v1/mcp",
-            headers: { "X-Organization-Id": orgId }
+            url: apiBase,
+            headers: {
+              "Authorization": `Bearer ${tokenPlaceholder}`
+            }
           }
         }
       }, null, 2);
@@ -476,20 +499,19 @@ export default function McpIntegrationStudio({
       return JSON.stringify({
         mcpServers: {
           "context-trust-layer-sse": {
-            url: "http://127.0.0.1:8000/v1/mcp/sse",
+            url: `${apiBase}/sse`,
             transport: "sse",
             headers: {
-              "X-Organization-Id": orgId,
-              "Authorization": "Bearer trulin_mcp_secops_live_9a8b7c"
+              "Authorization": `Bearer ${tokenPlaceholder}`
             }
           }
         }
       }, null, 2);
     }
-    return `curl -X POST http://127.0.0.1:8000/v1/mcp \\
+    return `curl -X POST ${apiBase} \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer trulin_mcp_claude_live_9a8b7c6d5e4f" \\
-  -d '{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "context_trust_get_trusted_context", "arguments": {"query": "refund policy", "organization_id": "${orgId}"}}, "id": 1}'`;
+  -H "Authorization: Bearer ${tokenPlaceholder}" \\
+  -d '{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "context_trust_get_trusted_context", "arguments": {"query": "refund policy"}}, "id": 1}'`;
   };
 
   const subViewsList = [
@@ -843,28 +865,24 @@ export default function McpIntegrationStudio({
               <div style={{ fontSize: '0.72rem', color: '#64748B', fontWeight: 600 }}>Total transactions</div>
               <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: '6px' }}>
                 <span style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0F172A' }}>{telemetryStats.total_invocations}</span>
-                <span style={{ fontSize: '0.68rem', color: '#16A34A', background: '#F0FDF4', padding: '1px 6px', borderRadius: '10px', fontWeight: 700 }}>+12%</span>
               </div>
             </div>
             <div className="mcp-kpi-card stripe-green">
               <div style={{ fontSize: '0.72rem', color: '#64748B', fontWeight: 600 }}>Allowed</div>
               <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: '6px' }}>
                 <span style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0F172A' }}>{telemetryStats.allowed_count}</span>
-                <span style={{ fontSize: '0.68rem', color: '#16A34A', background: '#F0FDF4', padding: '1px 6px', borderRadius: '10px', fontWeight: 700 }}>60%</span>
               </div>
             </div>
             <div className="mcp-kpi-card stripe-red">
               <div style={{ fontSize: '0.72rem', color: '#64748B', fontWeight: 600 }}>Blocked</div>
               <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: '6px' }}>
                 <span style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0F172A' }}>{telemetryStats.blocked_count}</span>
-                <span style={{ fontSize: '0.68rem', color: '#DC2626', background: '#FEF2F2', padding: '1px 6px', borderRadius: '10px', fontWeight: 700 }}>20%</span>
               </div>
             </div>
             <div className="mcp-kpi-card stripe-blue">
               <div style={{ fontSize: '0.72rem', color: '#64748B', fontWeight: 600 }}>Average latency</div>
               <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: '6px' }}>
                 <span style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0F172A' }}>{telemetryStats.avg_latency_ms} ms</span>
-                <span style={{ fontSize: '0.68rem', color: '#16A34A', background: '#F0FDF4', padding: '1px 6px', borderRadius: '10px', fontWeight: 700 }}>-6%</span>
               </div>
             </div>
           </div>
@@ -976,6 +994,40 @@ export default function McpIntegrationStudio({
             </button>
           </div>
 
+          {/* One-time secret reveal banner */}
+          {newlyCreatedToken?.token && (
+            <div style={{ background: '#F0FDF4', border: '1px solid #86EFAC', borderRadius: '12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '0.82rem', color: '#166534' }}>
+                  Token created: {newlyCreatedToken.name} (copy now — shown only once)
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => setNewlyCreatedToken(null)}
+                  style={{ background: 'transparent', border: 'none', color: '#166534', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: '#FFFFFF', border: '1px solid #BBF7D0', borderRadius: '8px', padding: '8px 12px', fontFamily: 'monospace', fontSize: '0.76rem' }}>
+                <span style={{ wordBreak: 'break-all', color: '#0F172A' }}>{newlyCreatedToken.token}</span>
+                <button
+                  type="button"
+                  className="btn-mcp-orange"
+                  onClick={() => {
+                    navigator.clipboard.writeText(newlyCreatedToken.token);
+                    setCopiedTokenId(newlyCreatedToken.id);
+                    showToast?.("Secret token copied!");
+                    setTimeout(() => setCopiedTokenId(null), 2000);
+                  }}
+                  style={{ padding: '5px 12px', fontSize: '0.72rem', flexShrink: 0 }}
+                >
+                  {copiedTokenId === newlyCreatedToken.id ? "Copied" : "Copy Secret"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Tokens 4-Col Grid */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
             {agentTokens.map((t, idx) => (
@@ -1003,19 +1055,8 @@ export default function McpIntegrationStudio({
                 </div>
 
                 <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.72rem', fontFamily: 'monospace' }}>
-                  <span style={{ color: '#475569' }}>trulin_mcp_••••••••••••</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(t.token);
-                      setCopiedTokenId(t.id);
-                      showToast?.("Token copied!");
-                      setTimeout(() => setCopiedTokenId(null), 2000);
-                    }}
-                    style={{ background: 'transparent', border: 'none', color: '#F97316', fontWeight: 700, cursor: 'pointer', fontSize: '0.7rem' }}
-                  >
-                    {copiedTokenId === t.id ? "Copied" : "Copy"}
-                  </button>
+                  <span style={{ color: '#475569' }}>{t.token_prefix || 'trulin_mcp_••••••••'}</span>
+                  <span style={{ color: '#94A3B8', fontSize: '0.66rem', fontFamily: 'sans-serif' }}>Hashed</span>
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.7rem', color: '#64748B' }}>
@@ -1040,11 +1081,22 @@ export default function McpIntegrationStudio({
             ))}
           </div>
 
-          {/* Modal */}
-          {showCreateTokenModal && (
-            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
-              <div style={{ background: '#FFFFFF', borderRadius: '14px', width: '460px', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+          {/* Modal (rendered in document.body portal to escape .mcp-view-animated stacking context) */}
+          {showCreateTokenModal && createPortal(
+            <div
+              onClick={() => { setShowCreateTokenModal(false); setTokenFormError(''); }}
+              style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 99999, padding: '16px' }}
+            >
+              <div
+                onClick={e => e.stopPropagation()}
+                style={{ background: '#FFFFFF', borderRadius: '14px', width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px', boxShadow: '0 24px 48px rgba(15, 23, 42, 0.25)' }}
+              >
                 <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700 }}>Issue Agent API Token</h3>
+                {tokenFormError && (
+                  <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: '8px', padding: '8px 12px', fontSize: '0.76rem' }}>
+                    {tokenFormError}
+                  </div>
+                )}
                 <div>
                   <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B' }}>Token Label</label>
                   <input
@@ -1067,7 +1119,7 @@ export default function McpIntegrationStudio({
                     style={{ width: '100%', padding: '8px 12px', fontSize: '0.82rem', marginTop: '4px' }}
                   />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
                   <div>
                     <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B' }}>Role</label>
                     <select
@@ -1076,32 +1128,97 @@ export default function McpIntegrationStudio({
                       onChange={e => setNewTokenRole(e.target.value)}
                       style={{ width: '100%', padding: '8px 12px', fontSize: '0.82rem', marginTop: '4px' }}
                     >
+                      <option value="viewer">Viewer</option>
+                      <option value="support">Support</option>
                       <option value="developer">Developer</option>
                       <option value="secops">SecOps</option>
                       <option value="finance">Finance</option>
-                      <option value="support">Support</option>
+                      <option value="data_owner">Data Owner</option>
                       <option value="admin">Admin</option>
                     </select>
                   </div>
                   <div>
-                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B' }}>Rate Limit (RPM)</label>
+                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B' }}>Rate Limit (1–600)</label>
                     <input
                       type="number"
+                      min={1}
+                      max={600}
                       className="input-field"
                       value={newTokenRpm}
                       onChange={e => setNewTokenRpm(e.target.value)}
                       style={{ width: '100%', padding: '8px 12px', fontSize: '0.82rem', marginTop: '4px' }}
                     />
                   </div>
+                  <div>
+                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B' }}>Expiry Days (1–365)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      className="input-field"
+                      value={newTokenExpiresDays}
+                      onChange={e => setNewTokenExpiresDays(e.target.value)}
+                      style={{ width: '100%', padding: '8px 12px', fontSize: '0.82rem', marginTop: '4px' }}
+                    />
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setShowCreateTokenModal(false)}>Cancel</button>
+                <div>
+                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B', display: 'block', marginBottom: '6px' }}>
+                    Allowed Tools (empty = deny all; select explicitly for least privilege)
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '10px' }}>
+                    {toolsList.map((tool) => {
+                      const checked = newTokenTools.includes(tool.id);
+                      return (
+                        <label key={tool.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', color: '#334155', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setNewTokenTools(prev =>
+                                checked ? prev.filter(t => t !== tool.id) : [...prev, tool.id]
+                              );
+                            }}
+                          />
+                          <span>{tool.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B', display: 'block', marginBottom: '4px' }}>
+                    Scopes (permits:verify is reserved for platform enforcement gateways)
+                  </label>
+                  <div style={{ display: 'flex', gap: '14px', fontSize: '0.74rem', color: '#334155' }}>
+                    {['mcp:tools', 'tokens:manage'].map((sc) => {
+                      const checked = newTokenScopes.includes(sc);
+                      return (
+                        <label key={sc} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setNewTokenScopes(prev =>
+                                checked ? prev.filter(s => s !== sc) : [...prev, sc]
+                              );
+                            }}
+                          />
+                          <code>{sc}</code>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => { setShowCreateTokenModal(false); setTokenFormError(''); }}>Cancel</button>
                   <button type="button" className="btn-mcp-orange" onClick={handleCreateToken} disabled={isCreatingToken} style={{ padding: '8px 16px' }}>
                     {isCreatingToken ? "Generating..." : "Generate Token"}
                   </button>
                 </div>
               </div>
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       )}
@@ -1221,6 +1338,27 @@ export default function McpIntegrationStudio({
                 {isHydratingPrompt ? "Hydrating..." : "Hydrate prompt"}
               </button>
             </div>
+
+            {hydratedPrompt && (
+              <div style={{ background: '#18181B', color: '#FCD34D', padding: '12px', borderRadius: '8px', maxHeight: '200px', overflowY: 'auto', fontFamily: 'monospace', fontSize: '0.72rem', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ color: '#93C5FD', fontWeight: 700, fontFamily: 'sans-serif' }}>{hydratedPrompt.description || selectedPromptName}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(JSON.stringify(hydratedPrompt, null, 2));
+                      showToast?.("Hydrated prompt copied!");
+                    }}
+                    style={{ background: '#27272A', border: '1px solid #3F3F46', color: '#A1A1AA', borderRadius: '5px', padding: '2px 8px', fontSize: '0.66rem', cursor: 'pointer' }}
+                  >
+                    Copy
+                  </button>
+                </div>
+                <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                  {hydratedPrompt.messages?.map(m => `[${m.role}]\n${m.content?.text || ''}`).join('\n\n') || JSON.stringify(hydratedPrompt, null, 2)}
+                </pre>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1417,8 +1555,7 @@ export default function McpIntegrationStudio({
                     body: JSON.stringify({
                       tool_name: interceptToolName,
                       arguments: JSON.parse(interceptArgs),
-                      actor_id: 'test-agent',
-                      actor_role: interceptRole
+                      simulate_role: interceptRole
                     })
                   });
                   if (res.ok) {

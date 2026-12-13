@@ -17,7 +17,7 @@ async def test_mcp_manifest_contains_full_primitives():
         assert "tools" in data["capabilities"]
         assert "resources" in data["capabilities"]
         assert "prompts" in data["capabilities"]
-        assert "sampling" in data["capabilities"]
+        assert "sampling" not in data["capabilities"]
         assert "/v1/mcp/sse" in data["endpoints"]["sse"]
 
 
@@ -25,8 +25,12 @@ async def test_mcp_manifest_contains_full_primitives():
 async def test_mcp_resources_and_prompts_discovery():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Unauthenticated discovery must be rejected
+        assert (await client.get("/v1/mcp/resources")).status_code == 401
+        assert (await client.get("/v1/mcp/prompts")).status_code == 401
+
         # Resources
-        res_r = await client.get("/v1/mcp/resources")
+        res_r = await client.get("/v1/mcp/resources", headers=ADMIN_MCP_HEADERS)
         assert res_r.status_code == 200
         data_r = res_r.json()
         assert len(data_r["resources"]) >= 4
@@ -43,7 +47,7 @@ async def test_mcp_resources_and_prompts_discovery():
         assert "refund_window_days" in read_res.json()["text"]
 
         # Prompts
-        res_p = await client.get("/v1/mcp/prompts")
+        res_p = await client.get("/v1/mcp/prompts", headers=ADMIN_MCP_HEADERS)
         assert res_p.status_code == 200
         data_p = res_p.json()
         assert len(data_p["prompts"]) >= 3
@@ -123,8 +127,11 @@ async def test_mcp_telemetry_and_tokens():
 async def test_mcp_proxies_execution():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Unauthenticated proxy list must be rejected
+        assert (await client.get("/v1/mcp/proxies")).status_code == 401
+
         # List proxy tools
-        res_p = await client.get("/v1/mcp/proxies")
+        res_p = await client.get("/v1/mcp/proxies", headers=ADMIN_MCP_HEADERS)
         assert res_p.status_code == 200
         proxies = res_p.json()["tools"]
         assert len(proxies) >= 4
