@@ -104,62 +104,47 @@ async def register_user(
             detail="An account with this email address is already registered.",
         )
 
-    # 2. Resolve or create organization
+    # 2. Always create a NEW isolated organization workspace on public signup (never auto-join an existing tenant by name/domain)
     org_name = req.organization_name.strip() if req.organization_name else ""
     if org_name:
-        org_stmt = select(Organization).where(Organization.name.ilike(org_name)).limit(1)
-        res_org = await db.execute(org_stmt)
-        org = res_org.scalar_one_or_none()
-        if not org:
-            org_slug = re.sub(r"[^a-zA-Z0-9-]", "-", org_name.lower())[:50]
-            org = Organization(
-                id=uuid.uuid4(),
-                name=org_name,
-                slug=org_slug,
-            )
-            db.add(org)
-            await db.flush()
+        base_slug = re.sub(r"[^a-zA-Z0-9-]", "-", org_name.lower()).strip("-")[:40] or "org"
+        org = Organization(
+            id=uuid.uuid4(),
+            name=org_name,
+            slug=f"{base_slug}-{uuid.uuid4().hex[:8]}",
+        )
+        db.add(org)
+        await db.flush()
     else:
-        # Automatically provision organization for personal / demo / corporate domain
         domain = email_clean.split("@")[-1] if "@" in email_clean else ""
         if domain in ["gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com"]:
             org_title = f"{name_clean}'s Workspace"
             org_slug = f"user-{uuid.uuid4().hex[:8]}"
-            org = Organization(
-                id=uuid.uuid4(),
-                name=org_title,
-                slug=org_slug,
-            )
-            db.add(org)
-            await db.flush()
         else:
             base_name = domain.split(".")[0].replace("-", " ").title() if domain else "Enterprise Tenant"
+            base_slug = domain.replace(".", "-")[:40] if domain else "enterprise"
             org_title = f"{base_name} Workspace"
-            org_slug = domain.replace(".", "-")[:50] if domain else "enterprise"
-            org_stmt = select(Organization).where((Organization.slug == org_slug) | (Organization.name.ilike(org_title))).limit(1)
-            res_org = await db.execute(org_stmt)
-            org = res_org.scalar_one_or_none()
-            if not org:
-                org = Organization(
-                    id=uuid.uuid4(),
-                    name=org_title,
-                    slug=org_slug,
-                )
-                db.add(org)
-                await db.flush()
+            org_slug = f"{base_slug}-{uuid.uuid4().hex[:8]}"
+        org = Organization(
+            id=uuid.uuid4(),
+            name=org_title,
+            slug=org_slug,
+        )
+        db.add(org)
+        await db.flush()
 
-    # 3. Create user with hashed password
+    # 3. Create user with hashed password (creator of new org is ADMIN; client-supplied req.role is ignored)
     hashed_pwd = get_password_hash(req.password)
     user_id = uuid.uuid4()
     avatar = f"https://api.dicebear.com/7.x/bottts/svg?seed={name_clean.replace(' ', '')}"
-    
+
     new_user = User(
         id=user_id,
         organization_id=org.id,
         name=name_clean,
         email=email_clean,
         hashed_password=hashed_pwd,
-        role=req.role or UserRole.ADMIN,
+        role=UserRole.ADMIN,
         status=RecordStatus.ACTIVE,
         is_verified=True,
         avatar_url=avatar,
@@ -282,7 +267,13 @@ async def persona_quick_login(
     req: PersonaLoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """One-click instant authentication for pre-seeded enterprise personas."""
+    """One-click instant authentication for pre-seeded enterprise personas (dev environments only)."""
+    from app.core.config import settings
+    if not settings.is_dev_env():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Persona login is disabled outside development environments.",
+        )
     stmt = select(User).options(selectinload(User.organization))
     
     if req.user_id:

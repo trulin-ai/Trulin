@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.security import decode_token
 from app.db.database import get_db
 from app.db.enums import RecordStatus, UserRole
@@ -146,8 +147,8 @@ def require_permission(permission: Permission):
             except Exception:
                 pass
 
-        # 2. Check if user_role query parameter was provided (for testing or API clients)
-        if user_role:
+        # 2. Dev-only: Check if user_role query parameter was provided (disabled outside dev environments)
+        if settings.is_dev_env() and user_role:
             if not has_permission(user_role, permission):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -157,14 +158,15 @@ def require_permission(permission: Permission):
             res_u = await db.execute(u_stmt)
             return res_u.scalar_one_or_none()
 
-        # 3. Fallback: resolve active authorized user for seamless UI operations
-        for fallback_role in ("admin", "data_owner", "auditor"):
-            if has_permission(fallback_role, permission):
-                u_stmt = select(User).where((User.role == fallback_role) & (User.status == RecordStatus.ACTIVE)).limit(1)
-                res_u = await db.execute(u_stmt)
-                fallback_u = res_u.scalar_one_or_none()
-                if fallback_u:
-                    return fallback_u
+        # 3. Dev-only fallback: resolve active authorized user for local UI demos (disabled outside dev environments)
+        if settings.is_dev_env():
+            for fallback_role in ("admin", "data_owner", "auditor"):
+                if has_permission(fallback_role, permission):
+                    u_stmt = select(User).where((User.role == fallback_role) & (User.status == RecordStatus.ACTIVE)).limit(1)
+                    res_u = await db.execute(u_stmt)
+                    fallback_u = res_u.scalar_one_or_none()
+                    if fallback_u:
+                        return fallback_u
 
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
