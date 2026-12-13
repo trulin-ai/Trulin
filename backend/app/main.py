@@ -38,10 +38,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Enable CORS for deployed and local clients
+# Enable CORS strictly from configured origins (no wildcard '*' with credentials)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

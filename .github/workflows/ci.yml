@@ -44,7 +44,9 @@ jobs:
       APP_ENV: test
       LLM_PROVIDER: mock
       SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long
-      JWT_SECRET: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      MCP_PERMIT_KEYS: '{"v1":"ci-test-mcp-permit-signing-key-at-least-32-chars"}'
+      MCP_PERMIT_ACTIVE_KID: v1
 
     steps:
       - name: Checkout Source Code
@@ -77,6 +79,11 @@ jobs:
         run: |
           cd backend
           pytest tests/integration/test_folder_golden_eval.py tests/unit/test_pdf_kerning_and_budget_fixes.py tests/unit/test_retrieval_pruning_regression.py tests/integration/test_scope_and_relevance.py tests/integration/test_phase0_eval_baseline.py tests/benchmark/test_evaluation_contract.py -v --tb=short
+
+      - name: Run Auth Gates & MCP Security Test Suites
+        run: |
+          cd backend
+          pytest tests/unit/test_auth_gates.py tests/test_mcp_server.py tests/unit/test_mcp_middleware.py tests/unit/test_mcp_advanced_features.py tests/unit/test_mcp_phase1_security.py tests/unit/test_mcp_second_review.py tests/unit/test_mcp_third_review.py tests/unit/test_mcp_fourth_review.py tests/unit/test_mcp_fifth_review.py tests/unit/test_mcp_phase2.py -v --tb=short
 
   # =========================================================================
   # 2. FRONTEND: DEPENDENCIES & PRODUCTION ASSET BUNDLE BUILD (VITE)
@@ -144,7 +151,9 @@ jobs:
       APP_ENV: test
       LLM_PROVIDER: mock
       SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long
-      JWT_SECRET: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      MCP_PERMIT_KEYS: '{"v1":"ci-test-mcp-permit-signing-key-at-least-32-chars"}'
+      MCP_PERMIT_ACTIVE_KID: v1
 
     steps:
       - name: Checkout Source Code

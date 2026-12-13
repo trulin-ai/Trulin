@@ -40,6 +40,10 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("PLATFORM_OPERATOR_USER_IDS", "TRULIN_PLATFORM_OPERATOR_USER_IDS"),
     )
+    cors_origins: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CORS_ORIGINS", "TRULIN_CORS_ORIGINS"),
+    )
 
     postgres_server: str = "127.0.0.1"
     postgres_user: str = "context_user"
@@ -161,6 +165,13 @@ class Settings(BaseSettings):
                 raise ValueError(f"Invalid UUID in PLATFORM_OPERATOR_USER_IDS: '{val}'") from exc
             result.add(str(parsed).lower())
         return frozenset(result)
+
+    def get_cors_origins(self) -> list[str]:
+        if self.cors_origins and self.cors_origins.strip():
+            return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        if self.is_dev_env():
+            return ["http://localhost:4000", "http://127.0.0.1:4000", "http://localhost:5173", "http://127.0.0.1:5173"]
+        return []
 
     def get_permit_keyring(self) -> Tuple[str, Dict[str, str]]:
         """

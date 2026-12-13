@@ -9,7 +9,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-context_trust}
       POSTGRES_USER: ${POSTGRES_USER:-context_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-context_prod_password_secure_2026}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -34,13 +34,20 @@ services:
       - WEB_CONCURRENCY=${WEB_CONCURRENCY:-4}
       - POSTGRES_SERVER=postgres
       - POSTGRES_USER=${POSTGRES_USER:-context_user}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-context_prod_password_secure_2026}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
       - POSTGRES_DB=${POSTGRES_DB:-context_trust}
       - POSTGRES_PORT=5432
-      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-context_user}:${POSTGRES_PASSWORD:-context_prod_password_secure_2026}@postgres:5432/${POSTGRES_DB:-context_trust}
-      - SECRET_KEY=${SECRET_KEY:-prod_super_secret_signing_key_at_least_32_bytes}
-      - JWT_SECRET=${JWT_SECRET:-prod_super_secret_jwt_key_at_least_32_bytes}
-      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-context_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}@postgres:5432/${POSTGRES_DB:-context_trust}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in production}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in production}
+      - MCP_PERMIT_KEYS=${MCP_PERMIT_KEYS:?MCP_PERMIT_KEYS must be set in production}
+      - MCP_PERMIT_ACTIVE_KID=${MCP_PERMIT_ACTIVE_KID:-v1}
+      - PLATFORM_OPERATOR_USER_IDS=${PLATFORM_OPERATOR_USER_IDS:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS must be set in production}
+      - LLM_PROVIDER=${LLM_PROVIDER:-openai}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
