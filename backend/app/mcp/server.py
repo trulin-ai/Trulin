@@ -21,8 +21,11 @@ from app.db.models.user_activity import UserActivityLog
 from app.decision_engine.evaluator import DecisionEvaluator
 from app.schemas.context import ContextQueryRequest
 from app.schemas.decision import DecisionActor, DecisionContextItem, DecisionEvaluateRequest
+from app.schemas.mcp_auth import ADMIN_CAPABLE_ROLES, McpPrincipal
 from app.retrieval.engine import ContextRetrievalEngine
 from app.services.claim_gate_evaluator import ClaimGateEvaluator
+
+ADMIN_ONLY_TOOLS = frozenset({"context_trust_steward_audit"})
 
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -328,17 +331,37 @@ MCP_TOOLS = [
 DEFAULT_DEMO_ORG_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 
 
-def _resolve_org_uuid(args: Dict[str, Any]) -> uuid.UUID:
-    """Derives organization UUID from authenticated token context first, then arguments."""
-    org_id_str = args.get("_auth_organization_id") or args.get("organization_id") or str(DEFAULT_DEMO_ORG_ID)
-    try:
-        return uuid.UUID(str(org_id_str))
-    except Exception:
-        return DEFAULT_DEMO_ORG_ID
+def _strip_reserved_keys(args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Unconditionally strips any '_' prefixed keys from client-supplied arguments."""
+    if not isinstance(args, dict):
+        return {}
+    return {k: v for k, v in args.items() if not str(k).startswith("_")}
 
 
-def _resolve_workspace_uuid(args: Dict[str, Any]) -> Optional[uuid.UUID]:
-    ws_id_str = args.get("_auth_workspace_id") or args.get("workspace_id")
+def _resolve_org_uuid(args: Dict[str, Any], principal: Optional[McpPrincipal] = None) -> uuid.UUID:
+    """
+    Derives organization UUID from authenticated McpPrincipal.
+    Fails closed (PermissionError) if a non-platform-operator principal lacks organization_id.
+    Only platform operators (or unauthenticated internal calls with no principal) may specify organization_id.
+    """
+    if principal is not None:
+        if principal.organization_id:
+            return uuid.UUID(str(principal.organization_id))
+        if principal.is_platform_operator:
+            org_id_str = args.get("organization_id")
+            if not org_id_str:
+                raise PermissionError("Forbidden: Platform operator must specify organization_id")
+            return uuid.UUID(str(org_id_str))
+        raise PermissionError("Forbidden: Principal has no organization_id (fail-closed)")
+
+    org_id_str = args.get("organization_id")
+    if not org_id_str:
+        raise PermissionError("Forbidden: Missing organization_id (fail-closed)")
+    return uuid.UUID(str(org_id_str))
+
+
+def _resolve_workspace_uuid(args: Dict[str, Any], principal: Optional[McpPrincipal] = None) -> Optional[uuid.UUID]:
+    ws_id_str = (principal.workspace_id if principal and principal.workspace_id else None) or args.get("workspace_id")
     if not ws_id_str or str(ws_id_str).lower() == "all":
         return None
     try:
@@ -439,12 +462,16 @@ async def persist_mcp_audit_event(
 # -------------------------------------------------------------
 # MCP Tool Execution Handlers
 # -------------------------------------------------------------
-async def handle_get_trusted_context(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
-    org_id = _resolve_org_uuid(args)
-    ws_id = _resolve_workspace_uuid(args)
+async def handle_get_trusted_context(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
+    org_id = _resolve_org_uuid(args, principal)
+    ws_id = _resolve_workspace_uuid(args, principal)
     allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
 
-    agent_id_str = args.get("agent_id") or args.get("_auth_actor_id") or "88888888-8888-8888-8888-888888888888"
+    agent_id_str = (principal.agent_id if principal else None) or args.get("agent_id") or "88888888-8888-8888-8888-888888888888"
     try:
         agent_id = uuid.UUID(str(agent_id_str))
     except Exception:
@@ -597,14 +624,18 @@ async def handle_get_trusted_context(session: AsyncSession, args: Dict[str, Any]
     }
 
 
-async def handle_evaluate_decision(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
+async def handle_evaluate_decision(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
     evaluator = DecisionEvaluator(session=session)
     
-    actor_id_str = args.get("actor_id") or args.get("_auth_actor_id") or "ai-agent-default"
-    actor_role = args.get("actor_role") or args.get("_auth_actor_role") or "support"
+    actor_id_str = (principal.agent_id if principal else None) or "ai-agent-default"
+    actor_role = (principal.effective_role if principal else None) or "support"
     action_type = args.get("action_type") or args.get("decision") or "Evaluate enterprise request"
     
-    org_id = _resolve_org_uuid(args)
+    org_id = _resolve_org_uuid(args, principal)
 
     context_items = []
     for c in args.get("candidate_claims", []):
@@ -705,9 +736,13 @@ async def handle_evaluate_decision(session: AsyncSession, args: Dict[str, Any]) 
     }
 
 
-async def handle_search_claims(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
-    org_id = _resolve_org_uuid(args)
-    ws_id = _resolve_workspace_uuid(args)
+async def handle_search_claims(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
+    org_id = _resolve_org_uuid(args, principal)
+    ws_id = _resolve_workspace_uuid(args, principal)
     allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
 
     search_text = args.get("search_text", "").strip()
@@ -811,9 +846,13 @@ async def handle_search_claims(session: AsyncSession, args: Dict[str, Any]) -> D
     }
 
 
-async def handle_check_conflicts(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
-    org_id = _resolve_org_uuid(args)
-    ws_id = _resolve_workspace_uuid(args)
+async def handle_check_conflicts(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
+    org_id = _resolve_org_uuid(args, principal)
+    ws_id = _resolve_workspace_uuid(args, principal)
     allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
     claim_text = args.get("claim_text", "").strip()
 
@@ -874,10 +913,14 @@ async def handle_check_conflicts(session: AsyncSession, args: Dict[str, Any]) ->
     }
 
 
-async def handle_get_lineage(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
+async def handle_get_lineage(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
     from app.services.lineage_service import LineageService
-    org_id = _resolve_org_uuid(args)
-    ws_id = _resolve_workspace_uuid(args)
+    org_id = _resolve_org_uuid(args, principal)
+    ws_id = _resolve_workspace_uuid(args, principal)
     allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
 
     claim_id_str = args.get("claim_id")
@@ -962,28 +1005,37 @@ async def handle_get_lineage(session: AsyncSession, args: Dict[str, Any]) -> Dic
     return graph
 
 
-async def handle_steward_audit(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
+async def handle_steward_audit(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
     from app.services.steward_agent import StewardAgentService
-    org_id = _resolve_org_uuid(args)
+    org_id = _resolve_org_uuid(args, principal)
 
     service = StewardAgentService(session)
     return await service.run_context_audit(org_id)
 
 
-async def handle_intercept_tool_call(session: AsyncSession, args: Dict[str, Any]) -> Dict[str, Any]:
+async def handle_intercept_tool_call(
+    session: AsyncSession,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Dict[str, Any]:
     from app.services.mcp_middleware_service import intercept_tool_call
     from app.schemas.mcp_middleware import ToolCallProposal
-    org_id = _resolve_org_uuid(args)
+    org_id = _resolve_org_uuid(args, principal)
     proposal = ToolCallProposal(
         tool_name=args.get("tool_name", ""),
         arguments=args.get("arguments", {}),
-        actor_id=args.get("actor_id") or args.get("_auth_actor_id") or "mcp-agent",
-        actor_role=args.get("actor_role") or args.get("_auth_actor_role") or "support",
+        actor_id=(principal.agent_id if principal else None) or "mcp-agent",
+        actor_role=(principal.effective_role if principal else None) or "support",
         organization_id=org_id,
-        workspace_id=args.get("_auth_workspace_id") or args.get("workspace_id"),
+        workspace_id=(principal.workspace_id if principal else None),
         justification=args.get("justification"),
     )
-    result = await intercept_tool_call(proposal)
+    is_simulated = bool(principal and (principal.simulated or principal.auth_source == "ui_jwt"))
+    result = await intercept_tool_call(proposal, simulated=is_simulated)
     return result.model_dump(mode="json")
 
 
@@ -1005,37 +1057,38 @@ async def execute_mcp_tool(
     tool_name: str,
     arguments: Dict[str, Any],
     session: AsyncSession,
-    auth_org_id: Optional[str] = None,
-    auth_workspace_id: Optional[str] = None,
-    auth_actor_id: Optional[str] = None,
-    auth_actor_role: Optional[str] = None,
+    principal: Optional[McpPrincipal] = None,
 ) -> Dict[str, Any]:
     handler = TOOL_HANDLERS.get(tool_name)
     if not handler:
         raise ValueError(f"Tool '{tool_name}' not found. Available tools: {list(TOOL_HANDLERS.keys())}")
 
-    scoped_args = dict(arguments or {})
-    if auth_org_id:
-        scoped_args["_auth_organization_id"] = auth_org_id
-    if auth_workspace_id:
-        scoped_args["_auth_workspace_id"] = auth_workspace_id
-    if auth_actor_id:
-        scoped_args["_auth_actor_id"] = auth_actor_id
-    if auth_actor_role:
-        scoped_args["_auth_actor_role"] = auth_actor_role
+    # Central authorization choke point: entitlement & admin-only gate (uses effective_role)
+    if principal is not None:
+        if not principal.can_use_tool(tool_name):
+            raise PermissionError(f"Forbidden: Token is not authorized for tool '{tool_name}'")
+        if tool_name in ADMIN_ONLY_TOOLS:
+            eff_role = (principal.effective_role or "").strip().lower()
+            if eff_role not in ADMIN_CAPABLE_ROLES and not principal.is_platform_operator:
+                raise PermissionError(f"Forbidden: Tool '{tool_name}' requires admin role")
 
-    result = await handler(session, scoped_args)
-    org_uuid = _resolve_org_uuid(scoped_args)
+    clean_args = _strip_reserved_keys(arguments)
+    result = await handler(session, clean_args, principal=principal)
+    org_uuid = _resolve_org_uuid(clean_args, principal)
     verdict = result.get("decision") or result.get("verdict") or "ALLOW"
     await persist_mcp_audit_event(
         session=session,
         organization_id=org_uuid,
-        actor_id=auth_actor_id or scoped_args.get("actor_id", "mcp-agent"),
-        actor_role=auth_actor_role or scoped_args.get("actor_role", "support"),
+        actor_id=(principal.agent_id if principal else None) or "mcp-agent",
+        actor_role=(principal.effective_role if principal else None) or "support",
         action_type=f"mcp_tool:{tool_name}",
         target_id=tool_name,
         target_title=f"MCP Tool {tool_name} ({verdict})",
-        details={"verdict": verdict, "tool_name": tool_name},
+        details={
+            "verdict": verdict,
+            "tool_name": tool_name,
+            "simulated": bool(principal.simulated if principal else False),
+        },
     )
     return result
 
@@ -1046,20 +1099,14 @@ async def execute_mcp_tool(
 async def execute_mcp_resource(
     uri: str,
     session: AsyncSession,
-    auth_org_id: Optional[str] = None,
-    auth_workspace_id: Optional[str] = None,
+    principal: Optional[McpPrincipal] = None,
 ) -> Dict[str, Any]:
-    org_id = DEFAULT_DEMO_ORG_ID
-    if auth_org_id:
-        try:
-            org_id = uuid.UUID(str(auth_org_id))
-        except Exception:
-            org_id = DEFAULT_DEMO_ORG_ID
+    org_id = _resolve_org_uuid({}, principal)
 
     ws_uuid = None
-    if auth_workspace_id and str(auth_workspace_id).lower() != "all":
+    if principal and principal.workspace_id and str(principal.workspace_id).lower() != "all":
         try:
-            ws_uuid = uuid.UUID(str(auth_workspace_id))
+            ws_uuid = uuid.UUID(str(principal.workspace_id))
         except Exception:
             ws_uuid = None
     allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_uuid)
