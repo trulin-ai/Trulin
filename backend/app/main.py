@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
@@ -72,6 +72,26 @@ async def health():
         "database": db_ok,
         "database_error": db_err,
         "database_configured": bool(settings.database_url and "localhost" not in settings.database_url),
+        "app_env": settings.app_env,
+    }
+
+
+@app.get("/ready")
+async def ready():
+    """Readiness probe: verifies database connectivity."""
+    try:
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(text("SELECT 1"))
+            if result.scalar() != 1:
+                raise RuntimeError("Database check failed")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Not ready: {exc}",
+        )
+    return {
+        "status": "ready",
+        "database": True,
         "app_env": settings.app_env,
     }
 
