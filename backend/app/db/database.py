@@ -10,7 +10,13 @@ from app.core.config import settings
 from sqlalchemy.pool import NullPool
 
 connect_args = {}
-if "ssl=" not in (settings.database_url or ""):
+_db_url = settings.database_url or ""
+if "ssl=" not in _db_url and (
+    settings.is_dev_env()
+    or "127.0.0.1" in _db_url
+    or "localhost" in _db_url
+    or "@postgres:" in _db_url
+):
     connect_args["ssl"] = False
 
 # Keep NullPool in test mode (avoids cross-loop asyncpg pool issues in pytest);
