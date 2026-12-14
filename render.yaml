@@ -64,6 +64,15 @@ services:
         value: no-store, no-cache, must-revalidate
     routes:
       - type: rewrite
+        source: /v1/*
+        destination: https://trulin-api.onrender.com/v1/*
+      - type: rewrite
+        source: /health
+        destination: https://trulin-api.onrender.com/health
+      - type: rewrite
+        source: /ready
+        destination: https://trulin-api.onrender.com/ready
+      - type: rewrite
         source: /*
         destination: /index.html
     envVars:
