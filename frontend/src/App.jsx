@@ -58,7 +58,7 @@ import TrulinDocsCenter from './components/TrulinDocsCenter';
 import SignInModal from './components/SignInModal';
 import OrganizationSettingsModal from './components/OrganizationSettingsModal';
 import OrganizationSetupWizardModal from './components/OrganizationSetupWizardModal';
-import OrganizationSetupChecklistBanner from './components/OrganizationSetupChecklistBanner';
+import HomeOverview from './components/HomeOverview';
 import WorkspaceSettingsStudio from './components/WorkspaceSettingsStudio';
 import RbacMatrixModal from './components/RbacMatrixModal';
 import ExecutiveRoiModal from './components/ExecutiveRoiModal';
@@ -691,7 +691,7 @@ export default function App() {
     if (initialUrlState?.tab === 'ingestion') return 'explorer';
     return null;
   });
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [health, setHealth] = useState({ status: 'checking', database: false, version: '0.1.0' });
   const [conflicts, setConflicts] = useState([]);
   const [curatorSubView, setCuratorSubView] = useState(() => initialUrlState?.curatorSubView || 'health'); // 'health' | 'conflicts' | 'drift'
@@ -762,6 +762,7 @@ export default function App() {
   // Unified Header Dropdown State (Strict Mutual Exclusivity & Outside Click)
   const [activeDropdown, setActiveDropdown] = useState(null); // 'org' | 'workspace' | 'persona' | null
   const headerControlsRef = useRef(null);
+  const orgControlsRef = useRef(null);
 
   const isOrgDropdownOpen = activeDropdown === 'org';
   const isWorkspaceDropdownOpen = activeDropdown === 'workspace';
@@ -784,7 +785,9 @@ export default function App() {
 
   useEffect(() => {
     const handleClickOutside = (e) => {
-      if (headerControlsRef.current && !headerControlsRef.current.contains(e.target)) {
+      const inHeader = headerControlsRef.current && headerControlsRef.current.contains(e.target);
+      const inOrg = orgControlsRef.current && orgControlsRef.current.contains(e.target);
+      if (!inHeader && !inOrg) {
         setActiveDropdown(null);
       }
     };
@@ -2479,186 +2482,242 @@ export default function App() {
     }
   };
 
-  const renderHeaderRightControls = () => {
-    // Only display the authenticated user's genuine enterprise organizations
+  const renderLeftOrgSwitcher = () => {
     const displayOrgs = (myOrganizations && myOrganizations.length > 0)
       ? myOrganizations
       : (activeOrg ? [activeOrg] : []);
+    const orgInitial = (activeOrg?.name || 'T').trim().charAt(0).toUpperCase();
 
     return (
-      <div ref={headerControlsRef} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', position: 'relative' }}>
-        {/* 1. ACTIVE ENTERPRISE TENANT ORGANIZATION DROPDOWN */}
-        <div style={{ position: 'relative' }}>
+      <div
+        ref={orgControlsRef}
+        style={{
+          position: 'relative',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          minWidth: '194px',
+          maxWidth: '240px',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
           <button
+            type="button"
             onClick={() => toggleDropdown('org')}
-            className={`top-header-pill ${isOrgDropdownOpen ? 'top-header-pill-active' : ''}`}
-            title={`Active Organization Tenant: ${isOrgReady ? activeOrg?.name : 'Create Organization'}`}
-            style={!isOrgReady ? { border: '1px dashed #64748B', background: 'rgba(100, 116, 139, 0.06)' } : undefined}
+            title={isOrgReady ? activeOrg?.name : 'Create or switch organization'}
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '9px',
+              border: '1px solid #D6D0C4',
+              background: '#FFFFFF',
+              padding: 0,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              flexShrink: 0,
+              fontSize: '1rem',
+              fontWeight: 800,
+              color: '#1E293B',
+            }}
           >
-            <Building2 size={13} style={{ color: isOrgReady ? '#475569' : '#0F172A', flexShrink: 0 }} />
-            <span style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
-              {isOrgReady ? activeOrg.name : (activeOrg?.name && !activeOrg.name.includes('Pending Setup') ? activeOrg.name : 'Create Organization')}
-            </span>
-            {!isOrgReady ? (
-              <span style={{
-                fontSize: '0.58rem',
-                padding: '1px 5px',
-                borderRadius: '3px',
-                background: '#0F172A',
-                color: '#FFFFFF',
-                fontWeight: 800,
-                flexShrink: 0
-              }}>
-                SETUP
-              </span>
-            ) : activeOrg?.member_count != null ? (
-              <span style={{
-                fontSize: '0.62rem',
-                padding: '1px 5px',
-                borderRadius: '4px',
-                background: '#F1F5F9',
-                color: '#334155',
-                border: '1px solid #E2E8F0',
-                fontWeight: 700,
-                flexShrink: 0
-              }}>
-                {activeOrg.member_count}
-              </span>
-            ) : null}
-            <ChevronDown size={11} style={{ color: '#94A3B8', transform: isOrgDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease', flexShrink: 0 }} />
+            {activeOrg?.governance_config?.logo_url ? (
+              <img
+                src={activeOrg.governance_config.logo_url}
+                alt={activeOrg?.name || 'Organization'}
+                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+              />
+            ) : (
+              <span>{orgInitial}</span>
+            )}
           </button>
 
-          {isOrgDropdownOpen && (
-            <div
-              className="dropdown-menu-animated"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% + 6px)',
-                right: 0,
-                background: '#FFFFFF',
-                border: '1px solid #E2E8F0',
-                borderRadius: '10px',
-                boxShadow: '0 12px 28px -4px rgba(15, 23, 42, 0.12), 0 8px 12px -4px rgba(15, 23, 42, 0.06)',
-                zIndex: 260,
-                width: '300px',
-                padding: '8px'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px 6px 6px', borderBottom: '1px solid var(--border-subtle)', marginBottom: '6px' }}>
-                <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Enterprise Organizations
-                </span>
-              </div>
-
-              {!isOrgReady && (
-                <div style={{
-                  padding: '8px 10px',
-                  background: 'rgba(234, 88, 12, 0.08)',
-                  border: '1px solid rgba(234, 88, 12, 0.2)',
-                  borderRadius: '6px',
-                  marginBottom: '8px',
-                  fontSize: '0.72rem',
-                  color: 'var(--text-secondary)'
-                }}>
-                  <div style={{ fontWeight: 700, color: '#EA580C', marginBottom: '2px' }}>Organization Required</div>
-                  Create your organization tenant to activate services.
-                </div>
-              )}
-
-              <div style={{ maxHeight: '180px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                {displayOrgs.map(org => {
-                  const isActive = activeOrg?.id === org.id;
-                  return (
-                    <button
-                      key={org.id}
-                      onClick={() => {
-                        handleSwitchOrganization(org);
-                        closeDropdowns();
-                      }}
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        padding: '8px 12px',
-                        background: isActive ? '#F1F5F9' : 'transparent',
-                        border: 'none',
-                        borderRadius: '5px',
-                        color: isActive ? '#0F172A' : 'var(--text-main)',
-                        fontSize: '0.78rem',
-                        fontWeight: isActive ? 600 : 500,
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        transition: 'background 0.15s ease'
-                      }}
-                      onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = '#F8FAFC'; }}
-                      onMouseLeave={e => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
-                    >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {org.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--border-subtle)', marginTop: '6px', paddingTop: '6px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                <button
-                  onClick={() => {
-                    closeDropdowns();
-                    setShowNewOrgModal(true);
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '7px 8px',
-                    background: '#F8FAFC',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: '5px',
-                    color: '#0F172A',
-                    fontSize: '0.74rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.background = '#F1F5F9'}
-                  onMouseLeave={e => e.currentTarget.style.background = '#F8FAFC'}
-                >
-                  <Plus size={13} />
-                  <span>Create Enterprise Organization</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    closeDropdowns();
-                    setActiveTab('settings');
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '5px 8px',
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.72rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                  onMouseEnter={e => e.currentTarget.style.color = 'var(--text-main)'}
-                  onMouseLeave={e => e.currentTarget.style.color = 'var(--text-secondary)'}
-                >
-                  <Sliders size={12} />
-                  <span>Organization Settings & Whitelists</span>
-                </button>
-              </div>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => toggleDropdown('org')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              border: 'none',
+              background: 'transparent',
+              padding: '4px 2px',
+              cursor: 'pointer',
+              color: '#0F172A',
+              fontSize: '0.88rem',
+              fontWeight: 700,
+              minWidth: 0,
+              flex: 1,
+              textAlign: 'left',
+            }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {isOrgReady ? activeOrg.name : (activeOrg?.name && !activeOrg.name.includes('Pending Setup') ? activeOrg.name : 'Create Org')}
+            </span>
+            <ChevronDown size={14} style={{ color: '#64748B', flexShrink: 0 }} />
+          </button>
         </div>
 
+        <button
+          type="button"
+          onClick={() => {
+            closeDropdowns();
+            setActiveTab('settings');
+          }}
+          title="Organization Settings"
+          style={{
+            width: '28px',
+            height: '28px',
+            borderRadius: '7px',
+            border: 'none',
+            background: 'transparent',
+            color: '#64748B',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+          onMouseEnter={e => { e.currentTarget.style.color = '#0F172A'; }}
+          onMouseLeave={e => { e.currentTarget.style.color = '#64748B'; }}
+        >
+          <Settings size={17} />
+        </button>
+
+        {isOrgDropdownOpen && (
+          <div
+            className="dropdown-menu-animated"
+            style={{
+              position: 'absolute',
+              top: 'calc(100% + 8px)',
+              left: 0,
+              background: '#FFFFFF',
+              border: '1px solid #E2DDD4',
+              borderRadius: '12px',
+              boxShadow: '0 14px 32px -4px rgba(15, 23, 42, 0.14)',
+              zIndex: 260,
+              width: '280px',
+              padding: '8px',
+            }}
+          >
+            <div style={{ maxHeight: '210px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              {displayOrgs.map(org => {
+                const isActive = activeOrg?.id === org.id;
+                const initial = (org.name || 'O').trim().charAt(0).toUpperCase();
+                return (
+                  <button
+                    key={org.id}
+                    type="button"
+                    onClick={() => {
+                      handleSwitchOrganization(org);
+                      closeDropdowns();
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '8px',
+                      background: isActive ? '#FAF8F5' : 'transparent',
+                      border: isActive ? '1px solid #EAE5DD' : '1px solid transparent',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                    onMouseEnter={e => { if (!isActive) e.currentTarget.style.background = '#FAF8F5'; }}
+                    onMouseLeave={e => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <div
+                      style={{
+                        width: '34px',
+                        height: '34px',
+                        borderRadius: '8px',
+                        border: '1px solid #D6D0C4',
+                        background: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 800,
+                        fontSize: '0.9rem',
+                        color: '#0F172A',
+                        flexShrink: 0,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {org?.governance_config?.logo_url ? (
+                        <img src={org.governance_config.logo_url} alt={org.name} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                      ) : initial}
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0F172A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {org.name}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {org.slug || 'organization'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ borderTop: '1px solid #EFECE6', marginTop: '6px', paddingTop: '6px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  closeDropdowns();
+                  setShowNewOrgModal(true);
+                }}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '8px',
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: '8px',
+                  color: '#1E293B',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+                onMouseEnter={e => { e.currentTarget.style.background = '#FAF8F5'; }}
+                onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+              >
+                <div
+                  style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '8px',
+                    border: '1px solid #D6D0C4',
+                    background: '#FAF8F5',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#475569',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Plus size={16} />
+                </div>
+                <span>Add an organization</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderHeaderRightControls = () => {
+    return (
+      <div ref={headerControlsRef} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', position: 'relative' }}>
         {/* 2. ACTIVE DEPARTMENTAL WORKSPACE DROPDOWN */}
         <div style={{ position: 'relative' }}>
           <button
@@ -3058,7 +3117,7 @@ export default function App() {
 
   const getHeaderTabTitle = () => {
     switch (activeTab) {
-      case 'home': return 'Home Overview';
+      case 'home': return 'Dashboard';
       case 'ingestion':
         if (docExplorerView === 'ingest') return 'Upload & Ingest';
         if (docExplorerView === 'connectors') return 'Live Connectors';
@@ -3106,185 +3165,71 @@ export default function App() {
       )}
 
       {/* ========================================================= */}
-      {/* LEFT SIDEBAR MENU (COLLAPSIBLE ICON RAIL WHEN CLOSED)     */}
+      {/* GLOBAL FULL-WIDTH TOP HEADER (BrowserStack-style layout)  */}
       {/* ========================================================= */}
-      <aside className={`sidebar ${!isSidebarOpen ? 'sidebar-collapsed' : ''}`}>
-        {/* Top Section: Brand Header & Primary Navigation Group */}
-        <div style={{ display: 'flex', flexDirection: 'column', width: '100%', minHeight: 0 }}>
-          {/* Brand Header + Icon-Only Open/Close Toggle Button */}
-        {isSidebarOpen ? (
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '4px', padding: '2px', minHeight: '44px' }}>
-            <label
-              title={activeOrg?.id ? `Click to upload square organization logo for ${activeOrg?.name || 'Organization'} (PNG/SVG 1:1)` : (activeOrg?.name || 'Organization')}
-              style={{
-                width: '54px',
-                height: '54px',
-                borderRadius: '10px',
-                border: '1.5px solid #CBD5E1',
-                background: '#FFFFFF',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0px',
-                boxSizing: 'border-box',
-                cursor: activeOrg?.id ? 'pointer' : 'default',
-                boxShadow: '0 1px 3px rgba(15, 23, 42, 0.06)',
-                overflow: 'hidden',
-                position: 'relative',
-              }}
-            >
-              {activeOrg?.governance_config?.logo_url ? (
-                <img
-                  src={activeOrg.governance_config.logo_url}
-                  alt={activeOrg?.name || 'Organization'}
-                  style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
-                />
-              ) : (
-                <img
-                  src="/Trulin-Main-NoBg.png"
-                  alt={activeOrg?.name || 'Trulin'}
-                  style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
-                />
-              )}
-              {activeOrg?.id && (
-                <input
-                  type="file"
-                  accept=".png,.svg,.webp,image/png,image/svg+xml,image/webp"
-                  style={{ display: 'none' }}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (!file) return;
-                    const allowed = ['image/png', 'image/svg+xml', 'image/webp'];
-                    if (!allowed.includes(file.type)) {
-                      showToast?.('Please upload a PNG, SVG, or WebP logo.', 'error');
-                      return;
-                    }
-                    if (file.size > 512 * 1024) {
-                      showToast?.('Logo image must be under 512 KB.', 'error');
-                      return;
-                    }
-                    const reader = new FileReader();
-                    reader.onload = async () => {
-                      const dataUrl = String(reader.result || '');
-                      try {
-                        const token = authToken || localStorage.getItem('ctl_token');
-                        const res = await fetch(`/v1/organizations/${activeOrg.id}/settings`, {
-                          method: 'PATCH',
-                          headers: {
-                            'Content-Type': 'application/json',
-                            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                          },
-                          body: JSON.stringify({
-                            governance_config: {
-                              ...(activeOrg?.governance_config || {}),
-                              logo_url: dataUrl,
-                            },
-                          }),
-                        });
-                        if (!res.ok) throw new Error('Failed to save organization logo');
-                        const updated = await res.json();
-                        setActiveOrg(updated);
-                        showToast?.('Organization logo updated', 'success');
-                      } catch (err) {
-                        showToast?.(err.message || 'Failed to upload logo', 'error');
-                      }
-                    };
-                    reader.readAsDataURL(file);
+      <header className="global-top-bar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+          {renderLeftOrgSwitcher()}
+
+          <nav style={{ display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto' }}>
+            {[
+              { id: 'home', label: 'Dashboard' },
+              ...(isTabVisible('ingestion') ? [{ id: 'ingestion', label: 'Documents' }] : []),
+              ...(isTabVisible('visual_lineage') ? [{ id: 'visual_lineage', label: 'Knowledge Vault' }] : []),
+              ...(isTabVisible('playground') ? [{ id: 'playground', label: 'AI Copilot' }] : []),
+              ...(isTabVisible('integrations') ? [{ id: 'integrations', label: 'MCP Hub' }] : []),
+            ].map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => { setActiveTab(item.id); setExpandedMenu(item.id); }}
+                  style={{
+                    padding: '6px 11px',
+                    borderRadius: '7px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: isActive ? '#EA580C' : '#475569',
+                    fontSize: '0.8rem',
+                    fontWeight: isActive ? 700 : 500,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    transition: 'all 0.12s ease',
                   }}
-                />
-              )}
-            </label>
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen(false)}
-              title="Collapse sidebar"
-              style={{
-                position: 'absolute',
-                right: '2px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                border: 'none',
-                background: 'transparent',
-                color: '#64748B',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                transition: 'all 0.15s ease'
-              }}
-              onMouseEnter={e => {
-                e.currentTarget.style.color = '#0F172A';
-                e.currentTarget.style.background = '#F1F5F9';
-              }}
-              onMouseLeave={e => {
-                e.currentTarget.style.color = '#64748B';
-                e.currentTarget.style.background = 'transparent';
-              }}
-            >
-              <PanelLeftClose size={18} />
-            </button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
-            <img
-              src="/favicon.png"
-              alt="Trulin"
-              onClick={() => { setActiveTab('home'); setExpandedMenu('home'); }}
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '8px',
-                objectFit: 'contain',
-                cursor: 'pointer'
-              }}
-              title="Trulin"
-            />
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen(true)}
-              title="Expand sidebar"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '6px',
-                border: 'none',
-                background: 'transparent',
-                color: '#64748B',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'all 0.15s ease'
-              }}
-              onMouseEnter={e => {
-                e.currentTarget.style.color = '#0F172A';
-                e.currentTarget.style.background = '#F1F5F9';
-              }}
-              onMouseLeave={e => {
-                e.currentTarget.style.color = '#64748B';
-                e.currentTarget.style.background = 'transparent';
-              }}
-            >
-              <PanelLeftOpen size={18} />
-            </button>
-          </div>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+          {renderHeaderRightControls()}
+        </div>
+      </header>
 
+      <div className="app-body">
+      {/* ========================================================= */}
+      {/* LEFT SIDEBAR MENU (EXPANDS ON HOVER, COLLAPSES ON LEAVE)  */}
+      {/* ========================================================= */}
+      <aside
+        className={`sidebar ${!isSidebarOpen ? 'sidebar-collapsed' : ''}`}
+        onMouseEnter={() => setIsSidebarOpen(true)}
+        onMouseLeave={() => setIsSidebarOpen(false)}
+      >
+        {/* Top Section: Primary Navigation Group */}
+        <div style={{ display: 'flex', flexDirection: 'column', width: '100%', minHeight: 0 }}>
         {/* Set 1: Upper Workspace Tools (Flat, Compact, Role-Filtered) */}
         <div className="nav-group" style={{ flexShrink: 0, marginBottom: '6px', width: '100%' }}>
           <button
             onClick={() => setActiveTab('home')}
             className={`nav-item ${activeTab === 'home' ? 'nav-item-active' : ''}`}
-            title="Home Overview"
+            title="Dashboard"
           >
             <Home size={16} strokeWidth={1.75} />
-            <span>Home Overview</span>
+            <span>Dashboard</span>
           </button>
 
           {isTabVisible('ingestion') && (
@@ -3296,33 +3241,20 @@ export default function App() {
                   setOpenSidebarMenu(prev => prev === 'explorer' ? null : 'explorer');
                 }}
                 className={`nav-item ${activeTab === 'ingestion' ? 'nav-item-active' : ''}`}
-                title="Document Explorer"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: isSidebarOpen ? 'space-between' : 'center',
-                  width: '100%',
-                  cursor: 'pointer'
-                }}
+                title="Documents"
               >
-                {isSidebarOpen ? (
-                  <>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <FolderTree size={16} strokeWidth={1.75} />
-                      <span>Documents</span>
-                    </div>
-                    <ChevronDown
-                      size={13}
-                      style={{
-                        transform: openSidebarMenu === 'explorer' ? 'rotate(180deg)' : 'rotate(0deg)',
-                        transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
-                        opacity: 0.7
-                      }}
-                    />
-                  </>
-                ) : (
-                  <FolderTree size={16} strokeWidth={1.75} />
-                )}
+                <FolderTree size={19} strokeWidth={1.75} />
+                <span style={{ flex: 1 }}>Documents</span>
+                <ChevronDown
+                  size={13}
+                  style={{
+                    marginLeft: 'auto',
+                    transform: openSidebarMenu === 'explorer' ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease',
+                    opacity: isSidebarOpen ? 0.7 : 0,
+                    pointerEvents: 'none',
+                  }}
+                />
               </button>
 
               {/* Sub-items of Document Explorer */}
@@ -3381,33 +3313,20 @@ export default function App() {
                   setOpenSidebarMenu(prev => prev === 'vault' ? null : 'vault');
                 }}
                 className={`nav-item ${activeTab === 'visual_lineage' ? 'nav-item-active' : ''}`}
-                title="Vault"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: isSidebarOpen ? 'space-between' : 'center',
-                  width: '100%',
-                  cursor: 'pointer'
-                }}
+                title="Knowledge Vault"
               >
-                {isSidebarOpen ? (
-                  <>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Database size={16} strokeWidth={1.75} />
-                      <span>Knowledge Vault</span>
-                    </div>
-                    <ChevronDown
-                      size={13}
-                      style={{
-                        transform: openSidebarMenu === 'vault' ? 'rotate(180deg)' : 'rotate(0deg)',
-                        transition: 'transform 0.2s ease',
-                        opacity: 0.7
-                      }}
-                    />
-                  </>
-                ) : (
-                  <Database size={16} strokeWidth={1.75} />
-                )}
+                <Database size={19} strokeWidth={1.75} />
+                <span style={{ flex: 1 }}>Knowledge Vault</span>
+                <ChevronDown
+                  size={13}
+                  style={{
+                    marginLeft: 'auto',
+                    transform: openSidebarMenu === 'vault' ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.2s ease, opacity 0.18s ease',
+                    opacity: isSidebarOpen ? 0.7 : 0,
+                    pointerEvents: 'none',
+                  }}
+                />
               </button>
 
               {/* Sub-items of Vault */}
@@ -3480,64 +3399,36 @@ export default function App() {
                 }}
                 className={`nav-item ${(activeTab === 'context_curator' || activeTab === 'conflicts') ? 'nav-item-active' : ''}`}
                 title="Context Curator & Conflict Hub"
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: isSidebarOpen ? 'space-between' : 'center',
-                  position: 'relative',
-                  cursor: 'pointer'
-                }}
+                style={{ position: 'relative' }}
               >
-                {isSidebarOpen ? (
-                  <>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <ShieldAlert size={16} strokeWidth={1.75} />
-                      <span>Curator</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      {conflicts.length > 0 && (
-                        <span
-                          aria-label="Pending notifications"
-                          style={{
-                            width: '7px',
-                            height: '7px',
-                            borderRadius: '50%',
-                            background: '#EF4444',
-                            display: 'inline-block',
-                            flexShrink: 0,
-                          }}
-                        />
-                      )}
-                      <ChevronDown
-                        size={13}
-                        style={{
-                          transform: openSidebarMenu === 'curator' ? 'rotate(180deg)' : 'rotate(0deg)',
-                          transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
-                          opacity: 0.7
-                        }}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <span style={{ position: 'relative', display: 'inline-flex' }}>
-                    <ShieldAlert size={16} strokeWidth={1.75} />
-                    {conflicts.length > 0 && (
-                      <span
-                        aria-label="Pending notifications"
-                        style={{
-                          position: 'absolute',
-                          top: '-2px',
-                          right: '-3px',
-                          width: '7px',
-                          height: '7px',
-                          borderRadius: '50%',
-                          background: '#EF4444',
-                        }}
-                      />
-                    )}
-                  </span>
-                )}
+                <div style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+                  <ShieldAlert size={19} strokeWidth={1.75} />
+                  {conflicts.length > 0 && (
+                    <span
+                      aria-label="Pending notifications"
+                      style={{
+                        position: 'absolute',
+                        top: '-2px',
+                        right: '-3px',
+                        width: '7px',
+                        height: '7px',
+                        borderRadius: '50%',
+                        background: '#EF4444',
+                      }}
+                    />
+                  )}
+                </div>
+                <span style={{ flex: 1 }}>Curator</span>
+                <ChevronDown
+                  size={13}
+                  style={{
+                    marginLeft: 'auto',
+                    transform: openSidebarMenu === 'curator' ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease',
+                    opacity: isSidebarOpen ? 0.7 : 0,
+                    pointerEvents: 'none',
+                  }}
+                />
               </button>
 
               {/* Sub-items of Context Curator & Conflicts */}
@@ -3613,11 +3504,24 @@ export default function App() {
           )}
 
           {/* Delivery & Agents Section */}
-          {isSidebarOpen && (
-            <div style={{ fontSize: '0.6rem', fontWeight: 800, color: '#94A3B8', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '10px 10px 4px 10px' }}>
-              Delivery & Agents
-            </div>
-          )}
+          <div
+            style={{
+              fontSize: '0.6rem',
+              fontWeight: 800,
+              color: '#94A3B8',
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase',
+              padding: '6px 11px 2px 11px',
+              height: '22px',
+              boxSizing: 'border-box',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              opacity: isSidebarOpen ? 1 : 0,
+              transition: 'opacity 0.18s ease',
+            }}
+          >
+            Delivery & Agents
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -3682,32 +3586,12 @@ export default function App() {
       {/* ========================================================= */}
       <main className={`main-content ${activeTab === 'playground' || (activeTab === 'ingestion' && (docExplorerView === 'folders' || docExplorerView === 'documents')) ? 'main-content-fixed' : ''}`}>
 
-        {/* ========================================================= */}
-        {/* TOP HEADER CONTROLS (Identical position for all tabs/pages) */}
-        {/* ========================================================= */}
-        <div className="top-breadcrumb-bar" style={{ position: 'relative', zIndex: 50, paddingTop: '6px', paddingBottom: '6px', paddingLeft: '16px', paddingRight: '20px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0, overflow: 'hidden' }}>
-            <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0F172A', letterSpacing: '-0.01em', whiteSpace: 'nowrap', flexShrink: 0 }}>
-              {getHeaderTabTitle()}
-            </span>
-            <div id="top-header-left-slot" style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0, overflow: 'hidden' }} />
-          </div>
-          {renderHeaderRightControls()}
+        {/* Portal slot for page-specific inline controls (hidden when empty) */}
+        <div className="top-breadcrumb-bar" style={{ position: 'relative', zIndex: 30, paddingTop: '6px', paddingBottom: '6px', paddingLeft: '16px', paddingRight: '20px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
+          <div id="top-header-left-slot" style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0, overflow: 'hidden' }} />
         </div>
 
         <div className="main-workspace-surface">
-
-        {/* Enterprise Organization Setup Progress Checklist Banner */}
-        {!(activeTab === 'ingestion' && (docExplorerView === 'folders' || docExplorerView === 'documents')) && (
-          <OrganizationSetupChecklistBanner
-            activeOrg={activeOrg}
-            onLaunchWizard={(recommendedStep) => {
-              setSetupWizardTargetOrg(activeOrg);
-              setIsSetupWizardOpen(true);
-            }}
-            refreshTrigger={orgSetupRefreshTrigger}
-          />
-        )}
 
         {/* Pending Organization Invitations Notification Banner */}
         {isAuthenticated && myInvitations && myInvitations.length > 0 && (
@@ -3798,378 +3682,21 @@ export default function App() {
         {/* TAB 0: HOME OVERVIEW & ARCHITECTURE DASHBOARD             */}
         {/* ========================================================= */}
         {activeTab === 'home' && (
-          <div>
-            {/* Compact Hero Actions */}
-            <div className="tab-header-center" style={{ padding: '10px 20px', marginBottom: '20px' }}>
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  onClick={() => { setActiveTab('playground'); setExpandedMenu('playground'); }}
-                  className="btn btn-primary"
-                  style={{ padding: '8px 18px', fontSize: '0.85rem' }}
-                >
-                  Open Copilot Chat
-                </button>
-                <button
-                  onClick={() => { setActiveTab('ingestion'); setExpandedMenu('ingestion'); setDocExplorerView('connectors'); }}
-                  className="btn btn-secondary"
-                  style={{ padding: '8px 18px', fontSize: '0.85rem' }}
-                >
-                  Manage Connectors
-                </button>
-              </div>
-            </div>
-
-            {/* Enterprise Environment Setup Hero Card (Displayed when org or workspace needs provisioning) */}
-            {!isEnvironmentReady && (
-              <div
-                className="clean-panel"
-                style={{
-                  padding: '22px 24px',
-                  marginBottom: '28px',
-                  border: '1px solid rgba(234, 88, 12, 0.35)',
-                  background: 'linear-gradient(135deg, rgba(234, 88, 12, 0.07) 0%, var(--bg-card) 100%)',
-                  position: 'relative',
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.18)'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
-                  <div style={{ maxWidth: '640px' }}>
-                    <div style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '2px 8px',
-                      borderRadius: '4px',
-                      background: 'rgba(234, 88, 12, 0.15)',
-                      color: '#EA580C',
-                      fontSize: '0.68rem',
-                      fontWeight: 800,
-                      letterSpacing: '0.04em',
-                      textTransform: 'uppercase',
-                      marginBottom: '8px'
-                    }}>
-                      <Shield size={12} />
-                      Environment Setup Required
-                    </div>
-                    <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', margin: '0 0 6px 0' }}>
-                      Set Up Your Organization Tenant & Departmental Workspace
-                    </h3>
-                    <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
-                      Enterprise services (Document Vault, Live Ingestion, Context Curator, AI Playground, and Decision Audit) are secured. Create your organization and initial workspace to activate them.
-                    </p>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    {!isOrgReady ? (
-                      <button
-                        onClick={() => setShowNewOrgModal(true)}
-                        className="btn btn-primary"
-                        style={{ padding: '8px 16px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                      >
-                        <Building2 size={14} />
-                        <span>Create Organization</span>
-                      </button>
-                    ) : !isWorkspaceReady ? (
-                      <button
-                        onClick={() => setShowNewWorkspaceModal(true)}
-                        className="btn btn-primary"
-                        style={{ padding: '8px 16px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                      >
-                        <Plus size={14} />
-                        <span>Create Workspace</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-
-                {/* 2-Step Status Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginTop: '16px' }}>
-                  {/* Step 1: Organization */}
-                  <div style={{
-                    padding: '12px 14px',
-                    borderRadius: '8px',
-                    background: isOrgReady ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.03)',
-                    border: isOrgReady ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-subtle)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <Building2 size={16} style={{ color: isOrgReady ? '#10B981' : '#EA580C', flexShrink: 0 }} />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          1. Organization Tenant
-                        </div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {isOrgReady ? activeOrg?.name : 'Create your enterprise organization'}
-                        </div>
-                      </div>
-                    </div>
-                    {isOrgReady ? (
-                      <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '2px 7px', borderRadius: '4px', background: '#10B981', color: '#FFFFFF', flexShrink: 0 }}>
-                        ✓ Ready
-                      </span>
-                    ) : (
-                      <button
-                        onClick={() => setShowNewOrgModal(true)}
-                        className="btn btn-secondary"
-                        style={{ padding: '4px 10px', fontSize: '0.72rem', flexShrink: 0 }}
-                      >
-                        Create
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Step 2: Workspace */}
-                  <div style={{
-                    padding: '12px 14px',
-                    borderRadius: '8px',
-                    background: isWorkspaceReady ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.03)',
-                    border: isWorkspaceReady ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-subtle)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <FolderGit2 size={16} style={{ color: isWorkspaceReady ? '#10B981' : '#EA580C', flexShrink: 0 }} />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          2. Department Workspace
-                        </div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {isWorkspaceReady ? activeWorkspace?.name : 'Create a workspace for team data'}
-                        </div>
-                      </div>
-                    </div>
-                    {isWorkspaceReady ? (
-                      <span style={{ fontSize: '0.64rem', fontWeight: 700, padding: '2px 7px', borderRadius: '4px', background: '#10B981', color: '#FFFFFF', flexShrink: 0 }}>
-                        ✓ Ready
-                      </span>
-                    ) : (
-                      <button
-                        onClick={() => setShowNewWorkspaceModal(true)}
-                        disabled={!isOrgReady}
-                        className="btn btn-secondary"
-                        style={{ padding: '4px 10px', fontSize: '0.72rem', flexShrink: 0, opacity: !isOrgReady ? 0.5 : 1 }}
-                        title={!isOrgReady ? "Please create organization first" : ""}
-                      >
-                        Create
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Live System Metrics Grid (4 Cards) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '28px' }}>
-              <div
-                className="clean-panel"
-                style={{ padding: '18px 20px', cursor: 'pointer', transition: 'transform 0.15s ease' }}
-                onClick={() => { setActiveTab('ingestion'); setExpandedMenu('ingestion'); setDocExplorerView('connectors'); }}
-              >
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-                  Connected Data Sources
-                </div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 800, color: 'var(--primary)', marginTop: '4px' }}>
-                  {dataSources.length || 5} Active
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                  GitHub, Confluence, Jira, Slack, Web Portal
-                </div>
-              </div>
-
-              <div
-                className="clean-panel"
-                style={{ padding: '18px 20px', cursor: 'pointer' }}
-                onClick={() => { setActiveTab('ingestion'); setExpandedMenu('ingestion'); setDocExplorerView('folders'); }}
-              >
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
-                  Stored Policy Documents
-                </div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                  {dbDocuments.length || 14} Documents
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                  Normalized markdown & SHA-256 hashes
-                </div>
-              </div>
-
-              <div
-                className="clean-panel"
-                style={{ padding: '18px 20px', cursor: 'pointer' }}
-                onClick={() => { setActiveTab('ingestion'); setExpandedMenu('ingestion'); setDocExplorerView('claims'); }}
-              >
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
-                  Atomic Claim Repository
-                </div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 800, color: 'var(--success-text)', marginTop: '4px' }}>
-                  {dbClaims.length || 50} Claims
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                  Subject-Predicate-Object triples
-                </div>
-              </div>
-
-              <div
-                className="clean-panel"
-                style={{ padding: '18px 20px', cursor: 'pointer' }}
-                onClick={() => { setActiveTab('context_curator'); setCuratorSubView('conflicts'); setExpandedMenu('context_curator'); }}
-              >
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
-                  Auditor Conflict Queue
-                </div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 800, color: conflicts.length > 0 ? 'var(--warning-text)' : 'var(--text-main)', marginTop: '4px' }}>
-                  {conflicts.length} Pending
-                </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                  {conflicts.length > 0 ? "Requires human resolution" : "All policies in agreement"}
-                </div>
-              </div>
-            </div>
-
-            {/* Quick-Launch Module Grid */}
-            <div style={{ marginBottom: '32px' }}>
-              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '14px' }}>
-                System Capabilities & Workflows
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-
-                {/* Card 1: Interactive Agent Playground & Copilot */}
-                <div
-                  className="clean-panel"
-                  style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
-                  onClick={() => { setActiveTab('playground'); setExpandedMenu('playground'); }}
-                >
-                  <div>
-                    <span className="badge badge-verified" style={{ marginBottom: '8px' }}>Module 1</span>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                      Interactive AI Copilot & Chat
-                    </div>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: '1.5', marginTop: '6px' }}>
-                      Query enterprise policies with deterministic grounding, citation inspection, adaptive depth controls, and certified evidence links.
-                    </p>
-                  </div>
-                  <div style={{ marginTop: '16px', fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)' }}>
-                    Open Copilot Chat →
-                  </div>
-                </div>
-
-                {/* Card 2: Context Curator Bot & Conflict Resolver */}
-                <div
-                  className="clean-panel"
-                  style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
-                  onClick={() => { setActiveTab('context_curator'); setCuratorSubView('conflicts'); setExpandedMenu('context_curator'); }}
-                >
-                  <div>
-                    <span className="badge badge-review" style={{ marginBottom: '8px' }}>Module 2</span>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                      Context Curator & Conflict Resolver
-                    </div>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: '1.5', marginTop: '6px' }}>
-                      Continuous knowledge health auditing, policy rule triage, and pairwise contradiction arbitration across documents.
-                    </p>
-                  </div>
-                  <div style={{ marginTop: '16px', fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)' }}>
-                    Open Conflict Resolver ({conflicts.length}) →
-                  </div>
-                </div>
-
-                {/* Card 3: Document Explorer */}
-                <div
-                  className="clean-panel"
-                  style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
-                  onClick={() => { setActiveTab('ingestion'); setExpandedMenu('ingestion'); setDocExplorerView('folders'); }}
-                >
-                  <div>
-                    <span className="badge badge-verified" style={{ marginBottom: '8px' }}>Module 3</span>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                      Document & Connector Hub
-                    </div>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: '1.5', marginTop: '6px' }}>
-                      Connect live GitHub repositories, Confluence spaces, or upload PDF/DOCX policy documents for instant extraction.
-                    </p>
-                  </div>
-                  <div style={{ marginTop: '16px', fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)' }}>
-                    Open Document Explorer →
-                  </div>
-                </div>
-
-                {/* Card 4: Audit Trail & Lineage */}
-                <div
-                  className="clean-panel"
-                  style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', cursor: 'pointer' }}
-                  onClick={() => { setActiveTab('audit'); setExpandedMenu('audit'); }}
-                >
-                  <div>
-                    <span className="badge badge-verified" style={{ marginBottom: '8px' }}>Module 4</span>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                      Audit Trail & Cryptographic Lineage
-                    </div>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: '1.5', marginTop: '6px' }}>
-                      Cryptographic Merkle proofs, decision provenance logs, and EU AI Act Article 12 compliance certificates.
-                    </p>
-                  </div>
-                  <div style={{ marginTop: '16px', fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)' }}>
-                    Open Audit Trail →
-                  </div>
-                </div>              </div>
-            </div>
-
-            {/* 5-Stage Context Trust Architecture Workflow Diagram */}
-            <div className="clean-panel" style={{ padding: '24px' }}>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '6px' }}>
-                5-Stage Context Trust Lifecycle
-              </div>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '20px' }}>
-                Every document follows an immutable pipeline from connector ingestion to decision gate evaluation.
-              </p>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-                <div style={{ background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--primary)', fontWeight: 800 }}>STAGE 1</div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>Ingest & Hash</div>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: '1.4' }}>
-                    Normalizes markdown, parses DOCX/PDF, and computes SHA-256 version hashes.
-                  </p>
-                </div>
-
-                <div style={{ background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--primary)', fontWeight: 800 }}>STAGE 2</div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>Atomic Fact Triples</div>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: '1.4' }}>
-                    Extracts atomic subject-predicate-object assertions from each document section.
-                  </p>
-                </div>
-
-                <div style={{ background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--primary)', fontWeight: 800 }}>STAGE 3</div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>Conflict Detection</div>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: '1.4' }}>
-                    Topical and semantic filtering detects numerical clashes, overrides, and scope collisions.
-                  </p>
-                </div>
-
-                <div style={{ background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--primary)', fontWeight: 800 }}>STAGE 4</div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>Bayesian Trust Scoring</div>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: '1.4' }}>
-                    Calculates 6-factor trust weights (Authority, Freshness, Verification, Scope).
-                  </p>
-                </div>
-
-                <div style={{ background: 'var(--bg-card-subtle)', padding: '14px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--success-text)', fontWeight: 800 }}>STAGE 5</div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>Decision Safety Gate</div>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: '1.4' }}>
-                    Issues ALLOW, REQUIRE_REVIEW, or BLOCK decisions with signed audit IDs.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          <HomeOverview
+            authUser={authUser}
+            authToken={authToken}
+            activeOrg={activeOrg}
+            activeWorkspace={activeWorkspace}
+            health={health}
+            onOpenHitlModal={() => setIsHitlModalOpen(true)}
+            onNavigate={(tab, opts = {}) => {
+              setActiveTab(tab);
+              setExpandedMenu(tab);
+              if (opts.docView) setDocExplorerView(opts.docView);
+              if (opts.curatorSubView) setCuratorSubView(opts.curatorSubView);
+              if (opts.mcpSubView) setMcpActiveSubView(opts.mcpSubView);
+            }}
+          />
         )}
 
         {/* ========================================================= */}
@@ -6741,6 +6268,7 @@ export default function App() {
         )}
         </div>
       </main>
+      </div>
 
       {/* ========================================================= */}
       {/* 4-STAGE VISUAL DECISION LINEAGE INSPECTOR MODAL           */}
