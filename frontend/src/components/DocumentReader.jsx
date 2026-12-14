@@ -8,12 +8,10 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  Code2,
   Copy,
   Download,
   Edit3,
   FileText,
-  Highlighter,
   Info,
   Minus,
   Plus,
@@ -28,7 +26,7 @@ import SpreadsheetViewer from './document_viewers/SpreadsheetViewer';
 import SlideDeckViewer from './document_viewers/SlideDeckViewer';
 import ImageOcrViewer from './document_viewers/ImageOcrViewer';
 import FaithfulHtmlViewer from './document_viewers/FaithfulHtmlViewer';
-import PdfOverlayViewer from './document_viewers/PdfOverlayViewer';
+import PdfOverlayViewer, { PdfThumbnail } from './document_viewers/PdfOverlayViewer';
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
@@ -307,10 +305,15 @@ export default function DocumentReader({
   const [sidebarWidth, setSidebarWidth] = useState(132);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
-  const [viewMode, setViewMode] = useState('structured'); // 'structured' | 'faithful' | 'original' | 'overlay' | 'edit'
+  const [viewMode, setViewMode] = useState(fileHref ? 'original' : 'structured'); // 'original' | 'structured' | 'faithful' | 'overlay' | 'edit'
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState(null);
-  const [highlightClaims, setHighlightClaims] = useState(false);
+  const [originalPdfPages, setOriginalPdfPages] = useState([]);
+  const [originalFileState, setOriginalFileState] = useState({
+    loading: Boolean(fileHref),
+    mime: '',
+    pdfBytes: null,
+  });
   const [editBlocks, setEditBlocks] = useState([]);
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
@@ -325,9 +328,11 @@ export default function DocumentReader({
 
   const canvasRef = useRef(null);
   const zoomRef = useRef(null);
+  const viewMenuRef = useRef(null);
   const exportRef = useRef(null);
   const findInputRef = useRef(null);
   const pageRefs = useRef([]);
+  const originalPageRefs = useRef([]);
 
   const pages = useMemo(() => {
     const canonBlocks = canonicalToBlocks(structuredDoc);
@@ -384,15 +389,17 @@ export default function DocumentReader({
 
   // Close menus on outside click or Escape
   useEffect(() => {
-    if (!exportOpen && !zoomMenuOpen) return;
+    if (!exportOpen && !zoomMenuOpen && !viewMenuOpen) return;
     const onDown = (e) => {
       if (exportOpen && exportRef.current && !exportRef.current.contains(e.target)) setExportOpen(false);
       if (zoomMenuOpen && zoomRef.current && !zoomRef.current.contains(e.target)) setZoomMenuOpen(false);
+      if (viewMenuOpen && viewMenuRef.current && !viewMenuRef.current.contains(e.target)) setViewMenuOpen(false);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
         setExportOpen(false);
         setZoomMenuOpen(false);
+        setViewMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDown);
@@ -401,7 +408,7 @@ export default function DocumentReader({
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [exportOpen, zoomMenuOpen]);
+  }, [exportOpen, zoomMenuOpen, viewMenuOpen]);
 
   // Highlight Find matches
   useEffect(() => {
@@ -463,11 +470,57 @@ export default function DocumentReader({
     return () => window.removeEventListener('keydown', onKey);
   }, [scale, applyZoom, findOpen]);
 
+  const structuredType = (structuredDoc?.document_type || docType || 'PDF').toUpperCase();
+  const isShowingOriginalPdf = viewMode === 'original' && Boolean(fileHref) && Boolean(originalFileState.pdfBytes);
+  const isShowingOriginalImage = viewMode === 'original' && Boolean(fileHref) && originalFileState.mime.startsWith('image/');
+  const totalPageCount = isShowingOriginalPdf
+    ? (originalPdfPages.length || structuredDoc?.pages?.length || pages.length)
+    : pages.length;
+
+  useEffect(() => {
+    let cancelled = false;
+    setOriginalPdfPages([]);
+    if (!fileHref) {
+      setOriginalFileState({ loading: false, mime: '', pdfBytes: null });
+      return;
+    }
+    setOriginalFileState({ loading: true, mime: '', pdfBytes: null });
+    (async () => {
+      try {
+        const res = await fetch(fileHref);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const mime = (res.headers.get('content-type') || '').toLowerCase();
+        if (mime.includes('pdf')) {
+          const buf = await res.arrayBuffer();
+          if (!cancelled) {
+            setOriginalFileState({ loading: false, mime, pdfBytes: new Uint8Array(buf) });
+          }
+        } else {
+          if (!cancelled) {
+            setOriginalFileState({ loading: false, mime, pdfBytes: null });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setOriginalFileState({ loading: false, mime: '', pdfBytes: null });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileHref]);
+
   const jumpToPage = (num) => {
-    const target = Math.max(1, Math.min(pages.length, num));
+    const maxPages = Math.max(1, totalPageCount);
+    const target = Math.max(1, Math.min(maxPages, num));
     setActivePage(target);
     setPageInput(String(target));
-    pageRefs.current[target - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (isShowingOriginalPdf && originalPageRefs.current[target - 1]) {
+      originalPageRefs.current[target - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      pageRefs.current[target - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   const downloadText = (ext, mime, raw) => {
@@ -490,13 +543,11 @@ export default function DocumentReader({
     }
   };
 
-  const structuredType = (structuredDoc?.document_type || docType || 'PDF').toUpperCase();
   const isSpreadsheet = ['XLSX', 'XLS', 'CSV', 'TSV'].includes(structuredType) && (structuredDoc?.tables?.length > 0);
   const isSlideDeck = ['PPTX', 'PPT'].includes(structuredType) && (structuredDoc?.structure?.some((b) => b.block_type === 'slide'));
   const isImageDoc = structuredType === 'IMAGE';
 
-  // Sync working-copy editBlocks when structuredDoc or content changes
-  useEffect(() => {
+  const resetEditBlocksToCurrent = useCallback(() => {
     const baseBlocks = structuredDoc?.structure?.length
       ? structuredDoc.structure.map((b) => ({ ...b }))
       : parseBlocks(content, joinWrappedLines).map((b, i) => ({
@@ -509,6 +560,17 @@ export default function DocumentReader({
     setUndoStack([]);
     setRedoStack([]);
   }, [structuredDoc, content, joinWrappedLines]);
+
+  // Sync working-copy editBlocks when structuredDoc or content changes
+  useEffect(() => {
+    resetEditBlocksToCurrent();
+  }, [resetEditBlocksToCurrent]);
+
+  const handleExitEditMode = () => {
+    resetEditBlocksToCurrent();
+    setSaveFeedback('');
+    setViewMode('structured');
+  };
 
   const updateEditBlockText = (idx, nextText) => {
     setUndoStack((u) => [...u.slice(-24), editBlocks]);
@@ -555,24 +617,7 @@ export default function DocumentReader({
     }
   };
 
-  const activeSearchRegex = useMemo(() => {
-    if (searchRegex) return searchRegex;
-    if (highlightClaims && Array.isArray(claims) && claims.length > 0) {
-      const snippets = claims
-        .map((c) => (c.evidence?.[0]?.text_span || '').trim())
-        .filter((s) => s.length >= 12 && s.length <= 160)
-        .slice(0, 20)
-        .map((s) => escapeRegExp(s));
-      if (snippets.length > 0) {
-        try {
-          return new RegExp(`(${snippets.join('|')})`, 'gi');
-        } catch {
-          return null;
-        }
-      }
-    }
-    return null;
-  }, [searchRegex, highlightClaims, claims]);
+  const activeSearchRegex = searchRegex;
 
   const displayPct = Math.round(scale * 100);
   const hasClaims = Array.isArray(claims) && claims.length > 0;
@@ -715,13 +760,13 @@ export default function DocumentReader({
         </div>
       )}
 
-      {/* Main Workspace: Format-Aware Viewers, Original/Overlay (pdf.js), Faithful HTML, Edit Mode, or Structured A4 Reflow */}
-      {(viewMode === 'original' || viewMode === 'overlay') && fileHref ? (
+      {/* Main Workspace: Format-Aware Viewers, Annotated Overlay (pdf.js), Print Layout, Edit Mode, or Original/Structured Canvas */}
+      {viewMode === 'overlay' && fileHref ? (
         <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#525659' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#FFFFFF', borderBottom: '1px solid #E2E8F0', fontSize: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <span style={{ fontWeight: 700, color: '#0F172A' }}>
-                {viewMode === 'overlay' ? 'Original PDF + BBox Overlay' : 'Original PDF (pdf.js)'}
+                {viewMode === 'overlay' ? 'Annotated View' : 'Original Document'}
               </span>
               {selectedBlockId && (
                 <span style={{ fontSize: '0.68rem', color: '#C2410C', background: '#FFF7ED', padding: '2px 8px', borderRadius: '999px', fontWeight: 600 }}>
@@ -730,32 +775,94 @@ export default function DocumentReader({
               )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Reflow</button>
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Parsed View</button>
               {structuredDoc?.pages?.length > 0 && (
-                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('faithful')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Faithful HTML</button>
+                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('faithful')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Print Layout</button>
               )}
               <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode(viewMode === 'overlay' ? 'original' : 'overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #FDBA74', background: viewMode === 'overlay' ? '#FFF7ED' : '#FFFFFF', color: '#C2410C' }}>
-                {viewMode === 'overlay' ? 'Hide Overlay' : 'Show BBox Overlay'}
+                {viewMode === 'overlay' ? 'Original Document' : 'Annotated View'}
               </button>
             </div>
           </div>
-          <PdfOverlayViewer
-            fileHref={fileHref}
-            structuredDoc={structuredDoc}
-            zoomPct={displayPct}
-            showOverlay={viewMode === 'overlay'}
-            selectedBlockId={selectedBlockId}
-            onSelectBlock={(bid) => setSelectedBlockId(bid)}
-          />
+          {viewMode === 'original' && isImageDoc ? (
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+              <img
+                src={fileHref}
+                alt={title || 'Original Image'}
+                style={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${scale})`, transformOrigin: 'center', boxShadow: '0 4px 16px rgba(15,23,42,0.25)', background: '#FFFFFF' }}
+              />
+            </div>
+          ) : viewMode === 'original' && structuredType !== 'PDF' ? (
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px', background: '#F7F5F0', gap: '14px', textAlign: 'center' }}>
+              <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '28px 36px', maxWidth: '460px', boxShadow: '0 4px 14px rgba(15,23,42,0.06)' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#EA580C', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '6px' }}>
+                  Original {structuredType} Source File
+                </div>
+                <div style={{ fontSize: '0.96rem', fontWeight: 700, color: '#0F172A', marginBottom: '8px', wordBreak: 'break-word' }}>
+                  {title || 'Document'}
+                </div>
+                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 18px', lineHeight: 1.5 }}>
+                  This original {structuredType} binary is preserved on disk. Download the source file directly or switch to Parsed View to inspect its extracted structure.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+                  <a
+                    href={fileHref}
+                    download
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 16px',
+                      borderRadius: '6px',
+                      background: 'linear-gradient(135deg, #F97316 0%, #EA580C 100%)',
+                      color: '#FFFFFF',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    <Download size={14} />
+                    <span>Download Original {structuredType}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('structured')}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '6px',
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      color: '#0F172A',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Back to Parsed View
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <PdfOverlayViewer
+              fileHref={fileHref}
+              structuredDoc={structuredDoc}
+              claims={claims}
+              zoomPct={displayPct}
+              showOverlay={viewMode === 'overlay'}
+              selectedBlockId={selectedBlockId}
+              onSelectBlock={(bid) => setSelectedBlockId(bid)}
+            />
+          )}
         </div>
       ) : viewMode === 'faithful' && structuredDoc ? (
         <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#F7F5F0' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#FFFFFF', borderBottom: '1px solid #E2E8F0', fontSize: '0.75rem' }}>
-            <span style={{ fontWeight: 700, color: '#0F172A' }}>Faithful HTML (Point-Positioned Spans)</span>
+            <span style={{ fontWeight: 700, color: '#0F172A' }}>Print Layout</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Reflow</button>
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Parsed View</button>
               {fileHref && (
-                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Original + Overlay</button>
+                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Annotated View</button>
               )}
             </div>
           </div>
@@ -813,6 +920,25 @@ export default function DocumentReader({
               {saveFeedback && (
                 <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#15803D' }}>{saveFeedback}</span>
               )}
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={handleExitEditMode}
+                className="trulin-dv-pill-icon-btn"
+                title="Exit editor without saving changes"
+                aria-label="Exit editor"
+                style={{
+                  border: '1px solid #CBD5E1',
+                  width: 'auto',
+                  padding: '0 10px',
+                  gap: '4px',
+                  fontSize: '0.73rem',
+                  fontWeight: 600,
+                  color: '#475569',
+                }}
+              >
+                <X size={13} /> Exit
+              </button>
               <button
                 type="button"
                 disabled={savingEdit}
@@ -899,7 +1025,27 @@ export default function DocumentReader({
               </div>
 
               <div className="trulin-dv-rail" aria-label="Page thumbnails">
-                {pages.map((pageBlocks, idx) => {
+                {isShowingOriginalPdf && originalPdfPages.length > 0
+                  ? originalPdfPages.map((pg, idx) => {
+                      const pNum = idx + 1;
+                      const isActive = activePage === pNum;
+                      return (
+                        <button
+                          key={`thumb-orig-${pNum}`}
+                          type="button"
+                          className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
+                          onClick={() => jumpToPage(pNum)}
+                        >
+                          <div className="trulin-dv-thumb-sheet" style={{ overflow: 'hidden', padding: 0 }}>
+                            <PdfThumbnail pageProxy={pg} width={84} />
+                          </div>
+                          <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
+                            {pNum}
+                          </span>
+                        </button>
+                      );
+                    })
+                  : pages.map((pageBlocks, idx) => {
                   const pNum = idx + 1;
                   const isActive = activePage === pNum;
                   return (
@@ -974,7 +1120,7 @@ export default function DocumentReader({
                     else setPageInput(String(activePage));
                   }}
                 />
-                <span className="trulin-dv-pill-label">/ {pages.length}</span>
+                <span className="trulin-dv-pill-label">/ {totalPageCount}</span>
 
                 <span className="trulin-dv-pill-sep" aria-hidden="true" />
 
@@ -1061,67 +1207,6 @@ export default function DocumentReader({
                   <Search size={14} />
                 </button>
 
-                {Array.isArray(claims) && claims.length > 0 && (
-                  <button
-                    type="button"
-                    className={`trulin-dv-pill-icon-btn ${highlightClaims ? 'is-active' : ''}`}
-                    title={highlightClaims ? 'Hide claim evidence highlights' : 'Highlight extracted claim passages'}
-                    aria-label="Highlight claim passages"
-                    aria-pressed={highlightClaims}
-                    onClick={() => setHighlightClaims((v) => !v)}
-                  >
-                    <Highlighter size={14} />
-                  </button>
-                )}
-
-                {(fileHref || structuredDoc?.pages?.length > 0 || onSaveStructured) && (
-                  <div style={{ position: 'relative' }}>
-                    <button
-                      type="button"
-                      className="trulin-dv-zoom-trigger"
-                      aria-expanded={viewMenuOpen}
-                      onClick={() => setViewMenuOpen((v) => !v)}
-                      title="Switch document view mode"
-                    >
-                      <span>
-                        {viewMode === 'faithful'
-                          ? 'Faithful'
-                          : viewMode === 'original'
-                            ? 'Original'
-                            : viewMode === 'overlay'
-                              ? 'Overlay'
-                              : viewMode === 'edit'
-                                ? 'Edit'
-                                : 'Reflow'}
-                      </span>
-                      <ChevronDown size={13} />
-                    </button>
-                    {viewMenuOpen && (
-                      <div className="trulin-dv-zoom-menu" role="menu" style={{ width: '138px' }}>
-                        {[
-                          { id: 'structured', label: 'Reflow' },
-                          ...(structuredDoc?.pages?.length ? [{ id: 'faithful', label: 'Faithful HTML' }] : []),
-                          ...(fileHref ? [{ id: 'original', label: 'Original (pdf.js)' }, { id: 'overlay', label: 'BBox Overlay' }] : []),
-                          ...(onSaveStructured ? [{ id: 'edit', label: 'Edit Copy' }] : []),
-                        ].map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            className={`trulin-dv-zoom-option ${viewMode === m.id ? 'is-selected' : ''}`}
-                            onClick={() => {
-                              setViewMode(m.id);
-                              setViewMenuOpen(false);
-                            }}
-                          >
-                            <span>{m.label}</span>
-                            {viewMode === m.id && <Check size={12} />}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 <div ref={exportRef} style={{ position: 'relative' }}>
                   <button
                     type="button"
@@ -1152,18 +1237,6 @@ export default function DocumentReader({
                             </div>
                           </a>
                           <a
-                            href={`${fileHref}${fileHref.includes('?') ? '&' : '?'}parsed=true`}
-                            download={`${safeTitle}_parsed.pdf`}
-                            className="trulin-dv-export-row"
-                            onClick={() => setExportOpen(false)}
-                          >
-                            <FileText size={15} className="trulin-dv-export-row-icon" />
-                            <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Download Parsed PDF</span>
-                              <span className="trulin-dv-export-row-sub">Structured parsed text as PDF</span>
-                            </div>
-                          </a>
-                          <a
                             href={fileHref.replace(/\/file(?:\?.*)?$/, '/export?format=docx')}
                             download={`${safeTitle}.docx`}
                             className="trulin-dv-export-row"
@@ -1175,51 +1248,23 @@ export default function DocumentReader({
                               <span className="trulin-dv-export-row-sub">Reconstructed Word document</span>
                             </div>
                           </a>
-                          <a
-                            href={fileHref.replace(/\/file(?:\?.*)?$/, '/export?format=html')}
-                            download={`${safeTitle}.html`}
-                            className="trulin-dv-export-row"
-                            onClick={() => setExportOpen(false)}
-                          >
-                            <Code2 size={15} className="trulin-dv-export-row-icon" />
-                            <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Export HTML (.html)</span>
-                              <span className="trulin-dv-export-row-sub">Clean styled HTML5 document</span>
-                            </div>
-                          </a>
                         </>
                       )}
                       {content && (
-                        <>
-                          <button
-                            type="button"
-                            className="trulin-dv-export-row"
-                            onClick={() => {
-                              downloadText('md', 'text/markdown;charset=utf-8', content);
-                              setExportOpen(false);
-                            }}
-                          >
-                            <Code2 size={15} className="trulin-dv-export-row-icon" />
-                            <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Export Markdown</span>
-                              <span className="trulin-dv-export-row-sub">Structured document content</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            className="trulin-dv-export-row"
-                            onClick={() => {
-                              downloadText('txt', 'text/plain;charset=utf-8', stripMarkdown(content));
-                              setExportOpen(false);
-                            }}
-                          >
-                            <FileText size={15} className="trulin-dv-export-row-icon" />
-                            <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Export Plain Text</span>
-                              <span className="trulin-dv-export-row-sub">Extracted text content</span>
-                            </div>
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          className="trulin-dv-export-row"
+                          onClick={() => {
+                            downloadText('txt', 'text/plain;charset=utf-8', stripMarkdown(content));
+                            setExportOpen(false);
+                          }}
+                        >
+                          <FileText size={15} className="trulin-dv-export-row-icon" />
+                          <div className="trulin-dv-export-row-copy">
+                            <span className="trulin-dv-export-row-title">Export Plain Text</span>
+                            <span className="trulin-dv-export-row-sub">Extracted text content</span>
+                          </div>
+                        </button>
                       )}
 
                       {(hasClaims || content) && (
@@ -1349,7 +1394,40 @@ export default function DocumentReader({
           )}
 
           <div ref={canvasRef} className="trulin-dv-canvas">
-            {loading ? (
+            {viewMode === 'original' && fileHref && originalFileState.loading ? (
+              <div className="trulin-dv-sheet" style={{ gap: '12px' }}>
+                <div>
+                  <div style={{ height: '18px', width: '55%', background: '#E2E8F0', borderRadius: '4px', marginBottom: '16px' }} />
+                  <div style={{ height: '10px', width: '92%', background: '#F1F5F9', borderRadius: '4px', marginBottom: '10px' }} />
+                  <div style={{ height: '10px', width: '88%', background: '#F1F5F9', borderRadius: '4px', marginBottom: '10px' }} />
+                  <div style={{ height: '10px', width: '76%', background: '#F1F5F9', borderRadius: '4px' }} />
+                </div>
+              </div>
+            ) : isShowingOriginalPdf ? (
+              <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <PdfOverlayViewer
+                  fileHref={fileHref}
+                  pdfData={originalFileState.pdfBytes}
+                  structuredDoc={structuredDoc}
+                  claims={claims}
+                  zoomPct={displayPct}
+                  showOverlay={false}
+                  selectedBlockId={selectedBlockId}
+                  onSelectBlock={(bid) => setSelectedBlockId(bid)}
+                  onPagesLoaded={setOriginalPdfPages}
+                  pageRefs={originalPageRefs}
+                  background="#F7F5F0"
+                />
+              </div>
+            ) : isShowingOriginalImage ? (
+              <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+                <img
+                  src={fileHref}
+                  alt={title || 'Original Image'}
+                  style={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${scale})`, transformOrigin: 'center', boxShadow: '0 4px 16px rgba(15,23,42,0.18)', background: '#FFFFFF' }}
+                />
+              </div>
+            ) : loading ? (
               <div className="trulin-dv-sheet" style={{ gap: '12px' }}>
                 <div>
                   <div style={{ height: '18px', width: '55%', background: '#E2E8F0', borderRadius: '4px', marginBottom: '16px' }} />

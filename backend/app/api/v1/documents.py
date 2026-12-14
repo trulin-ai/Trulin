@@ -7,6 +7,7 @@ import textwrap
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse, Response
@@ -1548,11 +1549,11 @@ async def save_document_structured(
 @router.get("/{document_id}/export")
 async def export_structured_document(
     document_id: uuid.UUID,
-    format: str = Query("pdf", pattern="^(pdf|docx|html)$"),
+    format: str = Query("pdf", pattern="^(pdf|docx)$"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Exports the reconstructed CanonicalDocument to PDF, DOCX, or HTML."""
-    from app.ingestion.document_engine.exporters import DocxExporter, HtmlExporter, PdfExporter
+    """Exports the reconstructed CanonicalDocument to PDF or DOCX."""
+    from app.ingestion.document_engine.exporters import DocxExporter, PdfExporter
     from app.ingestion.document_engine.schema import CanonicalDocument
 
     raw_struct = await get_document_structured(document_id=document_id, version=None, db=db)
@@ -1566,13 +1567,6 @@ async def export_structured_document(
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             headers={"Content-Disposition": f'attachment; filename="{base_name}.docx"'},
         )
-    if format == "html":
-        data = HtmlExporter.export(canon)
-        return Response(
-            content=data,
-            media_type="text/html; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{base_name}.html"'},
-        )
     data = PdfExporter.export(canon)
     return Response(
         content=data,
@@ -1581,25 +1575,22 @@ async def export_structured_document(
     )
 
 
-
-
-
-
 @router.get("/{document_id}/file")
 async def get_document_original_file(
     document_id: uuid.UUID,
-    parsed: bool = Query(False, description="When true, render structured parsed text as a downloadable PDF"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Serves the original uploaded PDF file directly, or renders the structured parsed text as a PDF when parsed=true."""
+    """Serves the original uploaded file directly from disk."""
+    import mimetypes
+
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    if not parsed:
-        # 1. If the exact uploaded PDF binary exists on disk, serve it directly
-        pdf_path = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+    # 1. If the exact uploaded binary exists on disk, serve it directly
+    for base_dir in (STORAGE_UPLOADS_DIR, Path(__file__).resolve().parents[2] / "storage" / "uploads"):
+        pdf_path = base_dir / f"{document_id}.pdf"
         if pdf_path.exists():
             safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
             return Response(
@@ -1608,50 +1599,40 @@ async def get_document_original_file(
                 headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
             )
 
-        doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+        doc_dir = base_dir / str(document_id)
         if doc_dir.exists():
-            for child in doc_dir.iterdir():
-                if child.is_file() and child.suffix.lower() == ".pdf":
-                    return Response(
-                        content=child.read_bytes(),
-                        media_type="application/pdf",
-                        headers={"Content-Disposition": f'inline; filename="{child.name}"'},
-                    )
+            for child in sorted(doc_dir.iterdir()):
+                if not child.is_file():
+                    continue
+                ext = child.suffix.lower()
+                guessed_mime, _ = mimetypes.guess_type(child.name)
+                media_type = guessed_mime or "application/octet-stream"
+                safe_name = child.name.replace('"', "")
+                is_inline = ext in {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".md", ".html", ".htm"}
+                disp = "inline" if is_inline else "attachment"
+                return Response(
+                    content=child.read_bytes(),
+                    media_type=media_type,
+                    headers={"Content-Disposition": f'{disp}; filename="{safe_name}"'},
+                )
 
-    # 2. Render the complete parsed document text (prefer CanonicalDocument markdown if available, else document.content_uri) as a PDF
-    full_content = ""
-    if parsed:
-        try:
-            from app.ingestion.document_engine.storage import default_canonical_store
-
-            canon = default_canonical_store.load(str(document_id))
-            if canon is not None and canon.pages:
-                full_content = canon.to_markdown()
-        except Exception:
-            full_content = ""
-
-    if not full_content:
-        full_content = document.content_uri or ""
-        if not full_content and document.versions:
-            latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
-            full_content = latest_ver.content_uri or ""
+    # 2. Fallback if no original binary was persisted on disk
+    full_content = document.content_uri or ""
+    if not full_content and document.versions:
+        latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
+        full_content = latest_ver.content_uri or ""
 
     pdf_bytes = _build_pdf_bytes_from_document(
         title=document.title,
         external_id=document.external_id,
         content=full_content,
     )
-    base_name = (document.title or "document").replace('"', "")
-    if parsed:
-        safe_filename = f"{base_name}_parsed.pdf"
-        disposition = f'attachment; filename="{safe_filename}"'
-    else:
-        safe_filename = f"{base_name}.pdf"
-        disposition = f'inline; filename="{safe_filename}"'
+    clean_title = (document.title or "document").replace('"', "")
+    safe_filename = f"{clean_title}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": disposition},
+        headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
     )
 
 
