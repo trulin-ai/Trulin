@@ -1,5 +1,11 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, status
+import json
+import logging
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
@@ -46,6 +52,35 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_access_logger = logging.getLogger("trulin.access")
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+@app.middleware("http")
+async def request_id_and_access_log_middleware(request: Request, call_next):
+    inbound_id = (request.headers.get("X-Request-ID") or "").strip()
+    request_id = inbound_id if _REQUEST_ID_RE.match(inbound_id) else str(uuid.uuid4())
+    request.state.request_id = request_id
+
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    response.headers["X-Request-ID"] = request_id
+
+    if request.url.path not in ("/health", "/ready"):
+        _access_logger.info(
+            json.dumps({
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "level": "INFO",
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "latency_ms": latency_ms,
+            })
+        )
+    return response
 
 
 @app.get("/")
