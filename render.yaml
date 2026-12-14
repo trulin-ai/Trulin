@@ -1,18 +1,19 @@
-# Render Blueprint for Trulin (Production)
+# Render Blueprint for Trulin (Free Tier)
 # Docs: https://render.com/docs/blueprint-spec
 #
-# Before deploying:
-# 1. Enable the pgvector extension in trulin-db if not already enabled:
+# IMPORTANT:
+# 1. Render's `free` Postgres expires 30 days after creation. Before 30 days,
+#    upgrade `trulin-db` or point `DATABASE_URL` to a persistent Postgres (e.g. Neon/Supabase).
+# 2. Enable pgvector in your database if not already enabled:
 #    CREATE EXTENSION IF NOT EXISTS vector;
-# 2. Fill in the `sync: false` environment variables in the Render Dashboard.
-# 3. Attach custom domains (e.g., app.yourdomain.com -> trulin-web, api.yourdomain.com -> trulin-api).
+# 3. Fill in the `sync: false` environment variables in the Render Dashboard.
 
 databases:
   - name: trulin-db
     databaseName: context_trust
     user: context_user
     postgresMajorVersion: "16"
-    plan: basic-256mb # Paid plan recommended for real users (free DBs expire after 30 days)
+    plan: free # NOTE: Render free DBs expire after 30 days
 
 services:
   - type: web
@@ -20,16 +21,13 @@ services:
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    plan: starter
+    plan: free # Sleeps after 15 min idle (~30-60s cold start)
     healthCheckPath: /ready
-    preDeployCommand: alembic upgrade head
     envVars:
       - key: APP_ENV
         value: production
       - key: WEB_CONCURRENCY
         value: "1" # Keep 1 until SSEConnectionTracker & telemetry move to Redis/Postgres
-      - key: SKIP_MIGRATIONS_ON_START
-        value: "true" # Migrations run once per deploy via preDeployCommand
       - key: DATABASE_URL
         fromDatabase:
           name: trulin-db
@@ -43,7 +41,7 @@ services:
       - key: MCP_PERMIT_KEYS
         sync: false # Set JSON keyring in Render Dashboard, e.g. {"v1":"<32+ char secret>"}
       - key: CORS_ORIGINS
-        sync: false # Set to your frontend URL, e.g. https://app.yourdomain.com
+        sync: false # Set to your frontend URL, e.g. https://trulin-web.onrender.com
       - key: PLATFORM_OPERATOR_USER_IDS
         sync: false # Comma-separated UUIDs of platform operators
       - key: LLM_PROVIDER
@@ -70,4 +68,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        sync: false # Set to your backend URL, e.g. https://api.yourdomain.com
+        sync: false # Set to your backend URL, e.g. https://trulin-api.onrender.com
