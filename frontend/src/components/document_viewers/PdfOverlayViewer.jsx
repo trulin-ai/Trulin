@@ -251,12 +251,16 @@ export default function PdfOverlayViewer({
   selectedBlockId = null,
   onSelectBlock = null,
   onPagesLoaded = null,
+  onActivePageChange = null,
   pageRefs = null,
   background = '#F7F5F0',
 }) {
   const [pdfPages, setPdfPages] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const scrollRef = useRef(null);
+  const localPageRefs = useRef([]);
+  const effectivePageRefs = pageRefs || localPageRefs;
   const scale = zoomPct / 100;
 
   useEffect(() => {
@@ -303,6 +307,30 @@ export default function PdfOverlayViewer({
     };
   }, [fileHref, pdfData]);
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || pdfPages.length === 0 || !onActivePageChange) return;
+    let lastPage = -1;
+    const onScroll = () => {
+      const containerRect = el.getBoundingClientRect();
+      const thresholdY = containerRect.top + el.clientHeight * 0.35;
+      let found = 1;
+      for (let i = 0; i < pdfPages.length; i++) {
+        const node = effectivePageRefs.current[i];
+        if (!node) continue;
+        if (node.getBoundingClientRect().top <= thresholdY) {
+          found = i + 1;
+        }
+      }
+      if (found !== lastPage) {
+        lastPage = found;
+        onActivePageChange(found);
+      }
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [pdfPages.length, onActivePageChange, effectivePageRefs]);
+
   if (loading) {
     return (
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748B', fontSize: '0.84rem' }}>
@@ -321,7 +349,7 @@ export default function PdfOverlayViewer({
   }
 
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', background, padding: '18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+    <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflow: 'auto', background, padding: '18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
       {showOverlay && (
         <div
           style={{
@@ -359,7 +387,7 @@ export default function PdfOverlayViewer({
         <div
           key={`pdfjs-p-${idx + 1}`}
           ref={(el) => {
-            if (pageRefs?.current) pageRefs.current[idx] = el;
+            effectivePageRefs.current[idx] = el;
           }}
         >
           <PdfCanvasPage

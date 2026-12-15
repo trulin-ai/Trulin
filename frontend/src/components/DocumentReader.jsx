@@ -337,6 +337,7 @@ export default function DocumentReader({
   const pageRefs = useRef([]);
   const originalPageRefs = useRef([]);
   const originalDocxPageRefs = useRef([]);
+  const thumbRefs = useRef([]);
 
   const pages = useMemo(() => {
     const canonBlocks = canonicalToBlocks(structuredDoc);
@@ -525,11 +526,17 @@ export default function DocumentReader({
     };
   }, [fileHref]);
 
+  const handleViewerActivePageChange = useCallback((pNum) => {
+    setActivePage(pNum);
+    setPageInput(String(pNum));
+    thumbRefs.current[pNum - 1]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, []);
   const jumpToPage = (num) => {
     const maxPages = Math.max(1, totalPageCount);
     const target = Math.max(1, Math.min(maxPages, num));
     setActivePage(target);
     setPageInput(String(target));
+    thumbRefs.current[target - 1]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (isShowingOriginalPdf && originalPageRefs.current[target - 1]) {
       originalPageRefs.current[target - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (isShowingOriginalDocx && originalDocxPageRefs.current[target - 1]) {
@@ -1060,6 +1067,7 @@ export default function DocumentReader({
                       return (
                         <button
                           key={`thumb-orig-${pNum}`}
+                          ref={(el) => { thumbRefs.current[idx] = el; }}
                           type="button"
                           className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
                           onClick={() => jumpToPage(pNum)}
@@ -1080,6 +1088,7 @@ export default function DocumentReader({
                         return (
                           <button
                             key={`thumb-docx-${pNum}`}
+                            ref={(el) => { thumbRefs.current[idx] = el; }}
                             type="button"
                             className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
                             onClick={() => jumpToPage(pNum)}
@@ -1465,6 +1474,7 @@ export default function DocumentReader({
                   selectedBlockId={selectedBlockId}
                   onSelectBlock={(bid) => setSelectedBlockId(bid)}
                   onPagesLoaded={setOriginalPdfPages}
+                  onActivePageChange={handleViewerActivePageChange}
                   pageRefs={originalPageRefs}
                   background="#F7F5F0"
                 />
@@ -1475,6 +1485,7 @@ export default function DocumentReader({
                   docxData={originalFileState.docxBytes}
                   zoomPct={displayPct}
                   onPagesLoaded={setOriginalDocxPages}
+                  onActivePageChange={handleViewerActivePageChange}
                   pageRefs={originalDocxPageRefs}
                 />
               </div>

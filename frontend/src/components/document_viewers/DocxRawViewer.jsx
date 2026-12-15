@@ -45,6 +45,24 @@ export function DocxThumbnail({ pageEl, width = 84 }) {
   );
 }
 
+function _collectFlowBlocks(rootEl) {
+  const blocks = [];
+  const walk = (parent) => {
+    for (const node of Array.from(parent.children)) {
+      const tag = node.tagName ? node.tagName.toLowerCase() : '';
+      if (tag === 'article' || tag === 'section') {
+        walk(node);
+      } else if (tag === 'div' && node.children.length > 1 && node.getBoundingClientRect().height > MAX_BODY_HEIGHT * 0.75) {
+        walk(node);
+      } else {
+        blocks.push(node);
+      }
+    }
+  };
+  walk(rootEl);
+  return blocks;
+}
+
 function paginateDocxSections(wrapper) {
   const sections = Array.from(wrapper.querySelectorAll('section.trulin-docx-page'));
   if (sections.length === 0) return [];
@@ -55,6 +73,7 @@ function paginateDocxSections(wrapper) {
     sec.className = template.className || 'trulin-docx-page';
     sec.style.width = `${A4_PAGE_WIDTH}px`;
     sec.style.minHeight = `${A4_PAGE_HEIGHT}px`;
+    sec.style.height = `${A4_PAGE_HEIGHT}px`;
     sec.style.padding = `${PAGE_PAD_Y}px ${PAGE_PAD_X}px`;
     sec.style.boxSizing = 'border-box';
     sec.style.background = '#FFFFFF';
@@ -65,34 +84,35 @@ function paginateDocxSections(wrapper) {
   };
 
   for (const sec of sections) {
-    // Normalize section sizing before measuring children
     sec.style.width = `${A4_PAGE_WIDTH}px`;
     sec.style.padding = `${PAGE_PAD_Y}px ${PAGE_PAD_X}px`;
     sec.style.boxSizing = 'border-box';
 
-    const children = Array.from(sec.children);
-    if (children.length === 0) {
-      const emptyPage = createPageSection(sec);
-      finalPages.push(emptyPage);
+    const blocks = _collectFlowBlocks(sec);
+    if (blocks.length === 0) {
+      finalPages.push(createPageSection(sec));
       continue;
     }
+
+    // Measure heights before moving DOM nodes
+    const measured = blocks.map((node) => {
+      const rect = node.getBoundingClientRect();
+      const cs = window.getComputedStyle(node);
+      const mt = parseFloat(cs.marginTop || '0') || 0;
+      const mb = parseFloat(cs.marginBottom || '0') || 0;
+      return { node, height: Math.max(12, rect.height + mt + mb) };
+    });
 
     let currentPage = createPageSection(sec);
     let currentHeight = 0;
 
-    for (const child of children) {
-      const rect = child.getBoundingClientRect();
-      const cs = window.getComputedStyle(child);
-      const mt = parseFloat(cs.marginTop || '0') || 0;
-      const mb = parseFloat(cs.marginBottom || '0') || 0;
-      const childH = Math.max(12, rect.height + mt + mb);
-
+    for (const { node, height: childH } of measured) {
       if (currentPage.children.length > 0 && currentHeight + childH > MAX_BODY_HEIGHT) {
         finalPages.push(currentPage);
         currentPage = createPageSection(sec);
         currentHeight = 0;
       }
-      currentPage.appendChild(child);
+      currentPage.appendChild(node);
       currentHeight += childH;
     }
 
@@ -121,9 +141,14 @@ export default function DocxRawViewer({
   docxData,
   zoomPct = 100,
   onPagesLoaded = null,
+  onActivePageChange = null,
   pageRefs = null,
 }) {
   const containerRef = useRef(null);
+  const scrollRef = useRef(null);
+  const localPageRefs = useRef([]);
+  const effectivePageRefs = pageRefs || localPageRefs;
+  const [pageCount, setPageCount] = useState(0);
   const [error, setError] = useState('');
   const [rendering, setRendering] = useState(true);
   const scale = zoomPct / 100;
@@ -147,9 +172,8 @@ export default function DocxRawViewer({
       .then(() => {
         if (cancelled || !containerRef.current) return;
         const pageEls = paginateDocxSections(containerRef.current);
-        if (pageRefs?.current) {
-          pageRefs.current = pageEls;
-        }
+        effectivePageRefs.current = pageEls;
+        setPageCount(pageEls.length);
         onPagesLoaded?.(pageEls);
         setRendering(false);
       })
@@ -157,6 +181,7 @@ export default function DocxRawViewer({
         if (!cancelled) {
           console.error('DocxRawViewer error:', err);
           setError(err?.message || 'Unable to preview Word document');
+          setPageCount(0);
           onPagesLoaded?.([]);
           setRendering(false);
         }
@@ -164,12 +189,38 @@ export default function DocxRawViewer({
 
     return () => {
       cancelled = true;
+      setPageCount(0);
       onPagesLoaded?.([]);
     };
   }, [docxData]);
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || pageCount === 0 || !onActivePageChange) return;
+    let lastPage = -1;
+    const onScroll = () => {
+      const containerRect = el.getBoundingClientRect();
+      const thresholdY = containerRect.top + el.clientHeight * 0.35;
+      let found = 1;
+      for (let i = 0; i < pageCount; i++) {
+        const node = effectivePageRefs.current[i];
+        if (!node) continue;
+        if (node.getBoundingClientRect().top <= thresholdY) {
+          found = i + 1;
+        }
+      }
+      if (found !== lastPage) {
+        lastPage = found;
+        onActivePageChange(found);
+      }
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [pageCount, onActivePageChange, effectivePageRefs]);
+
   return (
     <div
+      ref={scrollRef}
       style={{
         flex: 1,
         minHeight: 0,
