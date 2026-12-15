@@ -39,7 +39,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import VisualClaimExtractionStudio from './VisualClaimExtractionStudio';
 import SmartDocumentCanvas from './SmartDocumentCanvas';
-import DocumentReader from './DocumentReader';
 import ExecutiveDeleteModal from './ExecutiveDeleteModal';
 import AssetClaimsStudioPane from './AssetClaimsStudioPane';
 import AssetConflictsStudioPane from './AssetConflictsStudioPane';
@@ -3373,25 +3372,47 @@ export default function VisualLineageGraph({
                 const rawOriginalText = docContentCache[rawDocId] ?? selectedAsset360.node.data?.content_uri ?? '';
 
                 return selectedAsset360.mode === 'document' ? (
-                  <div style={{
-                    background: '#FFFFFF',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: '10px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    height: 'calc(100vh - 108px)',
-                    maxHeight: 'calc(100vh - 108px)',
-                    minHeight: '380px',
-                    overflow: 'hidden',
-                  }}>
-                    <DocumentReader
-                      key={rawDocId}
-                      title={selectedAsset360.node.label}
-                      content={rawOriginalText}
-                      loading={docContentLoading && !rawOriginalText}
-                      fileHref={`/v1/documents/${rawDocId}/file`}
-                    />
-                  </div>
+                  <SmartDocumentCanvas
+                    documentNode={selectedAsset360.node}
+                    documentId={rawDocId}
+                    claims={selectedAsset360.claims}
+                    conflicts={selectedAsset360.conflicts}
+                    rawOriginalText={rawOriginalText}
+                    onVisualizeInDag={(nodeId, label) => visualizeNodeInDag(nodeId, label)}
+                    onNavigateToTab={(tabName) => setVaultSubTab(tabName)}
+                    showToast={showToast}
+                    onDragStartHandle={() => setDraggedPane('doc')}
+                    onDragEndHandle={() => {
+                      setDraggedPane(null);
+                      setDragOverPane(null);
+                    }}
+                    onMinimize={() => {
+                      setIsFileViewerOpen(false);
+                      showToast?.("Document preview minimized");
+                    }}
+                    onSelectClaim={(claim) => {
+                      const cid = claim.cleanId || String(claim.id || '').replace(/^cl_/, '');
+                      const targetId = claim.id.startsWith('cl_') ? claim.id : `cl_${cid}`;
+                      const matchedNode = graphData?.nodes?.find(n => n.id === targetId || n.id === claim.id || n.id === `cl_${claim.id}`);
+                      const actualNodeId = matchedNode ? matchedNode.id : targetId;
+
+                      setActiveClaimInspector(claim);
+                      setIsDetailsOpen(true);
+                      setSelectedNodeId(actualNodeId);
+                      setInteractiveRootId(actualNodeId);
+                      setViewMode('interactive');
+                      setLineageGranularity('claim');
+                      setExpandedUpstreamSet(new Set([actualNodeId]));
+                      setExpandedDownstreamSet(new Set([actualNodeId]));
+                      setExpandedConflictClaimsSet(new Set());
+                      fetchBlastRadius(cid);
+                      setTimeout(() => handleFitView(), 120);
+                      setTimeout(() => handleFitView(), 320);
+                    }}
+                    selectedClaimId={activeClaimInspector?.cleanId || activeClaimInspector?.id}
+                    selectedClaim={activeClaimInspector}
+                    locateTarget={locateDocClaimTrigger}
+                  />
                 ) : (
                   <div style={{
                     background: '#FFFFFF',

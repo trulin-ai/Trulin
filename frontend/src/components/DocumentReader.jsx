@@ -27,6 +27,7 @@ import SlideDeckViewer from './document_viewers/SlideDeckViewer';
 import ImageOcrViewer from './document_viewers/ImageOcrViewer';
 import FaithfulHtmlViewer from './document_viewers/FaithfulHtmlViewer';
 import PdfOverlayViewer, { PdfThumbnail } from './document_viewers/PdfOverlayViewer';
+import DocxRawViewer, { DocxThumbnail } from './document_viewers/DocxRawViewer';
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
@@ -309,10 +310,12 @@ export default function DocumentReader({
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState(null);
   const [originalPdfPages, setOriginalPdfPages] = useState([]);
+  const [originalDocxPages, setOriginalDocxPages] = useState([]);
   const [originalFileState, setOriginalFileState] = useState({
     loading: Boolean(fileHref),
     mime: '',
     pdfBytes: null,
+    docxBytes: null,
   });
   const [editBlocks, setEditBlocks] = useState([]);
   const [undoStack, setUndoStack] = useState([]);
@@ -333,6 +336,7 @@ export default function DocumentReader({
   const findInputRef = useRef(null);
   const pageRefs = useRef([]);
   const originalPageRefs = useRef([]);
+  const originalDocxPageRefs = useRef([]);
 
   const pages = useMemo(() => {
     const canonBlocks = canonicalToBlocks(structuredDoc);
@@ -472,37 +476,47 @@ export default function DocumentReader({
 
   const structuredType = (structuredDoc?.document_type || docType || 'PDF').toUpperCase();
   const isShowingOriginalPdf = viewMode === 'original' && Boolean(fileHref) && Boolean(originalFileState.pdfBytes);
+  const isShowingOriginalDocx = viewMode === 'original' && Boolean(fileHref) && Boolean(originalFileState.docxBytes);
   const isShowingOriginalImage = viewMode === 'original' && Boolean(fileHref) && originalFileState.mime.startsWith('image/');
   const totalPageCount = isShowingOriginalPdf
     ? (originalPdfPages.length || structuredDoc?.pages?.length || pages.length)
-    : pages.length;
+    : isShowingOriginalDocx
+      ? (originalDocxPages.length || structuredDoc?.pages?.length || pages.length)
+      : pages.length;
 
   useEffect(() => {
     let cancelled = false;
     setOriginalPdfPages([]);
+    setOriginalDocxPages([]);
     if (!fileHref) {
-      setOriginalFileState({ loading: false, mime: '', pdfBytes: null });
+      setOriginalFileState({ loading: false, mime: '', pdfBytes: null, docxBytes: null });
       return;
     }
-    setOriginalFileState({ loading: true, mime: '', pdfBytes: null });
+    setOriginalFileState({ loading: true, mime: '', pdfBytes: null, docxBytes: null });
     (async () => {
       try {
         const res = await fetch(fileHref);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const mime = (res.headers.get('content-type') || '').toLowerCase();
+        const disp = (res.headers.get('content-disposition') || '').toLowerCase();
         if (mime.includes('pdf')) {
           const buf = await res.arrayBuffer();
           if (!cancelled) {
-            setOriginalFileState({ loading: false, mime, pdfBytes: new Uint8Array(buf) });
+            setOriginalFileState({ loading: false, mime, pdfBytes: new Uint8Array(buf), docxBytes: null });
+          }
+        } else if (mime.includes('wordprocessingml') || disp.includes('.docx')) {
+          const buf = await res.arrayBuffer();
+          if (!cancelled) {
+            setOriginalFileState({ loading: false, mime, pdfBytes: null, docxBytes: new Uint8Array(buf) });
           }
         } else {
           if (!cancelled) {
-            setOriginalFileState({ loading: false, mime, pdfBytes: null });
+            setOriginalFileState({ loading: false, mime, pdfBytes: null, docxBytes: null });
           }
         }
       } catch {
         if (!cancelled) {
-          setOriginalFileState({ loading: false, mime: '', pdfBytes: null });
+          setOriginalFileState({ loading: false, mime: '', pdfBytes: null, docxBytes: null });
         }
       }
     })();
@@ -518,6 +532,8 @@ export default function DocumentReader({
     setPageInput(String(target));
     if (isShowingOriginalPdf && originalPageRefs.current[target - 1]) {
       originalPageRefs.current[target - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (isShowingOriginalDocx && originalDocxPageRefs.current[target - 1]) {
+      originalDocxPageRefs.current[target - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
       pageRefs.current[target - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -1025,7 +1041,19 @@ export default function DocumentReader({
               </div>
 
               <div className="trulin-dv-rail" aria-label="Page thumbnails">
-                {isShowingOriginalPdf && originalPdfPages.length > 0
+                {viewMode === 'original' && fileHref && (originalFileState.loading || (isShowingOriginalPdf && originalPdfPages.length === 0) || (isShowingOriginalDocx && originalDocxPages.length === 0)) ? (
+                  [1, 2, 3].map((sk) => (
+                    <div key={`thumb-skel-${sk}`} className="trulin-dv-thumb-btn" style={{ cursor: 'default' }}>
+                      <div className="trulin-dv-thumb-sheet" style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ height: '6px', width: '70%', background: '#E2E8F0', borderRadius: '2px' }} />
+                        <div style={{ height: '4px', width: '92%', background: '#F1F5F9', borderRadius: '2px' }} />
+                        <div style={{ height: '4px', width: '85%', background: '#F1F5F9', borderRadius: '2px' }} />
+                        <div style={{ height: '4px', width: '60%', background: '#F1F5F9', borderRadius: '2px' }} />
+                      </div>
+                      <span className="trulin-dv-thumb-num">{sk}</span>
+                    </div>
+                  ))
+                ) : isShowingOriginalPdf && originalPdfPages.length > 0
                   ? originalPdfPages.map((pg, idx) => {
                       const pNum = idx + 1;
                       const isActive = activePage === pNum;
@@ -1045,6 +1073,26 @@ export default function DocumentReader({
                         </button>
                       );
                     })
+                  : isShowingOriginalDocx && originalDocxPages.length > 0
+                    ? originalDocxPages.map((pgEl, idx) => {
+                        const pNum = idx + 1;
+                        const isActive = activePage === pNum;
+                        return (
+                          <button
+                            key={`thumb-docx-${pNum}`}
+                            type="button"
+                            className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
+                            onClick={() => jumpToPage(pNum)}
+                          >
+                            <div className="trulin-dv-thumb-sheet" style={{ overflow: 'hidden', padding: 0 }}>
+                              <DocxThumbnail pageEl={pgEl} width={84} />
+                            </div>
+                            <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
+                              {pNum}
+                            </span>
+                          </button>
+                        );
+                      })
                   : pages.map((pageBlocks, idx) => {
                   const pNum = idx + 1;
                   const isActive = activePage === pNum;
@@ -1226,13 +1274,15 @@ export default function DocumentReader({
                         <>
                           <a
                             href={fileHref}
-                            download={`${safeTitle}.pdf`}
+                            download={isShowingOriginalDocx ? `${safeTitle}.docx` : true}
                             className="trulin-dv-export-row"
                             onClick={() => setExportOpen(false)}
                           >
                             <Download size={15} className="trulin-dv-export-row-icon" />
                             <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Download Original PDF</span>
+                              <span className="trulin-dv-export-row-title">
+                                {isShowingOriginalDocx ? 'Download Original Word (.docx)' : 'Download Original File'}
+                              </span>
                               <span className="trulin-dv-export-row-sub">Original uploaded document</span>
                             </div>
                           </a>
@@ -1417,6 +1467,15 @@ export default function DocumentReader({
                   onPagesLoaded={setOriginalPdfPages}
                   pageRefs={originalPageRefs}
                   background="#F7F5F0"
+                />
+              </div>
+            ) : isShowingOriginalDocx ? (
+              <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <DocxRawViewer
+                  docxData={originalFileState.docxBytes}
+                  zoomPct={displayPct}
+                  onPagesLoaded={setOriginalDocxPages}
+                  pageRefs={originalDocxPageRefs}
                 />
               </div>
             ) : isShowingOriginalImage ? (
