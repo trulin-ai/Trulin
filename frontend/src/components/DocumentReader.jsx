@@ -8,17 +8,26 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  Code2,
   Copy,
   Download,
+  Edit3,
   FileText,
   Info,
   Minus,
   Plus,
+  Redo2,
+  Save,
   Search,
   Table2,
+  Undo2,
   X,
 } from 'lucide-react';
+import SpreadsheetViewer from './document_viewers/SpreadsheetViewer';
+import SlideDeckViewer from './document_viewers/SlideDeckViewer';
+import ImageOcrViewer from './document_viewers/ImageOcrViewer';
+import FaithfulHtmlViewer from './document_viewers/FaithfulHtmlViewer';
+import PdfOverlayViewer, { PdfThumbnail } from './document_viewers/PdfOverlayViewer';
+import DocxRawViewer, { DocxThumbnail } from './document_viewers/DocxRawViewer';
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
@@ -237,6 +246,41 @@ function claimsToCsv(claims) {
   return rows.join('\n');
 }
 
+function canonicalToBlocks(structuredDoc) {
+  const items = structuredDoc?.structure;
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const out = [];
+  for (const blk of items) {
+    const bt = blk.block_type;
+    const txt = (blk.text || '').trim();
+    if (bt === 'page_break') {
+      continue;
+    }
+    if (bt === 'heading' && txt) {
+      out.push({ id: blk.id, type: 'heading', level: Math.min(3, Math.max(1, blk.heading_level || 2)), text: txt, weight: 120 });
+    } else if (bt === 'table' && blk.table_data) {
+      const headers = blk.table_data.headers || [];
+      const rows = blk.table_data.rows || [];
+      const aligns = headers.map(() => 'left');
+      out.push({ id: blk.id, type: 'table', headers, aligns, rows, weight: 160 + rows.length * 90 });
+    } else if (bt === 'quote' && txt) {
+      out.push({ id: blk.id, type: 'blockquote', text: txt, weight: Math.max(100, txt.length) });
+    } else if (bt === 'code_block' && txt) {
+      out.push({ id: blk.id, type: 'code', content: txt, weight: Math.max(180, txt.length) });
+    } else if (txt) {
+      out.push({
+        id: blk.id,
+        type: 'paragraph',
+        text: txt,
+        indentation: blk.indentation || 0,
+        isBold: Boolean(blk.formatting?.bold),
+        weight: Math.max(70, txt.length),
+      });
+    }
+  }
+  return out;
+}
+
 export default function DocumentReader({
   title,
   content,
@@ -249,6 +293,8 @@ export default function DocumentReader({
   statusLabel = 'Processed Successfully',
   versionLabel = 'v1.0',
   onClose = null,
+  structuredDoc = null,
+  onSaveStructured = null,
 }) {
   const [activePage, setActivePage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
@@ -260,6 +306,22 @@ export default function DocumentReader({
   const [sidebarWidth, setSidebarWidth] = useState(132);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+  const [viewMode, setViewMode] = useState(fileHref ? 'original' : 'structured'); // 'original' | 'structured' | 'faithful' | 'overlay' | 'edit'
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [selectedBlockId, setSelectedBlockId] = useState(null);
+  const [originalPdfPages, setOriginalPdfPages] = useState([]);
+  const [originalDocxPages, setOriginalDocxPages] = useState([]);
+  const [originalFileState, setOriginalFileState] = useState({
+    loading: Boolean(fileHref),
+    mime: '',
+    pdfBytes: null,
+    docxBytes: null,
+  });
+  const [editBlocks, setEditBlocks] = useState([]);
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState('');
 
   // Find bar state
   const [findOpen, setFindOpen] = useState(false);
@@ -269,11 +331,21 @@ export default function DocumentReader({
 
   const canvasRef = useRef(null);
   const zoomRef = useRef(null);
+  const viewMenuRef = useRef(null);
   const exportRef = useRef(null);
   const findInputRef = useRef(null);
   const pageRefs = useRef([]);
+  const originalPageRefs = useRef([]);
+  const originalDocxPageRefs = useRef([]);
+  const thumbRefs = useRef([]);
 
-  const pages = useMemo(() => paginateBlocks(parseBlocks(content, joinWrappedLines)), [content, joinWrappedLines]);
+  const pages = useMemo(() => {
+    const canonBlocks = canonicalToBlocks(structuredDoc);
+    if (canonBlocks.length > 0) {
+      return paginateBlocks(canonBlocks);
+    }
+    return paginateBlocks(parseBlocks(content, joinWrappedLines));
+  }, [structuredDoc, content, joinWrappedLines]);
   const scale = zoomMode === 'fit' ? fitScale : zoomMode / 100;
   const safeTitle = (title || 'document').replace(/[^a-zA-Z0-9._-]+/g, '_');
 
@@ -322,15 +394,17 @@ export default function DocumentReader({
 
   // Close menus on outside click or Escape
   useEffect(() => {
-    if (!exportOpen && !zoomMenuOpen) return;
+    if (!exportOpen && !zoomMenuOpen && !viewMenuOpen) return;
     const onDown = (e) => {
       if (exportOpen && exportRef.current && !exportRef.current.contains(e.target)) setExportOpen(false);
       if (zoomMenuOpen && zoomRef.current && !zoomRef.current.contains(e.target)) setZoomMenuOpen(false);
+      if (viewMenuOpen && viewMenuRef.current && !viewMenuRef.current.contains(e.target)) setViewMenuOpen(false);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
         setExportOpen(false);
         setZoomMenuOpen(false);
+        setViewMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDown);
@@ -339,7 +413,7 @@ export default function DocumentReader({
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [exportOpen, zoomMenuOpen]);
+  }, [exportOpen, zoomMenuOpen, viewMenuOpen]);
 
   // Highlight Find matches
   useEffect(() => {
@@ -401,11 +475,75 @@ export default function DocumentReader({
     return () => window.removeEventListener('keydown', onKey);
   }, [scale, applyZoom, findOpen]);
 
+  const structuredType = (structuredDoc?.document_type || docType || 'PDF').toUpperCase();
+  const isShowingOriginalPdf = viewMode === 'original' && Boolean(fileHref) && Boolean(originalFileState.pdfBytes);
+  const isShowingOriginalDocx = viewMode === 'original' && Boolean(fileHref) && Boolean(originalFileState.docxBytes);
+  const isShowingOriginalImage = viewMode === 'original' && Boolean(fileHref) && originalFileState.mime.startsWith('image/');
+  const totalPageCount = isShowingOriginalPdf
+    ? (originalPdfPages.length || structuredDoc?.pages?.length || pages.length)
+    : isShowingOriginalDocx
+      ? (originalDocxPages.length || structuredDoc?.pages?.length || pages.length)
+      : pages.length;
+
+  useEffect(() => {
+    let cancelled = false;
+    setOriginalPdfPages([]);
+    setOriginalDocxPages([]);
+    if (!fileHref) {
+      setOriginalFileState({ loading: false, mime: '', pdfBytes: null, docxBytes: null });
+      return;
+    }
+    setOriginalFileState({ loading: true, mime: '', pdfBytes: null, docxBytes: null });
+    (async () => {
+      try {
+        const res = await fetch(fileHref);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const mime = (res.headers.get('content-type') || '').toLowerCase();
+        const disp = (res.headers.get('content-disposition') || '').toLowerCase();
+        if (mime.includes('pdf')) {
+          const buf = await res.arrayBuffer();
+          if (!cancelled) {
+            setOriginalFileState({ loading: false, mime, pdfBytes: new Uint8Array(buf), docxBytes: null });
+          }
+        } else if (mime.includes('wordprocessingml') || disp.includes('.docx')) {
+          const buf = await res.arrayBuffer();
+          if (!cancelled) {
+            setOriginalFileState({ loading: false, mime, pdfBytes: null, docxBytes: new Uint8Array(buf) });
+          }
+        } else {
+          if (!cancelled) {
+            setOriginalFileState({ loading: false, mime, pdfBytes: null, docxBytes: null });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setOriginalFileState({ loading: false, mime: '', pdfBytes: null, docxBytes: null });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileHref]);
+
+  const handleViewerActivePageChange = useCallback((pNum) => {
+    setActivePage(pNum);
+    setPageInput(String(pNum));
+    thumbRefs.current[pNum - 1]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, []);
   const jumpToPage = (num) => {
-    const target = Math.max(1, Math.min(pages.length, num));
+    const maxPages = Math.max(1, totalPageCount);
+    const target = Math.max(1, Math.min(maxPages, num));
     setActivePage(target);
     setPageInput(String(target));
-    pageRefs.current[target - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    thumbRefs.current[target - 1]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (isShowingOriginalPdf && originalPageRefs.current[target - 1]) {
+      originalPageRefs.current[target - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (isShowingOriginalDocx && originalDocxPageRefs.current[target - 1]) {
+      originalDocxPageRefs.current[target - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      pageRefs.current[target - 1]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   const downloadText = (ext, mime, raw) => {
@@ -427,6 +565,82 @@ export default function DocumentReader({
       // Clipboard unavailable
     }
   };
+
+  const isSpreadsheet = ['XLSX', 'XLS', 'CSV', 'TSV'].includes(structuredType) && (structuredDoc?.tables?.length > 0);
+  const isSlideDeck = ['PPTX', 'PPT'].includes(structuredType) && (structuredDoc?.structure?.some((b) => b.block_type === 'slide'));
+  const isImageDoc = structuredType === 'IMAGE';
+
+  const resetEditBlocksToCurrent = useCallback(() => {
+    const baseBlocks = structuredDoc?.structure?.length
+      ? structuredDoc.structure.map((b) => ({ ...b }))
+      : parseBlocks(content, joinWrappedLines).map((b, i) => ({
+          id: `blk_edit_${i + 1}`,
+          block_type: b.type === 'heading' ? 'heading' : 'paragraph',
+          text: b.text || b.content || '',
+          heading_level: b.level || null,
+        }));
+    setEditBlocks(baseBlocks);
+    setUndoStack([]);
+    setRedoStack([]);
+  }, [structuredDoc, content, joinWrappedLines]);
+
+  // Sync working-copy editBlocks when structuredDoc or content changes
+  useEffect(() => {
+    resetEditBlocksToCurrent();
+  }, [resetEditBlocksToCurrent]);
+
+  const handleExitEditMode = () => {
+    resetEditBlocksToCurrent();
+    setSaveFeedback('');
+    setViewMode('structured');
+  };
+
+  const updateEditBlockText = (idx, nextText) => {
+    setUndoStack((u) => [...u.slice(-24), editBlocks]);
+    setRedoStack([]);
+    setEditBlocks((prev) => prev.map((b, i) => (i === idx ? { ...b, text: nextText } : b)));
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((u) => u.slice(0, -1));
+    setRedoStack((r) => [...r, editBlocks]);
+    setEditBlocks(prev);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const nxt = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u, editBlocks]);
+    setEditBlocks(nxt);
+  };
+
+  const handleSaveWorkingCopy = async () => {
+    if (!onSaveStructured) return;
+    setSavingEdit(true);
+    setSaveFeedback('');
+    try {
+      const basePayload = structuredDoc
+        ? { ...structuredDoc, structure: editBlocks }
+        : {
+            schema_version: '2.0',
+            document_type: structuredType,
+            metadata: { title: title || 'Document', source_filename: title || 'document' },
+            structure: editBlocks,
+          };
+      const res = await onSaveStructured(basePayload);
+      setSaveFeedback(res?.saved_version ? `Saved v${res.saved_version}` : 'Saved');
+      setTimeout(() => setSaveFeedback(''), 2400);
+    } catch {
+      setSaveFeedback('Save failed');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const activeSearchRegex = searchRegex;
 
   const displayPct = Math.round(scale * 100);
   const hasClaims = Array.isArray(claims) && claims.length > 0;
@@ -471,6 +685,79 @@ export default function DocumentReader({
             {docType && <span className="trulin-dv-type-pill">{String(docType).toUpperCase()}</span>}
           </div>
           <div className="trulin-dv-header-right">
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                background: '#F1F5F9',
+                borderRadius: '7px',
+                padding: '2px',
+                gap: '2px',
+              }}
+              role="group"
+              aria-label="Document view mode"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('structured')}
+                style={{
+                  padding: '3px 9px',
+                  fontSize: '0.72rem',
+                  fontWeight: viewMode === 'structured' ? 700 : 600,
+                  borderRadius: '5px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: viewMode === 'structured' ? '#FFFFFF' : 'transparent',
+                  color: viewMode === 'structured' ? '#0F172A' : '#64748B',
+                  boxShadow: viewMode === 'structured' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+                }}
+              >
+                Structured
+              </button>
+              {fileHref && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('original')}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '0.72rem',
+                    fontWeight: viewMode === 'original' ? 700 : 600,
+                    borderRadius: '5px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: viewMode === 'original' ? '#FFFFFF' : 'transparent',
+                    color: viewMode === 'original' ? '#0F172A' : '#64748B',
+                    boxShadow: viewMode === 'original' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+                  }}
+                >
+                  Original
+                </button>
+              )}
+              {onSaveStructured && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('edit')}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '0.72rem',
+                    fontWeight: viewMode === 'edit' ? 700 : 600,
+                    borderRadius: '5px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    background: viewMode === 'edit' ? '#FFFFFF' : 'transparent',
+                    color: viewMode === 'edit' ? '#C2410C' : '#64748B',
+                    boxShadow: viewMode === 'edit' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+                  }}
+                >
+                  <Edit3 size={11} />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+
             <span className="trulin-dv-status-pill">
               <CheckCircle2 size={13} />
               <span>{statusLabel}</span>
@@ -496,7 +783,251 @@ export default function DocumentReader({
         </div>
       )}
 
-      {/* Main Workspace: Left Sidebar (Thumbnails | Outline) + Canvas with Floating Pill Toolbar */}
+      {/* Main Workspace: Format-Aware Viewers, Annotated Overlay (pdf.js), Print Layout, Edit Mode, or Original/Structured Canvas */}
+      {viewMode === 'overlay' && fileHref ? (
+        <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#525659' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#FFFFFF', borderBottom: '1px solid #E2E8F0', fontSize: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontWeight: 700, color: '#0F172A' }}>
+                {viewMode === 'overlay' ? 'Annotated View' : 'Original Document'}
+              </span>
+              {selectedBlockId && (
+                <span style={{ fontSize: '0.68rem', color: '#C2410C', background: '#FFF7ED', padding: '2px 8px', borderRadius: '999px', fontWeight: 600 }}>
+                  Selected: {selectedBlockId}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Parsed View</button>
+              {structuredDoc?.pages?.length > 0 && (
+                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('faithful')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Print Layout</button>
+              )}
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode(viewMode === 'overlay' ? 'original' : 'overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #FDBA74', background: viewMode === 'overlay' ? '#FFF7ED' : '#FFFFFF', color: '#C2410C' }}>
+                {viewMode === 'overlay' ? 'Original Document' : 'Annotated View'}
+              </button>
+            </div>
+          </div>
+          {viewMode === 'original' && isImageDoc ? (
+            <div style={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+              <img
+                src={fileHref}
+                alt={title || 'Original Image'}
+                style={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${scale})`, transformOrigin: 'center', boxShadow: '0 4px 16px rgba(15,23,42,0.25)', background: '#FFFFFF' }}
+              />
+            </div>
+          ) : viewMode === 'original' && structuredType !== 'PDF' ? (
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px', background: '#F7F5F0', gap: '14px', textAlign: 'center' }}>
+              <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '28px 36px', maxWidth: '460px', boxShadow: '0 4px 14px rgba(15,23,42,0.06)' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#EA580C', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '6px' }}>
+                  Original {structuredType} Source File
+                </div>
+                <div style={{ fontSize: '0.96rem', fontWeight: 700, color: '#0F172A', marginBottom: '8px', wordBreak: 'break-word' }}>
+                  {title || 'Document'}
+                </div>
+                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 18px', lineHeight: 1.5 }}>
+                  This original {structuredType} binary is preserved on disk. Download the source file directly or switch to Parsed View to inspect its extracted structure.
+                </p>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+                  <a
+                    href={fileHref}
+                    download
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 16px',
+                      borderRadius: '6px',
+                      background: 'linear-gradient(135deg, #F97316 0%, #EA580C 100%)',
+                      color: '#FFFFFF',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    <Download size={14} />
+                    <span>Download Original {structuredType}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('structured')}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '6px',
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      color: '#0F172A',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Back to Parsed View
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <PdfOverlayViewer
+              fileHref={fileHref}
+              structuredDoc={structuredDoc}
+              claims={claims}
+              zoomPct={displayPct}
+              showOverlay={viewMode === 'overlay'}
+              selectedBlockId={selectedBlockId}
+              onSelectBlock={(bid) => setSelectedBlockId(bid)}
+            />
+          )}
+        </div>
+      ) : viewMode === 'faithful' && structuredDoc ? (
+        <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#F7F5F0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#FFFFFF', borderBottom: '1px solid #E2E8F0', fontSize: '0.75rem' }}>
+            <span style={{ fontWeight: 700, color: '#0F172A' }}>Print Layout</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('structured')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Parsed View</button>
+              {fileHref && (
+                <button type="button" className="trulin-dv-pill-icon-btn" onClick={() => setViewMode('overlay')} style={{ width: 'auto', padding: '0 8px', fontSize: '0.72rem', fontWeight: 600, border: '1px solid #CBD5E1' }}>Annotated View</button>
+              )}
+            </div>
+          </div>
+          <FaithfulHtmlViewer
+            structuredDoc={structuredDoc}
+            zoomPct={displayPct}
+            selectedBlockId={selectedBlockId}
+            onSelectBlock={(bid) => setSelectedBlockId(bid)}
+          />
+        </div>
+      ) : viewMode === 'edit' ? (
+        <div className="trulin-dv-body" style={{ flexDirection: 'column', background: '#F7F5F0' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 18px',
+              background: '#FFFFFF',
+              borderBottom: '1px solid #E2E8F0',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#0F172A' }}>
+                Working-Copy Block Editor
+              </span>
+              <span style={{ fontSize: '0.70rem', color: '#64748B' }}>
+                (Original uploaded file is preserved untouched)
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                className="trulin-dv-pill-icon-btn"
+                title="Undo"
+                aria-label="Undo"
+                style={{ border: '1px solid #CBD5E1', width: 'auto', padding: '0 8px', gap: '4px', fontSize: '0.73rem', fontWeight: 600 }}
+              >
+                <Undo2 size={13} /> Undo
+              </button>
+              <button
+                type="button"
+                disabled={redoStack.length === 0}
+                onClick={handleRedo}
+                className="trulin-dv-pill-icon-btn"
+                title="Redo"
+                aria-label="Redo"
+                style={{ border: '1px solid #CBD5E1', width: 'auto', padding: '0 8px', gap: '4px', fontSize: '0.73rem', fontWeight: 600 }}
+              >
+                <Redo2 size={13} /> Redo
+              </button>
+              {saveFeedback && (
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#15803D' }}>{saveFeedback}</span>
+              )}
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={handleExitEditMode}
+                className="trulin-dv-pill-icon-btn"
+                title="Exit editor without saving changes"
+                aria-label="Exit editor"
+                style={{
+                  border: '1px solid #CBD5E1',
+                  width: 'auto',
+                  padding: '0 10px',
+                  gap: '4px',
+                  fontSize: '0.73rem',
+                  fontWeight: 600,
+                  color: '#475569',
+                }}
+              >
+                <X size={13} /> Exit
+              </button>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={handleSaveWorkingCopy}
+                style={{
+                  padding: '5px 12px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #F97316 0%, #EA580C 100%)',
+                  color: '#FFFFFF',
+                  cursor: savingEdit ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <Save size={13} />
+                <span>{savingEdit ? 'Saving...' : 'Save New Version'}</span>
+              </button>
+            </div>
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+            <div style={{ width: '100%', maxWidth: '760px', background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {editBlocks.map((blk, idx) => (
+                <div key={blk.id || idx} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#EA580C', textTransform: 'uppercase' }}>
+                    {blk.block_type === 'heading' ? `Heading ${blk.heading_level || 2}` : blk.block_type}
+                  </span>
+                  <textarea
+                    value={blk.text || ''}
+                    rows={blk.block_type === 'heading' ? 1 : Math.min(6, Math.max(2, Math.ceil((blk.text || '').length / 90)))}
+                    onChange={(e) => updateEditBlockText(idx, e.target.value)}
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '8px 10px',
+                      fontSize: blk.block_type === 'heading' ? '0.92rem' : '0.80rem',
+                      fontWeight: blk.block_type === 'heading' ? 700 : 400,
+                      fontFamily: 'inherit',
+                      color: '#0F172A',
+                      background: '#F8FAFC',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '6px',
+                      resize: 'vertical',
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : isSpreadsheet ? (
+        <div className="trulin-dv-body">
+          <SpreadsheetViewer structuredDoc={structuredDoc} />
+        </div>
+      ) : isSlideDeck ? (
+        <div className="trulin-dv-body">
+          <SlideDeckViewer structuredDoc={structuredDoc} />
+        </div>
+      ) : isImageDoc ? (
+        <div className="trulin-dv-body">
+          <ImageOcrViewer title={title} fileHref={fileHref} structuredDoc={structuredDoc} />
+        </div>
+      ) : (
       <div className="trulin-dv-body">
         {!loading && pages.length > 0 && sidebarOpen && (
           <>
@@ -517,7 +1048,61 @@ export default function DocumentReader({
               </div>
 
               <div className="trulin-dv-rail" aria-label="Page thumbnails">
-                {pages.map((pageBlocks, idx) => {
+                {viewMode === 'original' && fileHref && (originalFileState.loading || (isShowingOriginalPdf && originalPdfPages.length === 0) || (isShowingOriginalDocx && originalDocxPages.length === 0)) ? (
+                  [1, 2, 3].map((sk) => (
+                    <div key={`thumb-skel-${sk}`} className="trulin-dv-thumb-btn" style={{ cursor: 'default' }}>
+                      <div className="trulin-dv-thumb-sheet" style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ height: '6px', width: '70%', background: '#E2E8F0', borderRadius: '2px' }} />
+                        <div style={{ height: '4px', width: '92%', background: '#F1F5F9', borderRadius: '2px' }} />
+                        <div style={{ height: '4px', width: '85%', background: '#F1F5F9', borderRadius: '2px' }} />
+                        <div style={{ height: '4px', width: '60%', background: '#F1F5F9', borderRadius: '2px' }} />
+                      </div>
+                      <span className="trulin-dv-thumb-num">{sk}</span>
+                    </div>
+                  ))
+                ) : isShowingOriginalPdf && originalPdfPages.length > 0
+                  ? originalPdfPages.map((pg, idx) => {
+                      const pNum = idx + 1;
+                      const isActive = activePage === pNum;
+                      return (
+                        <button
+                          key={`thumb-orig-${pNum}`}
+                          ref={(el) => { thumbRefs.current[idx] = el; }}
+                          type="button"
+                          className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
+                          onClick={() => jumpToPage(pNum)}
+                        >
+                          <div className="trulin-dv-thumb-sheet" style={{ overflow: 'hidden', padding: 0 }}>
+                            <PdfThumbnail pageProxy={pg} width={84} />
+                          </div>
+                          <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
+                            {pNum}
+                          </span>
+                        </button>
+                      );
+                    })
+                  : isShowingOriginalDocx && originalDocxPages.length > 0
+                    ? originalDocxPages.map((pgEl, idx) => {
+                        const pNum = idx + 1;
+                        const isActive = activePage === pNum;
+                        return (
+                          <button
+                            key={`thumb-docx-${pNum}`}
+                            ref={(el) => { thumbRefs.current[idx] = el; }}
+                            type="button"
+                            className={`trulin-dv-thumb-btn ${isActive ? 'is-active' : ''}`}
+                            onClick={() => jumpToPage(pNum)}
+                          >
+                            <div className="trulin-dv-thumb-sheet" style={{ overflow: 'hidden', padding: 0 }}>
+                              <DocxThumbnail pageEl={pgEl} width={84} />
+                            </div>
+                            <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
+                              {pNum}
+                            </span>
+                          </button>
+                        );
+                      })
+                  : pages.map((pageBlocks, idx) => {
                   const pNum = idx + 1;
                   const isActive = activePage === pNum;
                   return (
@@ -592,7 +1177,7 @@ export default function DocumentReader({
                     else setPageInput(String(activePage));
                   }}
                 />
-                <span className="trulin-dv-pill-label">/ {pages.length}</span>
+                <span className="trulin-dv-pill-label">/ {totalPageCount}</span>
 
                 <span className="trulin-dv-pill-sep" aria-hidden="true" />
 
@@ -699,62 +1284,47 @@ export default function DocumentReader({
                         <>
                           <a
                             href={fileHref}
-                            download={`${safeTitle}.pdf`}
+                            download={isShowingOriginalDocx ? `${safeTitle}.docx` : true}
                             className="trulin-dv-export-row"
                             onClick={() => setExportOpen(false)}
                           >
                             <Download size={15} className="trulin-dv-export-row-icon" />
                             <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Download Original PDF</span>
+                              <span className="trulin-dv-export-row-title">
+                                {isShowingOriginalDocx ? 'Download Original Word (.docx)' : 'Download Original File'}
+                              </span>
                               <span className="trulin-dv-export-row-sub">Original uploaded document</span>
                             </div>
                           </a>
                           <a
-                            href={`${fileHref}${fileHref.includes('?') ? '&' : '?'}parsed=true`}
-                            download={`${safeTitle}_parsed.pdf`}
-                            data-testid="document-download"
+                            href={fileHref.replace(/\/file(?:\?.*)?$/, '/export?format=docx')}
+                            download={`${safeTitle}.docx`}
                             className="trulin-dv-export-row"
                             onClick={() => setExportOpen(false)}
                           >
                             <FileText size={15} className="trulin-dv-export-row-icon" />
                             <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Download Parsed PDF</span>
-                              <span className="trulin-dv-export-row-sub">Structured parsed text as PDF</span>
+                              <span className="trulin-dv-export-row-title">Export Word (.docx)</span>
+                              <span className="trulin-dv-export-row-sub">Reconstructed Word document</span>
                             </div>
                           </a>
                         </>
                       )}
                       {content && (
-                        <>
-                          <button
-                            type="button"
-                            className="trulin-dv-export-row"
-                            onClick={() => {
-                              downloadText('md', 'text/markdown;charset=utf-8', content);
-                              setExportOpen(false);
-                            }}
-                          >
-                            <Code2 size={15} className="trulin-dv-export-row-icon" />
-                            <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Export Markdown</span>
-                              <span className="trulin-dv-export-row-sub">Structured document content</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            className="trulin-dv-export-row"
-                            onClick={() => {
-                              downloadText('txt', 'text/plain;charset=utf-8', stripMarkdown(content));
-                              setExportOpen(false);
-                            }}
-                          >
-                            <FileText size={15} className="trulin-dv-export-row-icon" />
-                            <div className="trulin-dv-export-row-copy">
-                              <span className="trulin-dv-export-row-title">Export Plain Text</span>
-                              <span className="trulin-dv-export-row-sub">Extracted text content</span>
-                            </div>
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          className="trulin-dv-export-row"
+                          onClick={() => {
+                            downloadText('txt', 'text/plain;charset=utf-8', stripMarkdown(content));
+                            setExportOpen(false);
+                          }}
+                        >
+                          <FileText size={15} className="trulin-dv-export-row-icon" />
+                          <div className="trulin-dv-export-row-copy">
+                            <span className="trulin-dv-export-row-title">Export Plain Text</span>
+                            <span className="trulin-dv-export-row-sub">Extracted text content</span>
+                          </div>
+                        </button>
                       )}
 
                       {(hasClaims || content) && (
@@ -884,7 +1454,51 @@ export default function DocumentReader({
           )}
 
           <div ref={canvasRef} className="trulin-dv-canvas">
-            {loading ? (
+            {viewMode === 'original' && fileHref && originalFileState.loading ? (
+              <div className="trulin-dv-sheet" style={{ gap: '12px' }}>
+                <div>
+                  <div style={{ height: '18px', width: '55%', background: '#E2E8F0', borderRadius: '4px', marginBottom: '16px' }} />
+                  <div style={{ height: '10px', width: '92%', background: '#F1F5F9', borderRadius: '4px', marginBottom: '10px' }} />
+                  <div style={{ height: '10px', width: '88%', background: '#F1F5F9', borderRadius: '4px', marginBottom: '10px' }} />
+                  <div style={{ height: '10px', width: '76%', background: '#F1F5F9', borderRadius: '4px' }} />
+                </div>
+              </div>
+            ) : isShowingOriginalPdf ? (
+              <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <PdfOverlayViewer
+                  fileHref={fileHref}
+                  pdfData={originalFileState.pdfBytes}
+                  structuredDoc={structuredDoc}
+                  claims={claims}
+                  zoomPct={displayPct}
+                  showOverlay={false}
+                  selectedBlockId={selectedBlockId}
+                  onSelectBlock={(bid) => setSelectedBlockId(bid)}
+                  onPagesLoaded={setOriginalPdfPages}
+                  onActivePageChange={handleViewerActivePageChange}
+                  pageRefs={originalPageRefs}
+                  background="#F7F5F0"
+                />
+              </div>
+            ) : isShowingOriginalDocx ? (
+              <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <DocxRawViewer
+                  docxData={originalFileState.docxBytes}
+                  zoomPct={displayPct}
+                  onPagesLoaded={setOriginalDocxPages}
+                  onActivePageChange={handleViewerActivePageChange}
+                  pageRefs={originalDocxPageRefs}
+                />
+              </div>
+            ) : isShowingOriginalImage ? (
+              <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+                <img
+                  src={fileHref}
+                  alt={title || 'Original Image'}
+                  style={{ maxWidth: '100%', maxHeight: '100%', transform: `scale(${scale})`, transformOrigin: 'center', boxShadow: '0 4px 16px rgba(15,23,42,0.18)', background: '#FFFFFF' }}
+                />
+              </div>
+            ) : loading ? (
               <div className="trulin-dv-sheet" style={{ gap: '12px' }}>
                 <div>
                   <div style={{ height: '18px', width: '55%', background: '#E2E8F0', borderRadius: '4px', marginBottom: '16px' }} />
@@ -919,22 +1533,46 @@ export default function DocumentReader({
                     <div className="trulin-dv-sheet-rule" aria-hidden="true" />
                     <div className="trulin-dv-sheet-body">
                       {pageIdx === 0 && pageBlocks[0]?.type !== 'heading' && (
-                        <h1 className="trulin-dv-doc-title">{highlightText(title, searchRegex)}</h1>
+                        <h1 className="trulin-dv-doc-title">{highlightText(title, activeSearchRegex)}</h1>
                       )}
                       {pageBlocks.map((b, bi) => {
+                        const isSel = b.id && selectedBlockId === b.id;
                         if (b.type === 'heading') {
                           const Tag = b.level === 1 ? 'h1' : b.level === 2 ? 'h2' : 'h3';
-                          return <Tag key={bi}>{renderInline(b.text, searchRegex)}</Tag>;
+                          return (
+                            <Tag
+                              key={bi}
+                              onClick={() => b.id && setSelectedBlockId(b.id)}
+                              style={isSel ? { backgroundColor: '#FFF7ED', outline: '1.5px solid #F97316', borderRadius: '3px', cursor: 'pointer' } : (b.id ? { cursor: 'pointer' } : undefined)}
+                            >
+                              {renderInline(b.text, activeSearchRegex)}
+                            </Tag>
+                          );
                         }
-                        if (b.type === 'paragraph') return <p key={bi}>{renderInline(b.text, searchRegex)}</p>;
-                        if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text, searchRegex)}</blockquote>;
+                        if (b.type === 'paragraph') {
+                          return (
+                            <p
+                              key={bi}
+                              onClick={() => b.id && setSelectedBlockId(b.id)}
+                              style={{
+                                ...(b.indentation ? { paddingLeft: `${b.indentation * 18}px` } : {}),
+                                ...(b.isBold ? { fontWeight: 600 } : {}),
+                                ...(isSel ? { backgroundColor: '#FFF7ED', outline: '1.5px solid #F97316', borderRadius: '3px' } : {}),
+                                ...(b.id ? { cursor: 'pointer' } : {}),
+                              }}
+                            >
+                              {renderInline(b.text, activeSearchRegex)}
+                            </p>
+                          );
+                        }
+                        if (b.type === 'blockquote') return <blockquote key={bi}>{renderInline(b.text, activeSearchRegex)}</blockquote>;
                         if (b.type === 'hr') return <hr key={bi} />;
-                        if (b.type === 'code') return <pre key={bi}><code>{highlightText(b.content, searchRegex)}</code></pre>;
+                        if (b.type === 'code') return <pre key={bi}><code>{highlightText(b.content, activeSearchRegex)}</code></pre>;
                         if (b.type === 'list') {
                           const ListTag = b.ordered ? 'ol' : 'ul';
                           return (
                             <ListTag key={bi} start={b.ordered ? b.start : undefined}>
-                              {b.items.map((item, ii) => <li key={ii}>{renderInline(item, searchRegex)}</li>)}
+                              {b.items.map((item, ii) => <li key={ii}>{renderInline(item, activeSearchRegex)}</li>)}
                             </ListTag>
                           );
                         }
@@ -944,7 +1582,7 @@ export default function DocumentReader({
                               <thead>
                                 <tr>
                                   {b.headers.map((h, hi) => (
-                                    <th key={hi} style={{ textAlign: b.aligns[hi] || 'left' }}>{renderInline(h, searchRegex)}</th>
+                                    <th key={hi} style={{ textAlign: b.aligns[hi] || 'left' }}>{renderInline(h, activeSearchRegex)}</th>
                                   ))}
                                 </tr>
                               </thead>
@@ -952,7 +1590,7 @@ export default function DocumentReader({
                                 {b.rows.map((row, ri) => (
                                   <tr key={ri}>
                                     {row.map((cell, ci) => (
-                                      <td key={ci} style={{ textAlign: b.aligns[ci] || 'left' }}>{renderInline(cell, searchRegex)}</td>
+                                      <td key={ci} style={{ textAlign: b.aligns[ci] || 'left' }}>{renderInline(cell, activeSearchRegex)}</td>
                                     ))}
                                   </tr>
                                 ))}
@@ -974,6 +1612,7 @@ export default function DocumentReader({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

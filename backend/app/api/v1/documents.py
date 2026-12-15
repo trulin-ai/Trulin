@@ -7,6 +7,7 @@ import textwrap
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse, Response
@@ -452,7 +453,7 @@ def _clean_inline_markdown(text: str) -> str:
 
 
 def _build_pdf_bytes_from_document(title: str, external_id: str | None, content: str) -> bytes:
-    """Builds an A4 PDF 1.4 stream styled to match the Document Preview UI (top/bottom rules, footer, structured blocks)."""
+    """Builds an A4 PDF 1.4 stream styled to match the Document Preview UI (top/bottom rules, footer, structured blocks & tables)."""
     raw_lines = (content or "").lstrip("\ufeff").splitlines()
     if not raw_lines:
         raw_lines = [title or "Enterprise Document"]
@@ -461,52 +462,104 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
     first_non_empty = next((l.strip() for l in raw_lines if l.strip()), "")
     has_leading_h1 = first_non_empty.startswith("# ")
 
-    # Styled tokens: (text, font_key, font_size, leading, indent, is_page_break)
-    styled_lines: list[tuple[str, str, int, int, int, bool]] = []
+    # Render items:
+    # ("text", text, font_key, font_size, leading, indent)
+    # ("break",)
+    # ("table_row", wrapped_cells_per_col, col_widths, is_header, row_height)
+    render_items: list[tuple] = []
     if not has_leading_h1:
         doc_title = title or "Document"
         for w in textwrap.wrap(doc_title, width=62) or [doc_title]:
-            styled_lines.append((w, "/F2", 14, 20, 0, False))
-        styled_lines.append(("", "/F1", 9, 8, 0, False))
+            render_items.append(("text", w, "/F2", 14, 20, 0))
+        render_items.append(("text", "", "/F1", 9, 8, 0))
 
-    for line in raw_lines:
-        stripped = line.strip()
+    def _flush_table_block(tbl_lines: list[str]) -> None:
+        parsed_rows: list[list[str]] = []
+        for tl in tbl_lines:
+            if re.match(r"^\|[\s:\-\|]+\|$", tl):
+                continue
+            cells = [_clean_inline_markdown(c.strip()) for c in tl.strip("|").split("|")]
+            if any(cells):
+                parsed_rows.append(cells)
+        if not parsed_rows:
+            return
+        num_cols = max(len(r) for r in parsed_rows)
+        if num_cols <= 0:
+            return
+        norm_rows = [r + [""] * (num_cols - len(r)) for r in parsed_rows]
+
+        # Compute proportional column widths across 507pt (x=44..551)
+        total_w = 507.0
+        col_weights = []
+        for c_i in range(num_cols):
+            max_len = max([len(r[c_i]) for r in norm_rows] + [6])
+            col_weights.append(min(max(max_len, 8), 48))
+        weight_sum = sum(col_weights) or 1
+        min_col_w = min(64.0, total_w / num_cols)
+        raw_widths = [max(min_col_w, (w / weight_sum) * total_w) for w in col_weights]
+        scale = total_w / sum(raw_widths)
+        col_widths = [round(w * scale, 2) for w in raw_widths]
+        # Adjust rounding drift on last column
+        col_widths[-1] = round(total_w - sum(col_widths[:-1]), 2)
+
+        render_items.append(("text", "", "/F1", 9, 4, 0))
+        for r_idx, row in enumerate(norm_rows):
+            is_header = r_idx == 0
+            wrapped_cols: list[list[str]] = []
+            for c_i, cell_txt in enumerate(row):
+                usable_w = max(24.0, col_widths[c_i] - 10.0)
+                max_chars = max(6, int(usable_w / 4.65))
+                w_lines = textwrap.wrap(cell_txt, width=max_chars, break_long_words=True) if cell_txt else [""]
+                wrapped_cols.append(w_lines or [""])
+            max_lines = max(len(wl) for wl in wrapped_cols)
+            row_h = max(18.0, max_lines * 11.5 + 8.0)
+            render_items.append(("table_row", wrapped_cols, col_widths, is_header, row_h))
+        render_items.append(("text", "", "/F1", 9, 6, 0))
+
+    i = 0
+    while i < len(raw_lines):
+        stripped = raw_lines[i].strip()
         if not stripped:
-            styled_lines.append(("", "/F1", 9, 7, 0, False))
+            render_items.append(("text", "", "/F1", 9, 7, 0))
+            i += 1
             continue
+        if stripped.startswith("|") and stripped.endswith("|"):
+            tbl_buf: list[str] = []
+            while i < len(raw_lines):
+                cand = raw_lines[i].strip()
+                if cand.startswith("|") and cand.endswith("|"):
+                    tbl_buf.append(cand)
+                    i += 1
+                else:
+                    break
+            _flush_table_block(tbl_buf)
+            continue
+        i += 1
         if re.match(r"^##\s*page\s+\d+\s*$", stripped, re.IGNORECASE):
-            # Explicit page break (skip if right at the very top after title)
-            if len(styled_lines) > 3:
-                styled_lines.append(("", "/F1", 9, 0, 0, True))
+            if len(render_items) > 3:
+                render_items.append(("break",))
             continue
         if re.match(r"^(-{3,}|\*{3,}|_{3,})$", stripped):
-            styled_lines.append(("", "/F1", 9, 10, 0, False))
+            render_items.append(("text", "", "/F1", 9, 10, 0))
             continue
         if stripped.startswith("# "):
             heading = _clean_inline_markdown(stripped[2:].strip())
             for w in textwrap.wrap(heading, width=62) or [heading]:
-                styled_lines.append((w, "/F2", 14, 20, 0, False))
-            styled_lines.append(("", "/F1", 9, 6, 0, False))
+                render_items.append(("text", w, "/F2", 14, 20, 0))
+            render_items.append(("text", "", "/F1", 9, 6, 0))
         elif stripped.startswith("## "):
             heading = _clean_inline_markdown(stripped[3:].strip())
-            styled_lines.append(("", "/F1", 9, 4, 0, False))
+            render_items.append(("text", "", "/F1", 9, 4, 0))
             for w in textwrap.wrap(heading, width=72) or [heading]:
-                styled_lines.append((w, "/F2", 11, 16, 0, False))
+                render_items.append(("text", w, "/F2", 11, 16, 0))
         elif stripped.startswith("### "):
             heading = _clean_inline_markdown(stripped[4:].strip())
             for w in textwrap.wrap(heading, width=78) or [heading]:
-                styled_lines.append((w, "/F2", 10, 15, 0, False))
+                render_items.append(("text", w, "/F2", 10, 15, 0))
         elif stripped.startswith(">"):
             q_text = _clean_inline_markdown(stripped.lstrip(">").strip())
             for w in textwrap.wrap(q_text, width=82) or [q_text]:
-                styled_lines.append((w, "/F1", 9, 14, 14, False))
-        elif stripped.startswith("|") and stripped.endswith("|"):
-            if re.match(r"^\|[\s:\-\|]+\|$", stripped):
-                continue
-            cells = [_clean_inline_markdown(c.strip()) for c in stripped.strip("|").split("|")]
-            row_txt = "  |  ".join(cells)
-            for w in textwrap.wrap(row_txt, width=90) or [row_txt]:
-                styled_lines.append((w, "/F1", 9, 13, 4, False))
+                render_items.append(("text", w, "/F1", 9, 14, 14))
         else:
             clean_line = _clean_inline_markdown(stripped)
             is_bullet = bool(re.match(r"^(?:[-*+]|\d+\.)\s+", clean_line))
@@ -514,30 +567,78 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
             wrapped = textwrap.wrap(clean_line, width=wrap_width) or [clean_line]
             for idx_w, w in enumerate(wrapped):
                 indent = 16 if (is_bullet and idx_w > 0) else (8 if is_bullet else 0)
-                styled_lines.append((w, "/F1", 9.5, 14, indent, False))
+                render_items.append(("text", w, "/F1", 9.5, 14, indent))
 
     # Paginate into A4 (595 x 842 pt): top rule y=806, body y=782..70, bottom rule y=52, footer y=34
     pages_streams: list[str] = []
     idx = 0
-    total_lines = len(styled_lines)
-    while idx < total_lines:
-        y = 782
-        ops = ["0.059 0.090 0.165 rg", "BT"]  # #0F172A body/heading ink
-        while idx < total_lines and y >= 70:
-            txt, font_key, fsize, leading, indent, is_break = styled_lines[idx]
-            idx += 1
-            if is_break:
-                # Only break if current page already has visible content
-                if y < 775:
+    total_items = len(render_items)
+    while idx < total_items:
+        y = 782.0
+        ops: list[str] = []
+        in_text = False
+        while idx < total_items and y >= 70.0:
+            item = render_items[idx]
+            kind = item[0]
+            if kind == "break":
+                idx += 1
+                if y < 775.0:
                     break
                 continue
+            if kind == "table_row":
+                _, wrapped_cols, col_widths, is_header, row_h = item
+                if y - row_h < 68.0 and y < 775.0:
+                    break
+                idx += 1
+                if in_text:
+                    ops.append("ET")
+                    in_text = False
+                row_top = y + 10.0
+                row_bot = row_top - row_h
+                x_cursor = 44.0
+                # Background fill for header or alternating subtle tint
+                if is_header:
+                    ops.append("0.945 0.953 0.969 rg")
+                    ops.append(f"44.0 {row_bot:.2f} 507.0 {row_h:.2f} re f")
+                # Cell borders
+                ops.append("0.796 0.835 0.882 RG 0.5 w")
+                ops.append(f"44.0 {row_bot:.2f} 507.0 {row_h:.2f} re S")
+                for cw in col_widths[:-1]:
+                    x_cursor += cw
+                    ops.append(f"{x_cursor:.2f} {row_bot:.2f} m {x_cursor:.2f} {row_top:.2f} l S")
+                # Cell text
+                ops.append("0.059 0.090 0.165 rg")
+                ops.append("BT")
+                font_key = "/F2" if is_header else "/F1"
+                ops.append(f"{font_key} 8.5 Tf")
+                cx = 44.0
+                for c_i, w_lines in enumerate(wrapped_cols):
+                    for l_i, c_line in enumerate(w_lines):
+                        if not c_line:
+                            continue
+                        cy = row_top - 11.5 - (l_i * 11.5)
+                        esc = _escape_pdf_text(c_line)
+                        ops.append(f"1 0 0 1 {cx + 5.0:.2f} {cy:.2f} Tm ({esc}) Tj")
+                    cx += col_widths[c_i]
+                ops.append("ET")
+                y -= row_h
+                continue
+
+            # Regular text line
+            _, txt, font_key, fsize, leading, indent = item
+            idx += 1
             if txt:
+                if not in_text:
+                    ops.append("0.059 0.090 0.165 rg")
+                    ops.append("BT")
+                    in_text = True
                 esc = _escape_pdf_text(txt)
                 x = 44 + indent
                 ops.append(f"{font_key} {fsize} Tf")
-                ops.append(f"1 0 0 1 {x} {y} Tm ({esc}) Tj")
+                ops.append(f"1 0 0 1 {x} {y:.2f} Tm ({esc}) Tj")
             y -= leading
-        ops.append("ET")
+        if in_text:
+            ops.append("ET")
         pages_streams.append("\n".join(ops))
 
     if not pages_streams:
@@ -1348,25 +1449,148 @@ async def get_document(
     return resp
 
 
-
-
-
-
-@router.get("/{document_id}/file")
-async def get_document_original_file(
+@router.get("/{document_id}/structured")
+async def get_document_structured(
     document_id: uuid.UUID,
-    parsed: bool = Query(False, description="When true, render structured parsed text as a downloadable PDF"),
+    version: int | None = Query(None, description="Optional canonical version number"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Serves the original uploaded PDF file directly, or renders the structured parsed text as a PDF when parsed=true."""
+    """Returns CanonicalDocument v2.0 JSON for format-aware preview, outline, tables, and editing."""
+    from app.ingestion.document_engine import default_processor_registry
+    import app.ingestion.document_engine.processors  # noqa: F401
+    from app.ingestion.document_engine.storage import default_canonical_store
+
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    if not parsed:
-        # 1. If the exact uploaded PDF binary exists on disk, serve it directly
-        pdf_path = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+    if version is not None:
+        loaded = default_canonical_store.load(str(document_id), version=version)
+        if not loaded:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Canonical version {version} not found")
+        return loaded.model_dump()
+
+    cached = default_canonical_store.load(str(document_id))
+    if cached is not None:
+        return cached.model_dump()
+
+    # On-demand generation from stored original binary or Markdown content_uri fallback
+    doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+    pdf_fallback = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+    raw_bytes: bytes | None = None
+    filename = f"{document.title or 'document'}.md"
+
+    if doc_dir.exists():
+        for child in doc_dir.iterdir():
+            if child.is_file():
+                raw_bytes = child.read_bytes()
+                filename = child.name
+                break
+    if raw_bytes is None and pdf_fallback.exists():
+        raw_bytes = pdf_fallback.read_bytes()
+        filename = f"{document.title or 'document'}.pdf"
+
+    if raw_bytes is not None and default_processor_registry.get_processor(filename, raw_bytes) is not None:
+        canon = default_processor_registry.process(
+            raw_bytes=raw_bytes,
+            filename=filename,
+            title=document.title,
+            document_id=str(document_id),
+        )
+        default_canonical_store.save(canon, str(document_id), version=1)
+        return canon.model_dump()
+
+    full_content = document.content_uri or ""
+    if not full_content and document.versions:
+        latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
+        full_content = latest_ver.content_uri or ""
+
+    canon = default_processor_registry.process(
+        raw_bytes=full_content.encode("utf-8"),
+        filename=f"{document.title or 'document'}.md",
+        title=document.title,
+        document_id=str(document_id),
+    )
+    return canon.model_dump()
+
+
+@router.put("/{document_id}/structured")
+async def save_document_structured(
+    document_id: uuid.UUID,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Saves an edited working copy of CanonicalDocument as a new version without mutating the original upload."""
+    from app.ingestion.document_engine.schema import CanonicalDocument
+    from app.ingestion.document_engine.storage import default_canonical_store
+
+    repo = DocumentRepository(db)
+    document = await repo.get_by_id_with_versions(document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    try:
+        canon = CanonicalDocument.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid CanonicalDocument payload: {exc}")
+
+    existing_versions = default_canonical_store.list_versions(str(document_id))
+    next_version = (max(existing_versions) + 1) if existing_versions else 1
+    default_canonical_store.save(canon, str(document_id), version=next_version)
+    return {
+        "success": True,
+        "document_id": str(document_id),
+        "saved_version": next_version,
+        "available_versions": default_canonical_store.list_versions(str(document_id)),
+    }
+
+
+@router.get("/{document_id}/export")
+async def export_structured_document(
+    document_id: uuid.UUID,
+    format: str = Query("pdf", pattern="^(pdf|docx)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Exports the reconstructed CanonicalDocument to PDF or DOCX."""
+    from app.ingestion.document_engine.exporters import DocxExporter, PdfExporter
+    from app.ingestion.document_engine.schema import CanonicalDocument
+
+    raw_struct = await get_document_structured(document_id=document_id, version=None, db=db)
+    canon = CanonicalDocument.model_validate(raw_struct)
+    base_name = (canon.metadata.title or "document").replace('"', "").replace(" ", "_")
+
+    if format == "docx":
+        data = DocxExporter.export(canon)
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="{base_name}.docx"'},
+        )
+    data = PdfExporter.export(canon)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{base_name}_structured.pdf"'},
+    )
+
+
+@router.get("/{document_id}/file")
+async def get_document_original_file(
+    document_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Serves the original uploaded file directly from disk."""
+    import mimetypes
+
+    repo = DocumentRepository(db)
+    document = await repo.get_by_id_with_versions(document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    # 1. If the exact uploaded binary exists on disk, serve it directly
+    for base_dir in (STORAGE_UPLOADS_DIR, Path(__file__).resolve().parents[2] / "storage" / "uploads"):
+        pdf_path = base_dir / f"{document_id}.pdf"
         if pdf_path.exists():
             safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
             return Response(
@@ -1375,17 +1599,24 @@ async def get_document_original_file(
                 headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
             )
 
-        doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+        doc_dir = base_dir / str(document_id)
         if doc_dir.exists():
-            for child in doc_dir.iterdir():
-                if child.is_file() and child.suffix.lower() == ".pdf":
-                    return Response(
-                        content=child.read_bytes(),
-                        media_type="application/pdf",
-                        headers={"Content-Disposition": f'inline; filename="{child.name}"'},
-                    )
+            for child in sorted(doc_dir.iterdir()):
+                if not child.is_file():
+                    continue
+                ext = child.suffix.lower()
+                guessed_mime, _ = mimetypes.guess_type(child.name)
+                media_type = guessed_mime or "application/octet-stream"
+                safe_name = child.name.replace('"', "")
+                is_inline = ext in {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".md", ".html", ".htm"}
+                disp = "inline" if is_inline else "attachment"
+                return Response(
+                    content=child.read_bytes(),
+                    media_type=media_type,
+                    headers={"Content-Disposition": f'{disp}; filename="{safe_name}"'},
+                )
 
-    # 2. Render the complete parsed document text (from document.content_uri) as a PDF
+    # 2. Fallback if no original binary was persisted on disk
     full_content = document.content_uri or ""
     if not full_content and document.versions:
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
@@ -1396,17 +1627,12 @@ async def get_document_original_file(
         external_id=document.external_id,
         content=full_content,
     )
-    base_name = (document.title or "document").replace('"', "")
-    if parsed:
-        safe_filename = f"{base_name}_parsed.pdf"
-        disposition = f'attachment; filename="{safe_filename}"'
-    else:
-        safe_filename = f"{base_name}.pdf"
-        disposition = f'inline; filename="{safe_filename}"'
+    clean_title = (document.title or "document").replace('"', "")
+    safe_filename = f"{clean_title}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": disposition},
+        headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
     )
 
 
