@@ -12,6 +12,7 @@ import {
   Users,
   MessageSquare,
   Plus,
+  Search,
   MoreHorizontal,
   RefreshCw,
   CheckCircle2,
@@ -708,6 +709,8 @@ export default function App() {
   const [isMerkleModalOpen, setIsMerkleModalOpen] = useState(false);
   const [merkleSelectedToken, setMerkleSelectedToken] = useState(null);
   const [isGateToolsDrawerOpen, setIsGateToolsDrawerOpen] = useState(false);
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [hoveredGateTool, setHoveredGateTool] = useState(null);
   const [pinnedGateTool, setPinnedGateTool] = useState(null);
   const [inspectorState, setInspectorState] = useState({
@@ -794,6 +797,11 @@ export default function App() {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         setActiveDropdown(null);
+        setIsGlobalSearchOpen(false);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsGlobalSearchOpen(prev => !prev);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -2718,6 +2726,20 @@ export default function App() {
   const renderHeaderRightControls = () => {
     return (
       <div ref={headerControlsRef} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', position: 'relative' }}>
+        {/* GLOBAL TOOLS & SERVICES SEARCH BUTTON */}
+        <button
+          type="button"
+          onClick={() => {
+            closeDropdowns();
+            setGlobalSearchQuery('');
+            setIsGlobalSearchOpen(true);
+          }}
+          className="top-header-icon-btn"
+          title="Search tools & services"
+        >
+          <Search size={16} />
+        </button>
+
         {/* 2. ACTIVE DEPARTMENTAL WORKSPACE DROPDOWN */}
         <div style={{ position: 'relative' }}>
           <button
@@ -3246,7 +3268,8 @@ export default function App() {
                 <FolderTree size={19} strokeWidth={1.75} />
                 <span style={{ flex: 1 }}>Documents</span>
                 <ChevronDown
-                  size={13}
+                  size={12}
+                  className="nav-chevron"
                   style={{
                     marginLeft: 'auto',
                     transform: openSidebarMenu === 'explorer' ? 'rotate(180deg)' : 'rotate(0deg)',
@@ -3258,8 +3281,7 @@ export default function App() {
               </button>
 
               {/* Sub-items of Document Explorer */}
-              {isSidebarOpen && (
-                <div className={`sidebar-accordion-wrapper ${openSidebarMenu === 'explorer' ? 'expanded' : ''}`}>
+              <div className={`sidebar-accordion-wrapper ${openSidebarMenu === 'explorer' ? 'expanded' : ''}`}>
                   <div className="sidebar-accordion-inner">
                     {[
                       { id: 'folders', label: 'File Browser', count: displayedDbDocuments.length },
@@ -3282,16 +3304,15 @@ export default function App() {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '5px 8px',
-                            borderRadius: '6px',
+                            padding: '3px 0',
                             border: 'none',
-                            background: isSubActive ? '#FFF7ED' : 'transparent',
+                            background: 'transparent',
                             color: isSubActive ? '#EA580C' : '#64748B',
                             fontSize: '0.74rem',
                             fontWeight: isSubActive ? 700 : 500,
                             cursor: 'pointer',
                             textAlign: 'left',
-                            transition: 'all 0.15s ease'
+                            transition: 'color 0.15s ease'
                           }}
                         >
                           <span>{sub.label}</span>
@@ -3300,7 +3321,6 @@ export default function App() {
                     })}
                   </div>
                 </div>
-              )}
             </div>
           )}
 
@@ -3318,7 +3338,8 @@ export default function App() {
                 <Database size={19} strokeWidth={1.75} />
                 <span style={{ flex: 1 }}>Knowledge Vault</span>
                 <ChevronDown
-                  size={13}
+                  size={12}
+                  className="nav-chevron"
                   style={{
                     marginLeft: 'auto',
                     transform: openSidebarMenu === 'vault' ? 'rotate(180deg)' : 'rotate(0deg)',
@@ -3330,8 +3351,7 @@ export default function App() {
               </button>
 
               {/* Sub-items of Vault */}
-              {isSidebarOpen && (
-                <div className={`sidebar-accordion-wrapper ${openSidebarMenu === 'vault' ? 'expanded' : ''}`}>
+              <div className={`sidebar-accordion-wrapper ${openSidebarMenu === 'vault' ? 'expanded' : ''}`}>
                   <div className="sidebar-accordion-inner">
                     {[
                       { id: 'claims', label: 'Atomic Claims', count: dbClaims.length },
@@ -3353,26 +3373,23 @@ export default function App() {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '5px 8px',
-                            borderRadius: '6px',
+                            padding: '3px 0',
                             border: 'none',
-                            background: isSubActive ? '#EFF6FF' : 'transparent',
-                            color: isSubActive ? '#1D4ED8' : '#64748B',
+                            background: 'transparent',
+                            color: isSubActive ? '#EA580C' : '#64748B',
                             fontSize: '0.74rem',
                             fontWeight: isSubActive ? 700 : 500,
                             cursor: 'pointer',
                             textAlign: 'left',
-                            transition: 'all 0.15s ease'
+                            transition: 'color 0.15s ease'
                           }}
                           onMouseEnter={e => {
                             if (!isSubActive) {
-                              e.currentTarget.style.background = '#F8FAFC';
                               e.currentTarget.style.color = '#0F172A';
                             }
                           }}
                           onMouseLeave={e => {
                             if (!isSubActive) {
-                              e.currentTarget.style.background = 'transparent';
                               e.currentTarget.style.color = '#64748B';
                             }
                           }}
@@ -3385,7 +3402,6 @@ export default function App() {
                     })}
                   </div>
                 </div>
-              )}
             </div>
           )}
 
@@ -3420,7 +3436,8 @@ export default function App() {
                 </div>
                 <span style={{ flex: 1 }}>Curator</span>
                 <ChevronDown
-                  size={13}
+                  size={12}
+                  className="nav-chevron"
                   style={{
                     marginLeft: 'auto',
                     transform: openSidebarMenu === 'curator' ? 'rotate(180deg)' : 'rotate(0deg)',
@@ -3432,8 +3449,7 @@ export default function App() {
               </button>
 
               {/* Sub-items of Context Curator & Conflicts */}
-              {isSidebarOpen && (
-                <div className={`sidebar-accordion-wrapper ${openSidebarMenu === 'curator' ? 'expanded' : ''}`}>
+              <div className={`sidebar-accordion-wrapper ${openSidebarMenu === 'curator' ? 'expanded' : ''}`}>
                   <div className="sidebar-accordion-inner">
                     {[
                       { id: 'approvals', label: 'Candidate Approvals', count: null },
@@ -3454,26 +3470,23 @@ export default function App() {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '5px 8px',
-                            borderRadius: '6px',
+                            padding: '3px 0',
                             border: 'none',
-                            background: isSubActive ? '#EFF6FF' : 'transparent',
-                            color: isSubActive ? '#1D4ED8' : '#64748B',
+                            background: 'transparent',
+                            color: isSubActive ? '#EA580C' : '#64748B',
                             fontSize: '0.74rem',
                             fontWeight: isSubActive ? 700 : 500,
                             cursor: 'pointer',
                             textAlign: 'left',
-                            transition: 'all 0.15s ease'
+                            transition: 'color 0.15s ease'
                           }}
                           onMouseEnter={e => {
                             if (!isSubActive) {
-                              e.currentTarget.style.background = '#F8FAFC';
                               e.currentTarget.style.color = '#0F172A';
                             }
                           }}
                           onMouseLeave={e => {
                             if (!isSubActive) {
-                              e.currentTarget.style.background = 'transparent';
                               e.currentTarget.style.color = '#64748B';
                             }
                           }}
@@ -3499,20 +3512,17 @@ export default function App() {
                     })}
                   </div>
                 </div>
-              )}
             </div>
           )}
 
           {/* Delivery & Agents Section */}
           <div
             style={{
-              fontSize: '0.6rem',
-              fontWeight: 800,
-              color: '#94A3B8',
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-              padding: '6px 11px 2px 11px',
-              height: '22px',
+              fontSize: '0.72rem',
+              fontWeight: 500,
+              color: '#64748B',
+              padding: '10px 21px 4px 21px',
+              height: '28px',
               boxSizing: 'border-box',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
@@ -3689,6 +3699,7 @@ export default function App() {
             activeWorkspace={activeWorkspace}
             health={health}
             onOpenHitlModal={() => setIsHitlModalOpen(true)}
+            onOpenComplianceDossier={() => setIsDossierModalOpen(true)}
             onNavigate={(tab, opts = {}) => {
               setActiveTab(tab);
               setExpandedMenu(tab);
@@ -3730,6 +3741,7 @@ export default function App() {
                   fetchChatSessions();
                 }}
                 onOpenHitlModal={() => setIsHitlModalOpen(true)}
+            onOpenComplianceDossier={() => setIsDossierModalOpen(true)}
                 onInspectDocument={(docId) => {
                   setInspectorState({
                     isOpen: true,
@@ -6269,6 +6281,145 @@ export default function App() {
         </div>
       </main>
       </div>
+
+      {/* ========================================================= */}
+      {/* GLOBAL TOOLS & SERVICES SEARCH SPOTLIGHT MODAL            */}
+      {/* ========================================================= */}
+      {isGlobalSearchOpen && (() => {
+        const toolsCatalog = [
+          { name: 'Dashboard', category: 'Overview', keywords: 'home dashboard overview', action: () => setActiveTab('home') },
+          { name: 'File Browser', category: 'Documents', keywords: 'files folders documents upload pdf', action: () => { setActiveTab('ingestion'); setDocExplorerView('folders'); } },
+          { name: 'Upload & Ingest', category: 'Documents', keywords: 'upload ingest document extract', action: () => { setActiveTab('ingestion'); setDocExplorerView('ingest'); } },
+          { name: 'Live Connectors', category: 'Documents', keywords: 'connectors sync google drive s3 notion', action: () => { setActiveTab('ingestion'); setDocExplorerView('connectors'); } },
+          { name: 'Atomic Claims', category: 'Knowledge Vault', keywords: 'claims knowledge vault verified evidence', action: () => { setActiveTab('visual_lineage'); setVaultSubTab('claims'); } },
+          { name: '360° Document Studio', category: 'Knowledge Vault', keywords: 'studio 360 document lineage', action: () => { setActiveTab('visual_lineage'); setVaultSubTab('documents'); } },
+          { name: 'Full Canvas DAG', category: 'Knowledge Vault', keywords: 'dag graph lineage visual', action: () => { setActiveTab('visual_lineage'); setVaultSubTab('dag'); } },
+          { name: 'Candidate Approvals', category: 'Curator', keywords: 'approvals candidate claims review', action: () => { setActiveTab('context_curator'); setCuratorSubView('approvals'); } },
+          { name: 'Conflict Resolver', category: 'Curator', keywords: 'conflicts contradictions pairwise', action: () => { setActiveTab('context_curator'); setCuratorSubView('conflicts'); } },
+          { name: 'Context Health & Heuristics', category: 'Curator', keywords: 'health heuristics quality', action: () => { setActiveTab('context_curator'); setCuratorSubView('health'); } },
+          { name: 'Drift & Claim Decay', category: 'Curator', keywords: 'drift decay stale re-attest', action: () => { setActiveTab('context_curator'); setCuratorSubView('drift'); } },
+          { name: 'AI Copilot Chat', category: 'Delivery & Agents', keywords: 'copilot chat ask ai', action: () => setActiveTab('playground') },
+          { name: 'MCP Tool Explorer & Tester', category: 'MCP & Agent Hub', keywords: 'mcp tools tester invoke playground', action: () => { setActiveTab('integrations'); setMcpActiveSubView('tester'); } },
+          { name: 'MCP Credentials & Client Setup', category: 'MCP & Agent Hub', keywords: 'mcp token api key claude cursor sse', action: () => { setActiveTab('integrations'); setMcpActiveSubView('configs'); } },
+          { name: 'Audit Log', category: 'Governance', keywords: 'audit log decisions compliance history', action: () => setActiveTab('audit') },
+          { name: 'Compliance Dossier Export', category: 'Governance', keywords: 'export compliance dossier soc2 pdf report', action: () => setIsDossierModalOpen(true) },
+          { name: 'Human-in-the-Loop Escalations', category: 'Governance', keywords: 'hitl escalations approve deny review', action: () => setIsHitlModalOpen(true) },
+          { name: 'Team & Access (RBAC)', category: 'Administration', keywords: 'team members roles invites rbac', action: () => setActiveTab('team') },
+          { name: 'Organization Settings', category: 'Administration', keywords: 'organization settings domains whitelists', action: () => setActiveTab('settings') },
+          { name: 'Documentation', category: 'Help', keywords: 'docs guide api reference', action: () => setActiveTab('docs') },
+        ];
+        const q = globalSearchQuery.trim().toLowerCase();
+        const results = q
+          ? toolsCatalog.filter(t =>
+              t.name.toLowerCase().includes(q) ||
+              t.category.toLowerCase().includes(q) ||
+              t.keywords.toLowerCase().includes(q)
+            )
+          : toolsCatalog.slice(0, 7);
+
+        return (
+          <div
+            onClick={() => setIsGlobalSearchOpen(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.48)',
+              backdropFilter: 'blur(2px)',
+              zIndex: 400,
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'center',
+              paddingTop: '14vh',
+            }}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '560px',
+                margin: '0 16px',
+                backgroundColor: '#FFFFFF',
+                borderRadius: '14px',
+                border: '1px solid #E2E8F0',
+                boxShadow: '0 24px 48px -12px rgba(15, 23, 42, 0.28)',
+                overflow: 'hidden',
+              }}
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (results.length > 0) {
+                    results[0].action();
+                    setIsGlobalSearchOpen(false);
+                    setGlobalSearchQuery('');
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '14px 16px',
+                  borderBottom: results.length > 0 ? '1px solid #F1F5F9' : 'none',
+                }}
+              >
+                <Search size={18} color="#EA580C" style={{ flexShrink: 0 }} />
+                <input
+                  type="text"
+                  autoFocus
+                  value={globalSearchQuery}
+                  onChange={e => setGlobalSearchQuery(e.target.value)}
+                  placeholder="Search tools and services..."
+                  style={{
+                    flex: 1,
+                    border: 'none',
+                    outline: 'none',
+                    fontSize: '0.95rem',
+                    color: '#0F172A',
+                    backgroundColor: 'transparent',
+                  }}
+                />
+              </form>
+
+              {results.length > 0 && (
+                <div style={{ maxHeight: '320px', overflowY: 'auto', padding: '6px' }}>
+                  {results.map((tool) => (
+                    <button
+                      key={`${tool.category}-${tool.name}`}
+                      type="button"
+                      onClick={() => {
+                        tool.action();
+                        setIsGlobalSearchOpen(false);
+                        setGlobalSearchQuery('');
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '9px 12px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                      onMouseEnter={e => { e.currentTarget.style.backgroundColor = '#FAF8F5'; }}
+                      onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                    >
+                      <span style={{ fontSize: '0.84rem', fontWeight: 600, color: '#0F172A' }}>
+                        {tool.name}
+                      </span>
+                      <span style={{ fontSize: '0.73rem', color: '#64748B' }}>
+                        {tool.category}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========================================================= */}
       {/* 4-STAGE VISUAL DECISION LINEAGE INSPECTOR MODAL           */}

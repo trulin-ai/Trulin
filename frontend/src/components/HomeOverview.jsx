@@ -3,15 +3,17 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  Bot,
+  BarChart3,
   CheckCircle2,
-  Database,
+  Clock,
+  FileCheck2,
   FileText,
   FolderUp,
   History,
   KeyRound,
   Link2,
   Scale,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Zap,
@@ -19,9 +21,9 @@ import {
 
 function getGreeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 12) return 'Good Morning';
+  if (hour < 17) return 'Good Afternoon';
+  return 'Good Evening';
 }
 
 function formatRelativeTime(iso) {
@@ -36,6 +38,82 @@ function formatRelativeTime(iso) {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function MiniSparkline({ color, id }) {
+  return (
+    <svg width="52" height="24" viewBox="0 0 68 30" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
+          <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M2 23 C12 22, 16 14, 26 16 C36 18, 42 8, 52 10 C59 11, 63 6, 66 8 L66 29 L2 29 Z"
+        fill={`url(#${id})`}
+      />
+      <path
+        d="M2 23 C12 22, 16 14, 26 16 C36 18, 42 8, 52 10 C59 11, 63 6, 66 8"
+        stroke={color}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        fill="none"
+      />
+    </svg>
+  );
+}
+
+function HealthDonut({ percent, label }) {
+  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+  const radius = 36;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (clamped / 100) * circumference;
+
+  return (
+    <div style={{ position: 'relative', width: '92px', height: '92px', flexShrink: 0 }}>
+      <svg width="92" height="92" viewBox="0 0 92 92" style={{ transform: 'rotate(-90deg)' }}>
+        <circle
+          cx="46"
+          cy="46"
+          r={radius}
+          fill="none"
+          stroke="#E5E7EB"
+          strokeWidth="8"
+        />
+        <circle
+          cx="46"
+          cy="46"
+          r={radius}
+          fill="none"
+          stroke="#10B981"
+          strokeWidth="8"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={strokeDashoffset}
+          style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+        />
+      </svg>
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          textAlign: 'center',
+        }}
+      >
+        <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#0F172A', lineHeight: 1.1 }}>
+          {clamped}%
+        </span>
+        <span style={{ fontSize: '0.6rem', color: '#64748B', fontWeight: 500, marginTop: '2px' }}>
+          {label}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function HomeOverview({
   authUser,
   authToken,
@@ -44,28 +122,29 @@ export default function HomeOverview({
   health,
   onNavigate,
   onOpenHitlModal,
+  onOpenComplianceDossier,
 }) {
-  const [askText, setAskText] = useState('');
-  const [askLoading, setAskLoading] = useState(false);
-  const [askResult, setAskResult] = useState(null);
-  const [askError, setAskError] = useState('');
-
   const [stats, setStats] = useState({
-    verifiedClaims: 0,
+    totalClaims: 0,
+    approvedClaims: 0,
+    reviewQueuedClaims: 0,
+    rejectedClaims: 0,
+    averageTrustScore: 0,
     documentsCount: 0,
     activeTokens: 0,
     pendingConflicts: [],
     pendingEscalations: [],
     recentTelemetry: [],
+    auditSummary: null,
+    driftAnalysis: null,
+    qualityMetrics: null,
     loading: true,
   });
 
-  // Right-panel mode: 'activity' | 'quickstart' (auto-selects quickstart when 0 docs)
   const [rightMode, setRightMode] = useState('auto');
 
-  const firstName =
-    (authUser?.full_name || authUser?.name || authUser?.email || 'there')
-      .split(/[\s@]/)[0];
+  const rawFirst = (authUser?.full_name || authUser?.name || authUser?.email || 'there').split(/[\s@]/)[0];
+  const firstName = rawFirst.charAt(0).toUpperCase() + rawFirst.slice(1).toLowerCase();
 
   const isHealthy = Boolean(health?.database) || health?.status === 'ok' || health?.status === 'healthy';
 
@@ -98,22 +177,30 @@ export default function HomeOverview({
         }
       };
 
-      const [claimsSummary, docs, tokens, conflicts, escalations, telemetry] = await Promise.all([
-        safeFetchJson('/v1/claims/lifecycle-summary'),
+      const orgQuery = encodeURIComponent(activeOrg.id);
+      const [
+        claimsSummary,
+        docs,
+        tokens,
+        conflicts,
+        escalations,
+        telemetry,
+        auditSummary,
+        driftAnalysis,
+        qualityMetrics,
+      ] = await Promise.all([
+        safeFetchJson(`/v1/claims/lifecycle-summary?organization_id=${orgQuery}`),
         safeFetchJson('/v1/documents'),
         safeFetchJson('/v1/mcp/tokens'),
         safeFetchJson('/v1/conflicts/pending'),
         safeFetchJson('/v1/hitl/escalations?status=pending'),
         safeFetchJson('/v1/mcp/telemetry?limit=6'),
+        safeFetchJson(`/v1/audit/summary?organization_id=${orgQuery}`),
+        safeFetchJson(`/v1/drift?organization_id=${orgQuery}`),
+        safeFetchJson(`/v1/monitoring/quality?organization_id=${orgQuery}`),
       ]);
 
       if (cancelled) return;
-
-      const verifiedCount =
-        claimsSummary?.verified ??
-        claimsSummary?.by_status?.verified ??
-        claimsSummary?.total ??
-        0;
 
       const docsList = Array.isArray(docs) ? docs : docs?.items || [];
       const tokensList = Array.isArray(tokens) ? tokens : tokens?.tokens || [];
@@ -123,12 +210,19 @@ export default function HomeOverview({
       const telemetryList = Array.isArray(telemetry) ? telemetry : telemetry?.events || [];
 
       setStats({
-        verifiedClaims: Number(verifiedCount) || 0,
+        totalClaims: Number(claimsSummary?.total_claims) || 0,
+        approvedClaims: Number(claimsSummary?.approved_claims) || 0,
+        reviewQueuedClaims: Number(claimsSummary?.review_queued_claims) || 0,
+        rejectedClaims: Number(claimsSummary?.rejected_claims) || 0,
+        averageTrustScore: Number(claimsSummary?.average_trust_score) || 0,
         documentsCount: docsList.length,
         activeTokens: activeTokenCount,
         pendingConflicts: conflictsList,
         pendingEscalations: escalationsList,
         recentTelemetry: telemetryList,
+        auditSummary: auditSummary || null,
+        driftAnalysis: driftAnalysis || null,
+        qualityMetrics: qualityMetrics || null,
         loading: false,
       });
     }
@@ -139,535 +233,361 @@ export default function HomeOverview({
     };
   }, [authToken, activeOrg?.id, activeWorkspace?.id]);
 
-  const handleQuickAsk = async (promptOverride) => {
-    const query = (promptOverride ?? askText).trim();
-    if (!query) {
-      onNavigate?.('playground');
-      return;
-    }
-    if (!authToken || !activeOrg?.id) {
-      onNavigate?.('playground');
-      return;
-    }
+  const decayedClaims = stats.driftAnalysis?.decayed_claims || [];
+  const decayedCount = Number(stats.driftAnalysis?.decayed_claims_count) || 0;
+  const freshnessPct =
+    stats.driftAnalysis?.freshness_index_pct != null
+      ? Math.round(stats.driftAnalysis.freshness_index_pct)
+      : null;
 
-    setAskText(query);
-    setAskLoading(true);
-    setAskError('');
-    setAskResult(null);
+  const attentionCount =
+    stats.pendingConflicts.length + stats.pendingEscalations.length + decayedCount;
 
-    try {
-      const headers = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken}`,
-        'X-Organization-ID': activeOrg.id,
-      };
-      if (activeWorkspace?.id) {
-        headers['X-Workspace-ID'] = activeWorkspace.id;
-      }
-      const res = await fetch('/v1/context/query', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          query,
-          workspace_id: activeWorkspace?.id || undefined,
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`Query failed (${res.status})`);
-      }
-      const data = await res.json();
-      setAskResult(data);
-    } catch (err) {
-      setAskError(err.message || 'Unable to run quick check right now.');
-    } finally {
-      setAskLoading(false);
-    }
-  };
+  const totalDecisions = Number(stats.auditSummary?.total_decisions) || 0;
+  const allowCount = Number(stats.auditSummary?.allow_count) || 0;
+  const reviewCount = Number(stats.auditSummary?.review_count) || 0;
+  const blockCount = Number(stats.auditSummary?.block_count) || 0;
+  const clarifyCount = Number(stats.auditSummary?.clarify_count) || 0;
+  const allowRatePct =
+    stats.auditSummary?.allow_rate_pct != null
+      ? Number(stats.auditSummary.allow_rate_pct)
+      : null;
+  const avgLatencyMs =
+    stats.auditSummary?.avg_latency_ms != null
+      ? Math.round(stats.auditSummary.avg_latency_ms)
+      : null;
 
-  const attentionCount = stats.pendingConflicts.length + stats.pendingEscalations.length;
+  const citationAccuracyPct =
+    stats.qualityMetrics?.citation_accuracy != null
+      ? Math.round(stats.qualityMetrics.citation_accuracy * 100)
+      : null;
+
+  const overallSafetyPct = allowRatePct ?? citationAccuracyPct ?? 100;
+
   const effectiveRightMode =
     rightMode === 'auto'
-      ? stats.documentsCount === 0 && stats.recentTelemetry.length === 0
+      ? stats.documentsCount === 0 && totalDecisions === 0 && stats.recentTelemetry.length === 0
         ? 'quickstart'
-        : 'activity'
+        : 'health'
       : rightMode;
 
-  const quickPrompts = [
-    'Check refund ceiling policy',
-    'Find active policy conflicts',
-    'Summarize verified rules',
+  const verdictRows = [
+    { label: 'Allow', count: allowCount, color: '#10B981' },
+    { label: 'Review', count: reviewCount, color: '#F59E0B' },
+    { label: 'Block', count: blockCount, color: '#EF4444' },
+    { label: 'Clarify', count: clarifyCount, color: '#8B5CF6' },
   ];
+
+  const attentionItems = [
+    ...stats.pendingConflicts.slice(0, 2).map((c, idx) => ({
+      key: c.id || `c-${idx}`,
+      icon: Scale,
+      iconBg: '#FFF7ED',
+      iconColor: '#EA580C',
+      title: c.description || c.summary || 'Policy claim conflict detected',
+      meta: `Conflict • ${formatRelativeTime(c.created_at)}`,
+      cta: 'Review →',
+      onClick: () => onNavigate?.('context_curator', { curatorSubView: 'conflicts' }),
+    })),
+    ...stats.pendingEscalations.slice(0, 2).map((e, idx) => ({
+      key: e.id || `e-${idx}`,
+      icon: ShieldAlert,
+      iconBg: '#FEF2F2',
+      iconColor: '#DC2626',
+      title: e.tool_name || e.reason || 'High-risk agent escalation',
+      meta: `Awaiting approval • ${formatRelativeTime(e.created_at)}`,
+      cta: 'Decide →',
+      onClick: () => onOpenHitlModal?.(),
+    })),
+    ...decayedClaims.slice(0, 2).map((d, idx) => ({
+      key: d.claim_id || `d-${idx}`,
+      icon: Clock,
+      iconBg: '#FEF3C7',
+      iconColor: '#B45309',
+      title: d.claim_text || d.document_title || 'Stale policy claim',
+      meta: `Drift • ${d.age_days}d old`,
+      cta: 'Re-Attest →',
+      onClick: () => onNavigate?.('context_curator', { curatorSubView: 'drift' }),
+    })),
+  ].slice(0, 3);
 
   return (
     <div
       style={{
-        maxWidth: '1240px',
-        margin: '0 auto',
-        padding: '20px 24px 36px 24px',
+        width: '100%',
+        boxSizing: 'border-box',
+        padding: '6px 10px 22px 10px',
         display: 'flex',
         flexDirection: 'column',
-        gap: '18px',
+        gap: '12px',
       }}
     >
       {/* ================================================================= */}
-      {/* ZONE 1: HERO BRIEFING & INTERACTIVE TRUST ASK BAR                 */}
+      {/* ZONE 1: CLEAN HEADER ROW                                          */}
       {/* ================================================================= */}
       <div
         style={{
-          background: 'linear-gradient(135deg, #FFFDF9 0%, #FFF7ED 55%, #FFEDD5 100%)',
-          border: '1px solid #F3E4D3',
-          borderRadius: '16px',
-          padding: '22px 24px',
           display: 'flex',
-          flexDirection: 'column',
-          gap: '14px',
-          boxShadow: '0 2px 12px rgba(234, 88, 12, 0.04)',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '12px',
+          padding: '2px 2px 4px 2px',
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '12px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: '1.5rem',
-                fontWeight: 800,
-                color: '#1E293B',
-                letterSpacing: '-0.02em',
-              }}
-            >
-              {getGreeting()}, {firstName}
-            </h1>
-
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '4px 10px',
-                borderRadius: '999px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                backgroundColor: isHealthy ? '#ECFDF5' : '#FEF3C7',
-                color: isHealthy ? '#047857' : '#B45309',
-                border: `1px solid ${isHealthy ? '#A7F3D0' : '#FDE68A'}`,
-              }}
-            >
-              <span
-                style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '50%',
-                  backgroundColor: isHealthy ? '#10B981' : '#F59E0B',
-                }}
-              />
-              {isHealthy ? 'System Healthy' : 'Checking API'}
-            </span>
-
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: '1.3rem',
+              fontWeight: 800,
+              color: '#0F172A',
+              letterSpacing: '-0.02em',
+            }}
+          >
+            {getGreeting()}, {firstName}
+          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.75rem', color: '#64748B' }}>
+            <span>Here&apos;s your Trulin overview for today</span>
             {activeOrg?.name && (
-              <span
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  color: '#64748B',
-                  backgroundColor: 'rgba(255,255,255,0.75)',
-                  padding: '4px 10px',
-                  borderRadius: '999px',
-                  border: '1px solid #E2E8F0',
-                }}
-              >
-                {activeOrg.name}
-              </span>
+              <>
+                <span style={{ color: '#CBD5E1' }}>•</span>
+                <span style={{ color: '#475569', fontWeight: 500 }}>{activeOrg.name}</span>
+              </>
+            )}
+            {freshnessPct !== null && stats.totalClaims > 0 && (
+              <>
+                <span style={{ color: '#CBD5E1' }}>•</span>
+                <span style={{ color: '#047857', fontWeight: 600 }}>Freshness {freshnessPct}%</span>
+              </>
             )}
           </div>
+        </div>
 
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <button
+            type="button"
+            onClick={() => onOpenComplianceDossier?.()}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '8px 15px',
+              borderRadius: '999px',
+              border: '1px solid #E2E8F0',
+              backgroundColor: '#FFFFFF',
+              color: '#1E293B',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+            }}
+          >
+            <FileCheck2 size={14} color="#EA580C" />
+            Compliance Dossier
+          </button>
+          <button
+            type="button"
             onClick={() => onNavigate?.('playground')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
-              padding: '7px 14px',
-              borderRadius: '9px',
-              border: '1px solid #FED7AA',
-              backgroundColor: '#FFFFFF',
-              color: '#C2410C',
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            <Sparkles size={14} />
-            Open AI Copilot
-          </button>
-        </div>
-
-        <p style={{ margin: 0, fontSize: '0.88rem', color: '#475569' }}>
-          Ask a question against verified workspace knowledge, or verify an agent policy before execution.
-        </p>
-
-        {/* Interactive Ask Bar */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleQuickAsk();
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid #E2E8F0',
-            borderRadius: '12px',
-            padding: '6px 6px 6px 14px',
-            boxShadow: '0 1px 4px rgba(15, 23, 42, 0.04)',
-          }}
-        >
-          <Sparkles size={17} color="#EA580C" style={{ flexShrink: 0 }} />
-          <input
-            type="text"
-            value={askText}
-            onChange={(e) => setAskText(e.target.value)}
-            placeholder="Ask Trulin anything or verify an agent policy..."
-            style={{
-              flex: 1,
-              border: 'none',
-              outline: 'none',
-              fontSize: '0.9rem',
-              color: '#0F172A',
-              backgroundColor: 'transparent',
-            }}
-          />
-          <button
-            type="submit"
-            disabled={askLoading}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '9px 18px',
-              borderRadius: '8px',
+              gap: '7px',
+              padding: '8px 18px',
+              borderRadius: '999px',
               border: 'none',
               backgroundColor: '#EA580C',
               color: '#FFFFFF',
-              fontSize: '0.85rem',
+              fontSize: '0.8rem',
               fontWeight: 600,
-              cursor: askLoading ? 'wait' : 'pointer',
-              opacity: askLoading ? 0.75 : 1,
+              cursor: 'pointer',
+              boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)',
             }}
           >
-            {askLoading ? 'Checking...' : 'Ask'}
-            <ArrowRight size={15} />
+            <Sparkles size={14} />
+            AI Copilot
+            <ArrowRight size={14} />
           </button>
-        </form>
-
-        {/* Starter Chips */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          {quickPrompts.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => handleQuickAsk(chip)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '5px 11px',
-                borderRadius: '999px',
-                border: '1px solid #E2E8F0',
-                backgroundColor: '#FFFFFF',
-                color: '#475569',
-                fontSize: '0.75rem',
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              <Zap size={12} color="#EA580C" />
-              {chip}
-            </button>
-          ))}
         </div>
-
-        {/* Inline Live Answer Preview */}
-        {(askResult || askError) && (
-          <div
-            style={{
-              backgroundColor: '#FFFFFF',
-              border: `1px solid ${askError ? '#FECACA' : '#FED7AA'}`,
-              borderRadius: '10px',
-              padding: '12px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: askError ? '#DC2626' : '#C2410C',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                }}
-              >
-                {askError ? 'Quick Check Notice' : 'Verified Context Preview'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAskResult(null);
-                  setAskError('');
-                }}
-                style={{
-                  border: 'none',
-                  background: 'none',
-                  color: '#64748B',
-                  fontSize: '0.75rem',
-                  cursor: 'pointer',
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.85rem', color: '#1E293B', lineHeight: 1.5 }}>
-              {askError
-                ? askError
-                : askResult?.answer ||
-                  askResult?.summary ||
-                  (askResult?.abstained
-                    ? 'Abstained: insufficient verified claims in this workspace to answer safely.'
-                    : 'Query completed. Open AI Copilot for full claim citations.')}
-            </p>
-            <div>
-              <button
-                type="button"
-                onClick={() => onNavigate?.('playground')}
-                style={{
-                  border: 'none',
-                  background: 'none',
-                  padding: 0,
-                  color: '#EA580C',
-                  fontSize: '0.78rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Continue in AI Copilot →
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* ================================================================= */}
-      {/* ZONE 2: 4 LIVE WORKSPACE PULSE KPI CARDS                          */}
+      {/* ZONE 2: 4 KPI CARDS WITH SPARKLINES                               */}
       {/* ================================================================= */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '14px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gap: '10px',
         }}
       >
-        {/* Card 1: Verified Claims */}
-        <button
-          type="button"
-          onClick={() => onNavigate?.('visual_lineage')}
-          style={{
-            textAlign: 'left',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid #EAE5DD',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>
-              <span style={{ padding: '6px', borderRadius: '8px', backgroundColor: '#FFF7ED', color: '#EA580C', display: 'inline-flex' }}>
-                <FileText size={16} />
-              </span>
-              Verified Claims
-            </span>
-            <ArrowRight size={15} color="#94A3B8" />
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0F172A' }}>
-            {stats.loading ? '—' : stats.verifiedClaims}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-            {stats.verifiedClaims === 0 ? 'Upload a document to extract claims' : 'Backed by source citations'}
-          </div>
-        </button>
-
-        {/* Card 2: Needs Review */}
-        <button
-          type="button"
-          onClick={() => onNavigate?.('context_curator', { curatorSubView: 'conflicts' })}
-          style={{
-            textAlign: 'left',
-            backgroundColor: attentionCount > 0 ? '#FFFBEB' : '#FFFFFF',
-            border: `1px solid ${attentionCount > 0 ? '#FDE68A' : '#EAE5DD'}`,
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>
-              <span
-                style={{
-                  padding: '6px',
-                  borderRadius: '8px',
-                  backgroundColor: attentionCount > 0 ? '#FEF3C7' : '#F1F5F9',
-                  color: attentionCount > 0 ? '#D97706' : '#64748B',
-                  display: 'inline-flex',
-                }}
-              >
-                <AlertTriangle size={16} />
-              </span>
-              Needs Review
-            </span>
-            <ArrowRight size={15} color="#94A3B8" />
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: attentionCount > 0 ? '#B45309' : '#0F172A' }}>
-            {stats.loading ? '—' : `${attentionCount} open`}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-            {attentionCount > 0 ? 'Conflicts & agent escalations' : 'All conflicts resolved'}
-          </div>
-        </button>
-
-        {/* Card 3: MCP Agents */}
-        <button
-          type="button"
-          onClick={() => onNavigate?.('integrations')}
-          style={{
-            textAlign: 'left',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid #EAE5DD',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>
-              <span style={{ padding: '6px', borderRadius: '8px', backgroundColor: '#EEF2FF', color: '#4F46E5', display: 'inline-flex' }}>
-                <Bot size={16} />
-              </span>
-              MCP Agents
-            </span>
-            <ArrowRight size={15} color="#94A3B8" />
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0F172A' }}>
-            {stats.loading ? '—' : `${stats.activeTokens} active`}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-            {stats.activeTokens === 0 ? 'Create a scoped agent token' : 'Scoped & rate-limited'}
-          </div>
-        </button>
-
-        {/* Card 4: Sources & Ingestion */}
-        <button
-          type="button"
-          onClick={() => onNavigate?.('ingestion', { docView: 'folders' })}
-          style={{
-            textAlign: 'left',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid #EAE5DD',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>
-              <span style={{ padding: '6px', borderRadius: '8px', backgroundColor: '#EFF6FF', color: '#2563EB', display: 'inline-flex' }}>
-                <Database size={16} />
-              </span>
-              Sources & Docs
-            </span>
-            <ArrowRight size={15} color="#94A3B8" />
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0F172A' }}>
-            {stats.loading ? '—' : `${stats.documentsCount} docs`}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-            {stats.documentsCount === 0 ? 'Ready for PDF, DOCX, or sync' : 'Indexed in Knowledge Vault'}
-          </div>
-        </button>
+        {[
+          {
+            title: 'Verified Claims',
+            value: stats.loading ? '—' : stats.approvedClaims,
+            sub:
+              stats.totalClaims === 0
+                ? 'Upload a document to extract claims'
+                : `${stats.totalClaims} total • ${stats.documentsCount} docs`,
+            icon: ShieldCheck,
+            iconBg: '#DCFCE7',
+            iconColor: '#10B981',
+            sparkColor: '#10B981',
+            sparkId: 'spark-claims',
+            onClick: () => onNavigate?.('visual_lineage'),
+          },
+          {
+            title: 'Needs Review',
+            value: stats.loading ? '—' : `${attentionCount} open`,
+            sub:
+              attentionCount > 0
+                ? `${stats.pendingConflicts.length} conflicts • ${stats.pendingEscalations.length} HITL • ${decayedCount} stale`
+                : 'All conflicts & drift resolved',
+            icon: AlertTriangle,
+            iconBg: '#FEF3C7',
+            iconColor: '#F59E0B',
+            sparkColor: '#F59E0B',
+            sparkId: 'spark-review',
+            onClick: () => onNavigate?.('context_curator', { curatorSubView: 'conflicts' }),
+          },
+          {
+            title: 'MCP Guardrails',
+            value: stats.loading ? '—' : `${stats.activeTokens} active`,
+            sub:
+              totalDecisions > 0
+                ? `${totalDecisions} audited decisions`
+                : 'Scoped & rate-limited tokens',
+            icon: Zap,
+            iconBg: '#EDE9FE',
+            iconColor: '#7C3AED',
+            sparkColor: '#7C3AED',
+            sparkId: 'spark-mcp',
+            onClick: () => onNavigate?.('integrations'),
+          },
+          {
+            title: 'Decision Safety',
+            value: stats.loading ? '—' : `${overallSafetyPct}%`,
+            sub:
+              avgLatencyMs !== null
+                ? `${avgLatencyMs}ms avg latency • ${blockCount} blocked`
+                : 'Citation & guardrail accuracy',
+            icon: BarChart3,
+            iconBg: '#D1FAE5',
+            iconColor: '#059669',
+            sparkColor: '#10B981',
+            sparkId: 'spark-safety',
+            onClick: () => onNavigate?.('audit'),
+          },
+        ].map((card) => {
+          const Icon = card.icon;
+          return (
+            <button
+              key={card.title}
+              type="button"
+              onClick={card.onClick}
+              style={{
+                textAlign: 'left',
+                backgroundColor: '#FFFFFF',
+                border: '1px solid #E5E7EB',
+                borderRadius: '14px',
+                padding: '12px 14px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                boxShadow: '0 1px 3px rgba(15, 23, 42, 0.03)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', minWidth: 0 }}>
+                <span
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    backgroundColor: card.iconBg,
+                    color: card.iconColor,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    marginTop: '2px',
+                  }}
+                >
+                  <Icon size={15} />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#475569' }}>
+                    {card.title}
+                  </div>
+                  <div style={{ fontSize: '1.28rem', fontWeight: 800, color: '#0F172A', lineHeight: 1.2, margin: '1px 0 3px 0' }}>
+                    {card.value}
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {card.sub}
+                  </div>
+                </div>
+              </div>
+              <MiniSparkline color={card.sparkColor} id={card.sparkId} />
+            </button>
+          );
+        })}
       </div>
 
       {/* ================================================================= */}
-      {/* ZONE 3: TWO-COLUMN ACTION CENTER                                  */}
+      {/* ZONE 3: TWO-COLUMN GOVERNANCE CENTER                              */}
       {/* ================================================================= */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-          gap: '16px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
+          gap: '12px',
         }}
       >
         {/* Left Card: Needs Your Attention */}
         <div
           style={{
             backgroundColor: '#FFFFFF',
-            border: '1px solid #EAE5DD',
+            border: '1px solid #E5E7EB',
             borderRadius: '14px',
             padding: '18px 20px',
             display: 'flex',
             flexDirection: 'column',
             gap: '14px',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.03)',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertTriangle size={17} color={attentionCount > 0 ? '#EA580C' : '#10B981'} />
-              <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0F172A' }}>
+              <span style={{ width: '4px', height: '18px', borderRadius: '4px', backgroundColor: '#EA580C', display: 'inline-block' }} />
+              <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 700, color: '#0F172A' }}>
                 Needs Your Attention
               </h2>
             </div>
-            <span
+            <button
+              type="button"
+              onClick={() => onNavigate?.('context_curator', { curatorSubView: 'conflicts' })}
               style={{
-                fontSize: '0.73rem',
+                border: 'none',
+                background: 'none',
+                padding: 0,
+                color: '#EA580C',
+                fontSize: '0.78rem',
                 fontWeight: 600,
-                padding: '3px 9px',
-                borderRadius: '999px',
-                backgroundColor: attentionCount > 0 ? '#FFF7ED' : '#ECFDF5',
-                color: attentionCount > 0 ? '#C2410C' : '#047857',
+                cursor: 'pointer',
               }}
             >
-              {attentionCount > 0 ? `${attentionCount} pending` : 'All clear'}
-            </span>
+              View All →
+            </button>
           </div>
 
-          {attentionCount === 0 ? (
+          {attentionItems.length === 0 ? (
             <div
               style={{
-                padding: '22px 16px',
+                padding: '28px 16px',
                 borderRadius: '10px',
-                backgroundColor: '#FAF8F5',
-                border: '1px dashed #E2DDD5',
+                backgroundColor: '#F9FAFB',
+                border: '1px dashed #E5E7EB',
                 textAlign: 'center',
                 display: 'flex',
                 flexDirection: 'column',
@@ -675,174 +595,125 @@ export default function HomeOverview({
                 gap: '6px',
               }}
             >
-              <CheckCircle2 size={22} color="#10B981" />
+              <CheckCircle2 size={24} color="#10B981" />
               <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#1E293B' }}>
-                Zero open conflicts or pending escalations
+                Zero open conflicts, escalations, or stale claims
               </div>
-              <div style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                New policy contradictions or high-risk MCP tool approvals will appear here.
+              <div style={{ fontSize: '0.76rem', color: '#64748B' }}>
+                Policy contradictions, high-risk tool approvals, and drifted claims appear here.
               </div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {stats.pendingConflicts.slice(0, 3).map((conflict, idx) => (
-                <div
-                  key={conflict.id || idx}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                    padding: '11px 12px',
-                    borderRadius: '10px',
-                    backgroundColor: '#FAF8F5',
-                    border: '1px solid #EFECE6',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                    <span style={{ padding: '7px', borderRadius: '8px', backgroundColor: '#FFF7ED', color: '#EA580C', display: 'inline-flex' }}>
-                      <Scale size={15} />
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: '0.84rem',
-                          fontWeight: 600,
-                          color: '#0F172A',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {conflict.description || conflict.summary || 'Policy claim conflict detected'}
-                      </div>
-                      <div style={{ fontSize: '0.74rem', color: '#64748B' }}>
-                        Conflict • {formatRelativeTime(conflict.created_at)}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate?.('context_curator', { curatorSubView: 'conflicts' })}
+              {attentionItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.key}
                     style={{
-                      flexShrink: 0,
-                      padding: '6px 12px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      backgroundColor: '#EA580C',
-                      color: '#FFFFFF',
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '11px 14px',
+                      borderRadius: '11px',
+                      backgroundColor: '#F9FAFB',
+                      border: '1px solid #F1F5F9',
                     }}
                   >
-                    Review →
-                  </button>
-                </div>
-              ))}
-
-              {stats.pendingEscalations.slice(0, 2).map((esc, idx) => (
-                <div
-                  key={esc.id || idx}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                    padding: '11px 12px',
-                    borderRadius: '10px',
-                    backgroundColor: '#FAF8F5',
-                    border: '1px solid #EFECE6',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                    <span style={{ padding: '7px', borderRadius: '8px', backgroundColor: '#FEF2F2', color: '#DC2626', display: 'inline-flex' }}>
-                      <ShieldCheck size={15} />
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                      <span
                         style={{
-                          fontSize: '0.84rem',
-                          fontWeight: 600,
-                          color: '#0F172A',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
+                          width: '34px',
+                          height: '34px',
+                          borderRadius: '9px',
+                          backgroundColor: item.iconBg,
+                          color: item.iconColor,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
                         }}
                       >
-                        {esc.tool_name || esc.reason || 'High-risk agent escalation'}
-                      </div>
-                      <div style={{ fontSize: '0.74rem', color: '#64748B' }}>
-                        Awaiting human approval • {formatRelativeTime(esc.created_at)}
+                        <Icon size={16} />
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '0.83rem', fontWeight: 600, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {item.title}
+                        </div>
+                        <div style={{ fontSize: '0.73rem', color: '#64748B', marginTop: '1px' }}>
+                          {item.meta}
+                        </div>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={item.onClick}
+                      style={{
+                        flexShrink: 0,
+                        padding: '7px 14px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        backgroundColor: '#EA580C',
+                        color: '#FFFFFF',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {item.cta}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenHitlModal?.()}
-                    style={{
-                      flexShrink: 0,
-                      padding: '6px 12px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      backgroundColor: '#EA580C',
-                      color: '#FFFFFF',
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Decide →
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
-        {/* Right Card: Adaptive (BrowserStack-style Quickstart OR Live MCP Activity) */}
+        {/* Right Card: Guardrail & Knowledge Health */}
         <div
           style={{
             backgroundColor: '#FFFFFF',
-            border: '1px solid #EAE5DD',
+            border: '1px solid #E5E7EB',
             borderRadius: '14px',
             padding: '18px 20px',
             display: 'flex',
             flexDirection: 'column',
             gap: '14px',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.03)',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Activity size={17} color="#EA580C" />
-              <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0F172A' }}>
-                {effectiveRightMode === 'quickstart' ? 'Get Started with Trulin' : 'Recent MCP & Trust Activity'}
+              <Activity size={17} color="#7C3AED" />
+              <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 700, color: '#0F172A' }}>
+                {effectiveRightMode === 'quickstart' ? 'Get Started with Trulin' : 'Guardrail & Knowledge Health'}
               </h2>
             </div>
 
             <div
               style={{
                 display: 'inline-flex',
-                backgroundColor: '#F5F3EE',
+                backgroundColor: '#F3F4F6',
                 borderRadius: '8px',
                 padding: '2px',
               }}
             >
               <button
                 type="button"
-                onClick={() => setRightMode('activity')}
+                onClick={() => setRightMode('health')}
                 style={{
                   border: 'none',
                   borderRadius: '6px',
-                  padding: '4px 9px',
+                  padding: '4px 10px',
                   fontSize: '0.72rem',
                   fontWeight: 600,
                   cursor: 'pointer',
-                  backgroundColor: effectiveRightMode === 'activity' ? '#FFFFFF' : 'transparent',
-                  color: effectiveRightMode === 'activity' ? '#0F172A' : '#64748B',
+                  backgroundColor: effectiveRightMode === 'health' ? '#FFF7ED' : 'transparent',
+                  color: effectiveRightMode === 'health' ? '#EA580C' : '#64748B',
                 }}
               >
-                Live Feed
+                Health
               </button>
               <button
                 type="button"
@@ -850,12 +721,12 @@ export default function HomeOverview({
                 style={{
                   border: 'none',
                   borderRadius: '6px',
-                  padding: '4px 9px',
+                  padding: '4px 10px',
                   fontSize: '0.72rem',
                   fontWeight: 600,
                   cursor: 'pointer',
-                  backgroundColor: effectiveRightMode === 'quickstart' ? '#FFFFFF' : 'transparent',
-                  color: effectiveRightMode === 'quickstart' ? '#0F172A' : '#64748B',
+                  backgroundColor: effectiveRightMode === 'quickstart' ? '#FFF7ED' : 'transparent',
+                  color: effectiveRightMode === 'quickstart' ? '#EA580C' : '#64748B',
                 }}
               >
                 Quickstart
@@ -864,16 +735,11 @@ export default function HomeOverview({
           </div>
 
           {effectiveRightMode === 'quickstart' ? (
-            /* BrowserStack-inspired 2x2 capability grid + primary CTAs */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <p style={{ margin: 0, fontSize: '0.82rem', color: '#475569', lineHeight: 1.45 }}>
-                Ground AI answers and guard MCP agent actions with verified, source-linked enterprise policies.
-              </p>
-
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
                   gap: '10px',
                 }}
               >
@@ -881,7 +747,7 @@ export default function HomeOverview({
                   {
                     icon: FileText,
                     title: 'Verified Knowledge',
-                    desc: 'Extract structured claims from PDFs & connectors with full citations.',
+                    desc: 'Extract structured claims from PDFs & connectors with citations.',
                   },
                   {
                     icon: Scale,
@@ -896,7 +762,7 @@ export default function HomeOverview({
                   {
                     icon: History,
                     title: 'Tamper-Evident Audit',
-                    desc: 'Trace every query, claim lineage, and agent decision end-to-end.',
+                    desc: 'Trace every query, claim lineage, and agent decision.',
                   },
                 ].map((item) => {
                   const Icon = item.icon;
@@ -906,18 +772,18 @@ export default function HomeOverview({
                       style={{
                         padding: '10px 12px',
                         borderRadius: '10px',
-                        backgroundColor: '#FAF8F5',
-                        border: '1px solid #EFECE6',
+                        backgroundColor: '#F9FAFB',
+                        border: '1px solid #F1F5F9',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: '4px',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 700, color: '#1E293B' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1E293B' }}>
                         <Icon size={14} color="#EA580C" />
                         {item.title}
                       </div>
-                      <div style={{ fontSize: '0.73rem', color: '#64748B', lineHeight: 1.4 }}>
+                      <div style={{ fontSize: '0.72rem', color: '#64748B', lineHeight: 1.4 }}>
                         {item.desc}
                       </div>
                     </div>
@@ -935,7 +801,7 @@ export default function HomeOverview({
                     border: 'none',
                     backgroundColor: '#EA580C',
                     color: '#FFFFFF',
-                    fontSize: '0.8rem',
+                    fontSize: '0.78rem',
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
@@ -951,7 +817,7 @@ export default function HomeOverview({
                     border: '1px solid #CBD5E1',
                     backgroundColor: '#FFFFFF',
                     color: '#1E293B',
-                    fontSize: '0.8rem',
+                    fontSize: '0.78rem',
                     fontWeight: 600,
                     cursor: 'pointer',
                   }}
@@ -960,102 +826,97 @@ export default function HomeOverview({
                 </button>
               </div>
             </div>
-          ) : stats.recentTelemetry.length === 0 ? (
+          ) : (
             <div
               style={{
-                padding: '22px 16px',
-                borderRadius: '10px',
-                backgroundColor: '#FAF8F5',
-                border: '1px dashed #E2DDD5',
-                textAlign: 'center',
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
-                gap: '6px',
+                justifyContent: 'space-between',
+                gap: '18px',
+                flexWrap: 'wrap',
+                paddingTop: '4px',
               }}
             >
-              <Bot size={22} color="#64748B" />
-              <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#1E293B' }}>
-                No MCP tool calls recorded yet
+              {/* Left: Donut Ring */}
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+                <HealthDonut percent={overallSafetyPct} label="Safety Rate" />
+                <span style={{ fontSize: '0.72rem', color: '#64748B', fontWeight: 500 }}>
+                  {totalDecisions} audited {totalDecisions === 1 ? 'decision' : 'decisions'}
+                </span>
               </div>
-              <div style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                Connect Claude Desktop, Cursor, or run a test in MCP & Agent Hub to see live verdicts here.
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {stats.recentTelemetry.slice(0, 5).map((ev, idx) => {
-                const verdict = (ev.verdict || 'ALLOW').toUpperCase();
-                const badgeStyle =
-                  verdict === 'BLOCK' || verdict === 'DENY'
-                    ? { bg: '#FEE2E2', color: '#B91C1C' }
-                    : verdict === 'REQUIRE_REVIEW'
-                      ? { bg: '#FEF3C7', color: '#B45309' }
-                      : { bg: '#DCFCE7', color: '#15803D' };
 
-                return (
-                  <div
-                    key={ev.id || idx}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                      padding: '9px 12px',
-                      borderRadius: '9px',
-                      backgroundColor: '#FAF8F5',
-                      border: '1px solid #EFECE6',
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: '0.82rem',
-                          fontWeight: 600,
-                          color: '#0F172A',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {ev.tool_name || 'mcp_tool'}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: '#64748B' }}>
-                        {ev.actor_role || 'agent'} • {formatRelativeTime(ev.created_at)}
-                      </div>
-                    </div>
-                    <span
+              {/* Middle: Verdict Breakdown Table */}
+              <div style={{ flex: 1, minWidth: '165px', display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                {verdictRows.map((row) => {
+                  const pct =
+                    totalDecisions > 0 ? `${((row.count / totalDecisions) * 100).toFixed(1)}%` : '0%';
+                  return (
+                    <div
+                      key={row.label}
                       style={{
-                        flexShrink: 0,
-                        padding: '3px 9px',
-                        borderRadius: '999px',
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
-                        backgroundColor: badgeStyle.bg,
-                        color: badgeStyle.color,
+                        display: 'grid',
+                        gridTemplateColumns: '1fr auto auto',
+                        alignItems: 'center',
+                        gap: '14px',
+                        fontSize: '0.78rem',
                       }}
                     >
-                      {verdict}
-                    </span>
-                  </div>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => onNavigate?.('integrations')}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', color: '#475569', fontWeight: 500 }}>
+                        <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: row.color }} />
+                        {row.label}
+                      </span>
+                      <strong style={{ color: '#0F172A', textAlign: 'right' }}>{row.count}</strong>
+                      <span style={{ color: '#64748B', width: '40px', textAlign: 'right' }}>{pct}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Right: System Status Card */}
+              <div
                 style={{
-                  alignSelf: 'flex-start',
-                  border: 'none',
-                  background: 'none',
-                  padding: '2px 0 0 0',
-                  color: '#EA580C',
-                  fontSize: '0.78rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
+                  minWidth: '132px',
+                  padding: '18px 16px',
+                  borderRadius: '12px',
+                  backgroundColor: isHealthy && attentionCount === 0 ? '#ECFDF5' : '#FFFBEB',
+                  border: `1px solid ${isHealthy && attentionCount === 0 ? '#D1FAE5' : '#FDE68A'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  textAlign: 'center',
+                  gap: '6px',
                 }}
               >
-                Open MCP Telemetry →
-              </button>
+                <span
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    backgroundColor: isHealthy && attentionCount === 0 ? '#10B981' : '#F59E0B',
+                    color: '#FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {isHealthy && attentionCount === 0 ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
+                </span>
+                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A', lineHeight: 1.25 }}>
+                  {!isHealthy
+                    ? 'Checking System'
+                    : attentionCount === 0
+                      ? 'All Systems Healthy'
+                      : `${attentionCount} Open ${attentionCount === 1 ? 'Item' : 'Items'}`}
+                </div>
+                <div style={{ fontSize: '0.7rem', color: '#64748B' }}>
+                  {!isHealthy
+                    ? 'Verifying DB...'
+                    : attentionCount === 0
+                      ? 'No active issues'
+                      : 'Review in queue'}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -1067,44 +928,78 @@ export default function HomeOverview({
       <div
         style={{
           backgroundColor: '#FFFFFF',
-          border: '1px solid #EAE5DD',
+          border: '1px solid #E5E7EB',
           borderRadius: '14px',
-          padding: '14px 18px',
+          padding: '16px 18px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '10px',
+          gap: '12px',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.03)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 700, color: '#1E293B' }}>
-          <Zap size={15} color="#EA580C" />
-          Quick Actions
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.88rem', fontWeight: 700, color: '#0F172A' }}>
+            <Zap size={15} color="#EA580C" />
+            Quick Actions
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate?.('integrations')}
+            style={{
+              border: 'none',
+              background: 'none',
+              padding: 0,
+              color: '#EA580C',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Explore More →
+          </button>
         </div>
+
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: '10px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+            gap: '8px',
           }}
         >
           {[
             {
               label: 'Upload Document',
               icon: FolderUp,
+              bg: '#EFF6FF',
+              color: '#2563EB',
               onClick: () => onNavigate?.('ingestion', { docView: 'folders' }),
             },
             {
               label: 'Connect Source',
               icon: Link2,
+              bg: '#F5F3FF',
+              color: '#7C3AED',
               onClick: () => onNavigate?.('ingestion', { docView: 'connectors' }),
             },
             {
               label: 'Create MCP Token',
               icon: KeyRound,
-              onClick: () => onNavigate?.('mcp', { mcpSubView: 'configs' }),
+              bg: '#FFF7ED',
+              color: '#EA580C',
+              onClick: () => onNavigate?.('integrations', { mcpSubView: 'configs' }),
+            },
+            {
+              label: 'Export Compliance Dossier',
+              icon: FileCheck2,
+              bg: '#ECFDF5',
+              color: '#059669',
+              onClick: () => onOpenComplianceDossier?.(),
             },
             {
               label: 'View Audit Log',
               icon: History,
+              bg: '#EEF2FF',
+              color: '#4F46E5',
               onClick: () => onNavigate?.('audit'),
             },
           ].map((action) => {
@@ -1117,22 +1012,22 @@ export default function HomeOverview({
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 14px',
-                  borderRadius: '10px',
-                  border: '1px solid #EDE8E1',
-                  backgroundColor: '#FAF8F5',
-                  color: '#1E293B',
-                  fontSize: '0.82rem',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '9px',
+                  border: '1px solid #F1F5F9',
+                  backgroundColor: action.bg,
+                  color: '#0F172A',
+                  fontSize: '0.74rem',
                   fontWeight: 600,
                   cursor: 'pointer',
+                  textAlign: 'left',
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                  <Icon size={15} color="#EA580C" />
+                <Icon size={16} color={action.color} style={{ flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {action.label}
                 </span>
-                <ArrowRight size={14} color="#94A3B8" />
               </button>
             );
           })}

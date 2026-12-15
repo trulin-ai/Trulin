@@ -84,8 +84,8 @@ body {
   z-index: 60;
   height: 54px;
   width: 100%;
-  background: #F1EDE6;
-  border-bottom: 1px solid #E2DDD4;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E5E7EB;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -105,8 +105,8 @@ body {
   min-width: 218px;
   max-width: 218px;
   flex-shrink: 0;
-  background: #FAF8F5;
-  border-right: 1px solid var(--border-subtle);
+  background: #FFFFFF;
+  border-right: 1px solid #E5E7EB;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -114,43 +114,49 @@ body {
   top: 54px;
   height: calc(100vh - 54px);
   z-index: 40;
-  padding: 12px 10px;
+  padding: 0;
   box-sizing: border-box;
   overflow: hidden;
-  transition: width 0.24s cubic-bezier(0.4, 0, 0.2, 1), min-width 0.24s cubic-bezier(0.4, 0, 0.2, 1), max-width 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1), min-width 0.22s cubic-bezier(0.4, 0, 0.2, 1), max-width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar .nav-item {
   white-space: nowrap;
   overflow: hidden;
   justify-content: flex-start;
-  padding: 9px 11px;
+  padding: 7px 21px;
   gap: 12px;
+  width: 218px;
+  min-width: 218px;
+  box-sizing: border-box;
 }
 
 .sidebar .nav-item > span {
   opacity: 1;
-  max-width: 170px;
-  overflow: hidden;
-  transition: opacity 0.18s ease, max-width 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 0.14s ease;
 }
 
 .sidebar.sidebar-collapsed {
   width: 62px;
   min-width: 62px;
   max-width: 62px;
-  padding: 12px 10px;
+  padding: 0;
 }
 
 .sidebar.sidebar-collapsed .nav-item {
   justify-content: flex-start;
-  padding: 9px 11px;
+  padding: 7px 21px;
 }
 
 .sidebar.sidebar-collapsed .nav-item > span {
   opacity: 0;
-  max-width: 0;
   pointer-events: none;
+}
+
+.sidebar.sidebar-collapsed .sidebar-accordion-wrapper {
+  grid-template-rows: 0fr !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .main-content {
@@ -177,7 +183,8 @@ body {
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
+  padding-top: 8px;
 }
 
 .nav-item {
@@ -185,26 +192,31 @@ body {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 9px 11px;
-  font-size: 0.84rem;
+  padding: 7px 21px;
+  font-size: 0.78rem;
   font-weight: 500;
-  color: #64748B;
+  color: #1E293B;
   background: transparent;
   border: none;
   cursor: pointer;
   text-align: left;
   transition: color 0.15s ease;
   font-family: inherit;
-  border-radius: 8px;
+  border-radius: 0;
   margin: 0;
 }
 
 .nav-item svg {
-  color: #64748B;
+  color: #475569;
   flex-shrink: 0;
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
   transition: color 0.15s ease;
+}
+
+.nav-item svg.nav-chevron {
+  width: 12px !important;
+  height: 12px !important;
 }
 
 .nav-item:hover {
@@ -218,7 +230,7 @@ body {
 
 .nav-item-active {
   background: transparent !important;
-  color: #0F172A;
+  color: #EA580C !important;
   font-weight: 600;
   box-shadow: none !important;
 }
@@ -317,15 +329,15 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   padding: 0 0 0 10px;
   border-left: 2px solid #E2E8F0;
-  margin: 0 0 0 19px;
+  margin: 0 0 0 30px;
 }
 
 .sidebar-accordion-wrapper.expanded .sidebar-accordion-inner {
-  padding: 2px 0 2px 10px;
-  margin: 2px 0 4px 19px;
+  padding: 2px 0 4px 10px;
+  margin: 0 0 0 30px;
 }
 
 .nav-chat-item:hover svg {
@@ -372,10 +384,10 @@ body {
 .sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  margin-top: 6px;
+  gap: 0;
+  padding: 6px 0;
+  border-top: 1px solid #E5E7EB;
+  margin-top: 0;
 }
 
 /* Top Header Controls Bar */
@@ -2949,30 +2961,30 @@ textarea:focus {
 /* ========================================================================== */
 
 html, body, #root, .app-layout {
-  background-color: #FAF8F5 !important;
-  background: #FAF8F5 !important;
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
 }
 
 .app-layout {
-  background-color: #F1EDE6 !important;
+  background-color: #FFFFFF !important;
 }
 
 .sidebar {
-  background-color: #F1EDE6 !important;
-  border-right: 1px solid #E2DDD4 !important;
+  background-color: #FFFFFF !important;
+  border-right: 1px solid #E5E7EB !important;
 }
 
 .main-content {
-  background-color: #F1EDE6 !important;
-  background: #F1EDE6 !important;
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
   padding: 0 !important;
   display: flex !important;
   flex-direction: column !important;
 }
 
 .top-breadcrumb-bar {
-  background-color: #F1EDE6 !important;
-  border-bottom: 1px solid #E2DDD4 !important;
+  background-color: #FFFFFF !important;
+  border-bottom: 1px solid #E5E7EB !important;
   height: 44px !important;
   box-sizing: border-box !important;
   margin: 0 !important;
@@ -2990,7 +3002,7 @@ html, body, #root, .app-layout {
   border: none;
   border-radius: 0;
   overflow: hidden;
-  background: #F1EDE6;
+  background: #FFFFFF;
 }
 
 .mcp-side-nav-btn {
@@ -3024,9 +3036,9 @@ html, body, #root, .app-layout {
 }
 
 .main-content:not(.main-content-fixed) .main-workspace-surface {
-  padding: 16px 20px 20px 20px;
+  padding: 8px 20px 20px 20px;
   overflow: visible;
-  min-height: calc(100vh - 49px);
+  min-height: calc(100vh - 54px);
 }
 
 /* Fixed full-height layout for AI Copilot Chat to ensure page stability */
