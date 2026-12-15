@@ -91,6 +91,23 @@ CONCEPT_GROUP_REGISTRY: Dict[str, Dict[str, Any]] = {
             "What conditions apply to a refund request?",
         ],
     },
+    "governing_law_and_venue": {
+        "display_name": "Governing law & venue",
+        "minimum_groups": 1,
+        "groups": [
+            ["governing law", "applicable law", "governed by", "laws of"],
+            ["venue", "jurisdiction", "exclusive jurisdiction", "courts", "court", "santa clara"],
+            ["dispute resolution", "arbitration", "litigated", "disputes"],
+        ],
+        "clarification_question": (
+            "It looks like you are asking about governing law, venue, jurisdiction, or dispute resolution. "
+            "Which product or agreement's dispute-resolution provision would you like to check?"
+        ),
+        "suggested_questions": [
+            "What governing law and venue apply to Google Maps Platform claims?",
+            "Which courts have exclusive jurisdiction over disputes under this agreement?",
+        ],
+    },
 }
 
 
@@ -173,7 +190,9 @@ class InputUnderstandingService:
         history: Optional[Sequence[dict[str, Any]]] = None,
     ) -> InputAnalysisResult:
         """Classifies raw user input and recovers topics, normalized query, and clarification needs."""
-        text = (raw_text or "").strip()
+        text = re.sub(r'^["\'“”‘’\s]+|["\'“”‘’,\s]+$', "", raw_text or "").strip()
+        if not text:
+            text = (raw_text or "").strip()
         retrieval_query = cls.normalize_retrieval_query(text)
         concept_matches = cls.match_concept_groups(text)
         detected_topics = list(concept_matches.keys())

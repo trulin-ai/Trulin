@@ -9,8 +9,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import decode_token
 from app.db.database import get_db
+from app.db.enums import RecordStatus
+from app.db.models.folder import Folder
+from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.mcp.server import (
     MCP_PROTOCOL_VERSION,
@@ -23,35 +27,52 @@ from app.mcp.server import (
     execute_mcp_tool,
     execute_mcp_resource,
     execute_mcp_prompt,
+    persist_mcp_audit_event,
+)
+from app.schemas.mcp_auth import (
+    ADMIN_CAPABLE_ROLES,
+    ROLE_PRIVILEGE_RANK,
+    USER_ROLE_TO_MCP_ROLE,
+    VALID_MCP_SCOPES,
+    McpPrincipal,
+    apply_role_simulation,
 )
 from app.schemas.mcp_middleware import (
+    PermitVerifyRequest,
+    PermitVerifyResponse,
     ToolCallProposal,
     ToolInterceptionResult,
     WorkflowPlanEvaluateRequest,
     WorkflowPlanEvaluateResponse,
 )
 from app.services.mcp_middleware_service import (
-    intercept_tool_call,
+    consume_permit_and_verify,
     evaluate_workflow_plan,
-)
-from app.services.mcp_telemetry_service import (
-    mcp_telemetry_service,
-    MCPTelemetryEvent,
-    MCPTelemetryStats,
-)
-from app.services.mcp_token_service import (
-    mcp_token_service,
-    AgentToken,
-    CreateAgentTokenRequest,
+    intercept_tool_call,
 )
 from app.services.mcp_proxy_service import (
-    mcp_proxy_service,
-    ThirdPartyToolDefinition,
     ProxyToolExecuteRequest,
     ProxyToolExecuteResponse,
+    ThirdPartyToolDefinition,
+    mcp_proxy_service,
+)
+from app.services.mcp_rate_limit_service import (
+    RateLimitExceeded,
+    mcp_rate_limiter,
+    sse_connection_tracker,
+)
+from app.services.mcp_telemetry_service import mcp_telemetry_service
+from app.services.mcp_token_service import (
+    AgentTokenCreated,
+    AgentTokenView,
+    CreateAgentTokenRequest,
+    mcp_token_service,
 )
 
 router = APIRouter(prefix="/mcp", tags=["Model Context Protocol (MCP)"])
+
+MAX_TOKEN_RATE_LIMIT_RPM = 600
+MAX_TOKEN_TTL_DAYS = 365
 
 
 def _extract_mcp_token(request: Request) -> Optional[str]:
@@ -65,14 +86,59 @@ def _extract_mcp_token(request: Request) -> Optional[str]:
     return None
 
 
-def require_mcp_token(
+def _token_to_principal(token_obj: AgentTokenView) -> McpPrincipal:
+    return McpPrincipal(
+        token_id=token_obj.id,
+        agent_id=token_obj.agent_id,
+        role=token_obj.role,
+        effective_role=token_obj.role,
+        simulated=False,
+        is_platform_operator=token_obj.is_platform_operator,
+        organization_id=token_obj.organization_id,
+        workspace_id=token_obj.workspace_id,
+        allowed_tools=token_obj.allowed_tools,
+        scopes=token_obj.scopes,
+        rate_limit_rpm=token_obj.rate_limit_rpm,
+        max_sse_connections=token_obj.max_sse_connections,
+        auth_source="mcp_token",
+    )
+
+
+async def _enforce_rate_limit(db: AsyncSession, principal: McpPrincipal) -> None:
+    try:
+        await mcp_rate_limiter.check_and_increment(db, principal.token_id, principal.rate_limit_rpm)
+    except RateLimitExceeded as exc:
+        mcp_telemetry_service.record_event(
+            tool_name="rate_limit",
+            arguments={},
+            client_type="MCP Rate Limiter",
+            actor_id=principal.agent_id,
+            actor_role=principal.effective_role,
+            verdict="BLOCK",
+            trust_score=0.0,
+            latency_ms=0.0,
+            error=str(exc),
+            response_summary=f"429 rate limit exceeded ({principal.rate_limit_rpm} rpm)",
+            organization_id=principal.organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+
+
+async def require_mcp_token(
     request: Request,
+    db: AsyncSession,
     requested_tool: Optional[str] = None,
     require_admin: bool = False,
-) -> AgentToken:
-    """FastAPI helper that enforces active MCP token authentication, tool entitlement, and optional admin role."""
+    required_scope: Optional[str] = None,
+    check_rate_limit: bool = True,
+) -> McpPrincipal:
+    """Enforces active MCP token authentication, rate limiting, scope, and tool entitlement."""
     token_str = _extract_mcp_token(request)
-    token_obj = mcp_token_service.resolve_token(token_str or "")
+    token_obj = await mcp_token_service.resolve_token(db, token_str or "")
     if not token_obj:
         mcp_telemetry_service.record_event(
             tool_name=requested_tool or request.url.path,
@@ -90,43 +156,69 @@ def require_mcp_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized: Missing or invalid MCP token",
         )
-    if require_admin and (token_obj.role or "").lower() != "admin":
+
+    principal = _token_to_principal(token_obj)
+
+    if check_rate_limit:
+        await _enforce_rate_limit(db, principal)
+
+    if require_admin and not principal.is_org_admin():
         mcp_telemetry_service.record_event(
             tool_name=requested_tool or request.url.path,
             arguments={"path": request.url.path},
             client_type="MCP HTTP Auth",
-            actor_id=token_obj.agent_id,
-            actor_role=token_obj.role,
+            actor_id=principal.agent_id,
+            actor_role=principal.role,
             verdict="BLOCK",
             trust_score=0.0,
             latency_ms=0.0,
             error="Forbidden: Admin role required",
-            response_summary=f"Admin denial (403) for role '{token_obj.role}'",
-            organization_id=token_obj.organization_id,
+            response_summary=f"Admin denial (403) for role '{principal.role}'",
+            organization_id=principal.organization_id,
         )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Admin role required",
         )
-    if requested_tool and not mcp_token_service.is_tool_allowed(token_obj, requested_tool):
+
+    if required_scope and not principal.has_scope(required_scope):
+        mcp_telemetry_service.record_event(
+            tool_name=requested_tool or request.url.path,
+            arguments={"path": request.url.path},
+            client_type="MCP HTTP Auth",
+            actor_id=principal.agent_id,
+            actor_role=principal.role,
+            verdict="BLOCK",
+            trust_score=0.0,
+            latency_ms=0.0,
+            error=f"Forbidden: Missing scope '{required_scope}'",
+            response_summary=f"Scope denial (403) for '{required_scope}'",
+            organization_id=principal.organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Missing required scope '{required_scope}'",
+        )
+
+    if requested_tool and not principal.can_use_tool(requested_tool):
         mcp_telemetry_service.record_event(
             tool_name=requested_tool,
             arguments={"path": request.url.path},
             client_type="MCP HTTP Auth",
-            actor_id=token_obj.agent_id,
-            actor_role=token_obj.role,
+            actor_id=principal.agent_id,
+            actor_role=principal.role,
             verdict="BLOCK",
             trust_score=0.0,
             latency_ms=0.0,
             error=f"Forbidden: Token not authorized for tool '{requested_tool}'",
             response_summary=f"Tool entitlement denial (403) for '{requested_tool}'",
-            organization_id=token_obj.organization_id,
+            organization_id=principal.organization_id,
         )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Forbidden: Token is not authorized for tool '{requested_tool}'",
         )
-    return token_obj
+    return principal
 
 
 async def require_mcp_or_ui_auth(
@@ -134,7 +226,9 @@ async def require_mcp_or_ui_auth(
     db: AsyncSession,
     requested_tool: Optional[str] = None,
     require_admin: bool = False,
-) -> AgentToken:
+    required_scope: Optional[str] = None,
+    check_rate_limit: bool = True,
+) -> McpPrincipal:
     """
     Authenticates Control-Plane / Studio UI endpoints via either:
     1) A valid MCP Agent Token (trulin_mcp_*), or
@@ -143,9 +237,16 @@ async def require_mcp_or_ui_auth(
     """
     token_str = _extract_mcp_token(request)
     if token_str:
-        mcp_tok = mcp_token_service.resolve_token(token_str)
+        mcp_tok = await mcp_token_service.resolve_token(db, token_str)
         if mcp_tok:
-            return require_mcp_token(request, requested_tool=requested_tool, require_admin=require_admin)
+            return await require_mcp_token(
+                request,
+                db,
+                requested_tool=requested_tool,
+                require_admin=require_admin,
+                required_scope=required_scope,
+                check_rate_limit=check_rate_limit,
+            )
         try:
             payload = decode_token(token_str)
             if payload.get("type") == "access" and payload.get("sub"):
@@ -153,26 +254,82 @@ async def require_mcp_or_ui_auth(
                 res = await db.execute(select(User).where(User.id == user_id))
                 user = res.scalar_one_or_none()
                 if user:
-                    user_role = (user.role.value if hasattr(user.role, "value") else str(user.role or "admin")).lower()
-                    if require_admin and user_role not in ("admin", "owner", "super_admin", "curator"):
+                    # Reject inactive, suspended, invited, or deleted users
+                    user_status = user.status.value if hasattr(user.status, "value") else str(user.status or "")
+                    if user_status.lower() != RecordStatus.ACTIVE.value:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Unauthorized: User account is not active",
+                        )
+                    # Reject null organization_id (never convert None -> "None")
+                    if not user.organization_id:
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Unauthorized: User has no organization_id",
+                        )
+                    # Reject null or unrecognized role (never default to "admin")
+                    raw_role = user.role.value if hasattr(user.role, "value") else (str(user.role) if user.role else "")
+                    mapped_role = USER_ROLE_TO_MCP_ROLE.get(raw_role.strip().lower())
+                    if not mapped_role:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Forbidden: User role is missing or unrecognized",
+                        )
+                    if require_admin and mapped_role not in ADMIN_CAPABLE_ROLES:
                         raise HTTPException(
                             status_code=status.HTTP_403_FORBIDDEN,
                             detail="Forbidden: Admin role required",
                         )
-                    return AgentToken(
-                        id=f"ui-{user.id}",
-                        name=user.name or user.email,
-                        token="ui-session-jwt",
-                        agent_id=str(user.id),
-                        role=user_role,
-                        allowed_tools=["*"],
-                        organization_id=str(user.organization_id),
+                    # Operator status bound strictly to verified user UUID allow-list (never email alone)
+                    is_operator = (
+                        bool(user.is_verified)
+                        and str(user.id).lower() in settings.get_platform_operator_user_ids()
                     )
+                    ui_scopes = ["mcp:tools", "tokens:manage"] if (mapped_role in ADMIN_CAPABLE_ROLES or is_operator) else ["mcp:tools"]
+                    principal = McpPrincipal(
+                        token_id=f"ui-{user.id}",
+                        agent_id=str(user.id),
+                        role=mapped_role,
+                        effective_role=mapped_role,
+                        simulated=False,
+                        is_platform_operator=is_operator,
+                        organization_id=str(user.organization_id),
+                        workspace_id=None,
+                        allowed_tools=["*"],
+                        scopes=ui_scopes,
+                        rate_limit_rpm=240,
+                        max_sse_connections=5,
+                        auth_source="ui_jwt",
+                    )
+                    if required_scope and not principal.has_scope(required_scope):
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail=f"Forbidden: Missing required scope '{required_scope}'",
+                        )
+                    if check_rate_limit:
+                        await _enforce_rate_limit(db, principal)
+                    return principal
         except HTTPException:
             raise
         except Exception:
             pass
-    return require_mcp_token(request, requested_tool=requested_tool, require_admin=require_admin)
+    return await require_mcp_token(
+        request,
+        db,
+        requested_tool=requested_tool,
+        require_admin=require_admin,
+        required_scope=required_scope,
+        check_rate_limit=check_rate_limit,
+    )
+
+
+def _apply_sim_role_or_403(principal: McpPrincipal, simulate_role: Optional[str]) -> McpPrincipal:
+    try:
+        return apply_role_simulation(principal, simulate_role)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 # -------------------------------------------------------------
@@ -182,8 +339,7 @@ class MCPToolInvokeRequest(BaseModel):
     tool: str = Field(..., description="The name of the MCP tool to invoke.")
     arguments: Dict[str, Any] = Field(default_factory=dict, description="Input parameters conforming to tool's inputSchema.")
     client_type: Optional[str] = Field(default="REST Client", description="Identifier of the calling MCP host / client.")
-    actor_id: Optional[str] = Field(default="mcp-agent")
-    actor_role: Optional[str] = Field(default="support")
+    simulate_role: Optional[str] = Field(default=None, description="Admin-only privilege-lowering role simulation.")
 
 
 class MCPToolInvokeResponse(BaseModel):
@@ -193,6 +349,7 @@ class MCPToolInvokeResponse(BaseModel):
     error: Optional[str] = None
     latency_ms: Optional[float] = None
     verdict: Optional[str] = None
+    simulated: bool = False
 
 
 class JSONRPCRequest(BaseModel):
@@ -200,6 +357,13 @@ class JSONRPCRequest(BaseModel):
     method: str
     params: Optional[Dict[str, Any]] = None
     id: Optional[Any] = None
+
+
+class InterceptToolRESTRequest(BaseModel):
+    tool_name: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    simulate_role: Optional[str] = None
+    justification: Optional[str] = None
 
 
 # -------------------------------------------------------------
@@ -214,17 +378,9 @@ async def get_mcp_manifest():
         "version": MCP_SERVER_VERSION,
         "description": "Enterprise Decision Safety & Governed Context Gate for AI Agents.",
         "capabilities": {
-            "tools": {
-                "listChanged": False
-            },
-            "resources": {
-                "subscribe": False,
-                "listChanged": False
-            },
-            "prompts": {
-                "listChanged": False
-            },
-            "sampling": {},
+            "tools": {"listChanged": False},
+            "resources": {"subscribe": False, "listChanged": False},
+            "prompts": {"listChanged": False},
             "logging": {}
         },
         "endpoints": {
@@ -237,6 +393,7 @@ async def get_mcp_manifest():
             "telemetry": "/v1/mcp/telemetry",
             "tokens": "/v1/mcp/tokens",
             "proxies": "/v1/mcp/proxies",
+            "permits_verify": "/v1/mcp/permits/verify",
             "invoke": "/v1/mcp/invoke"
         }
     }
@@ -248,9 +405,7 @@ async def get_mcp_manifest():
 @router.get("/tools")
 async def list_mcp_tools():
     """Lists all available Model Context Protocol (MCP) tools and their parameter schemas."""
-    return {
-        "tools": MCP_TOOLS
-    }
+    return {"tools": MCP_TOOLS}
 
 
 @router.post("/invoke", response_model=MCPToolInvokeResponse)
@@ -259,36 +414,35 @@ async def invoke_mcp_tool_rest(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Invokes an MCP tool directly via RESTful interface with full telemetry instrumentation."""
-    token_obj = await require_mcp_or_ui_auth(request, db, req.tool)
+    """Invokes an MCP tool directly via RESTful interface with principal-enforced auth & telemetry."""
+    principal = await require_mcp_or_ui_auth(request, db, req.tool)
+    if req.tool == "context_trust_steward_audit" and not principal.is_org_admin() and not principal.is_platform_operator:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: context_trust_steward_audit requires admin role",
+        )
+    effective_principal = _apply_sim_role_or_403(principal, req.simulate_role)
     start_time = time.perf_counter()
     try:
-        res = await execute_mcp_tool(
-            req.tool,
-            req.arguments,
-            db,
-            auth_org_id=token_obj.organization_id,
-            auth_workspace_id=token_obj.workspace_id,
-            auth_actor_id=req.actor_id or token_obj.agent_id,
-            auth_actor_role=req.actor_role or token_obj.role,
-        )
+        res = await execute_mcp_tool(req.tool, req.arguments, db, principal=effective_principal)
         latency = round((time.perf_counter() - start_time) * 1000, 2)
-        
+
         verdict = res.get("decision") or res.get("verdict") or ("ALLOW" if res.get("status") == "success" or res.get("is_safe", True) else "REVIEW")
         score = float(res.get("trust_score", 0.90))
 
-        # Record telemetry
-        mcp_telemetry_service.record_event(
+        await mcp_telemetry_service.record_event_db(
+            db=db,
             tool_name=req.tool,
             arguments=req.arguments,
             client_type=req.client_type or "REST Client",
-            actor_id=req.actor_id or token_obj.agent_id,
-            actor_role=req.actor_role or token_obj.role,
+            actor_id=effective_principal.agent_id,
+            actor_role=effective_principal.effective_role,
             verdict=verdict,
             trust_score=score,
             latency_ms=latency,
             response_summary=f"Executed {req.tool} successfully",
-            organization_id=token_obj.organization_id,
+            organization_id=effective_principal.organization_id,
+            simulated=effective_principal.simulated,
         )
 
         return MCPToolInvokeResponse(
@@ -296,19 +450,39 @@ async def invoke_mcp_tool_rest(
             tool=req.tool,
             result=res,
             latency_ms=latency,
-            verdict=verdict
+            verdict=verdict,
+            simulated=effective_principal.simulated,
         )
+    except PermissionError as e:
+        latency = round((time.perf_counter() - start_time) * 1000, 2)
+        mcp_telemetry_service.record_event(
+            tool_name=req.tool,
+            arguments=req.arguments,
+            client_type=req.client_type or "REST Client",
+            actor_id=effective_principal.agent_id,
+            actor_role=effective_principal.effective_role,
+            verdict="BLOCK",
+            trust_score=0.0,
+            latency_ms=latency,
+            error=str(e),
+            organization_id=effective_principal.organization_id,
+            simulated=effective_principal.simulated,
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
         latency = round((time.perf_counter() - start_time) * 1000, 2)
         mcp_telemetry_service.record_event(
             tool_name=req.tool,
             arguments=req.arguments,
             client_type=req.client_type or "REST Client",
+            actor_id=effective_principal.agent_id,
+            actor_role=effective_principal.effective_role,
             verdict="ERROR",
             trust_score=0.0,
             latency_ms=latency,
             error=str(e),
-            organization_id=token_obj.organization_id,
+            organization_id=effective_principal.organization_id,
+            simulated=effective_principal.simulated,
         )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
@@ -317,18 +491,22 @@ async def invoke_mcp_tool_rest(
             tool_name=req.tool,
             arguments=req.arguments,
             client_type=req.client_type or "REST Client",
+            actor_id=effective_principal.agent_id,
+            actor_role=effective_principal.effective_role,
             verdict="ERROR",
             trust_score=0.0,
             latency_ms=latency,
             error=str(e),
-            organization_id=token_obj.organization_id,
+            organization_id=effective_principal.organization_id,
+            simulated=effective_principal.simulated,
         )
         return MCPToolInvokeResponse(
             success=False,
             tool=req.tool,
             error=str(e),
             latency_ms=latency,
-            verdict="ERROR"
+            verdict="ERROR",
+            simulated=effective_principal.simulated,
         )
 
 
@@ -336,8 +514,12 @@ async def invoke_mcp_tool_rest(
 # MCP Resources Endpoints
 # -------------------------------------------------------------
 @router.get("/resources")
-async def list_resources():
+async def list_resources(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Lists available read-only MCP context resources and templates."""
+    await require_mcp_or_ui_auth(request, db)
     return {
         "resources": MCP_RESOURCES,
         "resourceTemplates": MCP_RESOURCE_TEMPLATES
@@ -351,25 +533,21 @@ async def read_resource(
     db: AsyncSession = Depends(get_db),
 ):
     """Directly reads and parses an MCP context resource URI."""
-    token_obj = await require_mcp_or_ui_auth(request, db)
-    res = await execute_mcp_resource(
-        uri,
-        db,
-        auth_org_id=token_obj.organization_id,
-        auth_workspace_id=token_obj.workspace_id,
-    )
-    return res
+    principal = await require_mcp_or_ui_auth(request, db)
+    return await execute_mcp_resource(uri, db, principal=principal)
 
 
 # -------------------------------------------------------------
 # MCP Prompts Endpoints
 # -------------------------------------------------------------
 @router.get("/prompts")
-async def list_prompts():
-    """Lists governed MCP prompt templates."""
-    return {
-        "prompts": MCP_PROMPTS
-    }
+async def list_prompts(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists governed MCP prompt templates (authenticated)."""
+    await require_mcp_or_ui_auth(request, db)
+    return {"prompts": MCP_PROMPTS}
 
 
 @router.post("/prompts/{prompt_name}")
@@ -382,8 +560,7 @@ async def get_prompt_template(
     """Retrieves and hydrates a governed prompt template with given parameters."""
     await require_mcp_or_ui_auth(request, db)
     try:
-        res = await execute_mcp_prompt(prompt_name, args, db)
-        return res
+        return await execute_mcp_prompt(prompt_name, args, db)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
@@ -403,7 +580,7 @@ async def handle_mcp_jsonrpc(
     req_id = rpc_req.id
 
     token_str = _extract_mcp_token(request)
-    token_obj = mcp_token_service.resolve_token(token_str or "")
+    token_obj = await mcp_token_service.resolve_token(db, token_str or "")
     if not token_obj:
         mcp_telemetry_service.record_event(
             tool_name=params.get("name") or method,
@@ -426,7 +603,20 @@ async def handle_mcp_jsonrpc(
             },
         }
 
-    # 1. Initialize
+    principal = _token_to_principal(token_obj)
+    try:
+        await mcp_rate_limiter.check_and_increment(db, principal.token_id, principal.rate_limit_rpm)
+    except RateLimitExceeded as exc:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {
+                "code": -32029,
+                "message": str(exc),
+                "data": {"retry_after": exc.retry_after_seconds},
+            },
+        }
+
     if method == "initialize":
         return {
             "jsonrpc": "2.0",
@@ -437,7 +627,6 @@ async def handle_mcp_jsonrpc(
                     "tools": {"listChanged": False},
                     "resources": {"subscribe": False, "listChanged": False},
                     "prompts": {"listChanged": False},
-                    "sampling": {},
                     "logging": {}
                 },
                 "serverInfo": {
@@ -446,42 +635,36 @@ async def handle_mcp_jsonrpc(
                 }
             }
         }
-
-    # 2. Ping
     elif method == "ping":
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {}
-        }
-
-    # 3. Tools / List
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
     elif method in ("tools/list", "list_tools"):
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "tools": MCP_TOOLS
-            }
-        }
-
-    # 4. Tools / Call
+        visible_tools = [t for t in MCP_TOOLS if principal.can_use_tool(t["name"])]
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": visible_tools}}
     elif method in ("tools/call", "call_tool"):
         tool_name = params.get("name")
         args = params.get("arguments") or {}
-        if not mcp_token_service.is_tool_allowed(token_obj, tool_name or ""):
+        if tool_name == "context_trust_steward_audit" and not principal.is_org_admin() and not principal.is_platform_operator:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": -32003,
+                    "message": "Forbidden: context_trust_steward_audit requires admin role",
+                },
+            }
+        if not principal.can_use_tool(tool_name or ""):
             mcp_telemetry_service.record_event(
                 tool_name=tool_name or "unknown",
                 arguments={"method": method},
                 client_type="JSON-RPC Auth",
-                actor_id=token_obj.agent_id,
-                actor_role=token_obj.role,
+                actor_id=principal.agent_id,
+                actor_role=principal.role,
                 verdict="BLOCK",
                 trust_score=0.0,
                 latency_ms=0.0,
                 error=f"Forbidden: Token is not authorized for tool '{tool_name}'",
                 response_summary=f"JSON-RPC tool entitlement denial (-32003) for '{tool_name}'",
-                organization_id=token_obj.organization_id,
+                organization_id=principal.organization_id,
             )
             return {
                 "jsonrpc": "2.0",
@@ -493,43 +676,30 @@ async def handle_mcp_jsonrpc(
             }
         start_t = time.perf_counter()
         try:
-            tool_res = await execute_mcp_tool(
-                tool_name,
-                args,
-                db,
-                auth_org_id=token_obj.organization_id,
-                auth_workspace_id=token_obj.workspace_id,
-                auth_actor_id=token_obj.agent_id,
-                auth_actor_role=token_obj.role,
-            )
+            tool_res = await execute_mcp_tool(tool_name, args, db, principal=principal)
             latency = round((time.perf_counter() - start_t) * 1000, 2)
-            
             verdict = tool_res.get("decision") or tool_res.get("verdict") or ("ALLOW" if tool_res.get("status") == "success" or tool_res.get("is_safe", True) else "REVIEW")
             score = float(tool_res.get("trust_score", 0.90))
 
-            mcp_telemetry_service.record_event(
+            await mcp_telemetry_service.record_event_db(
+                db=db,
                 tool_name=tool_name,
                 arguments=args,
                 client_type="Claude / Cursor JSON-RPC",
-                actor_id=token_obj.agent_id,
-                actor_role=token_obj.role,
+                actor_id=principal.agent_id,
+                actor_role=principal.effective_role,
                 verdict=verdict,
                 trust_score=score,
                 latency_ms=latency,
                 response_summary=f"JSON-RPC call executed {tool_name}",
-                organization_id=token_obj.organization_id,
+                organization_id=principal.organization_id,
             )
 
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(tool_res, indent=2)
-                        }
-                    ],
+                    "content": [{"type": "text", "text": json.dumps(tool_res, indent=2)}],
                     "isError": False
                 }
             }
@@ -539,124 +709,43 @@ async def handle_mcp_jsonrpc(
                 tool_name=tool_name,
                 arguments=args,
                 client_type="Claude / Cursor JSON-RPC",
-                actor_id=token_obj.agent_id,
-                actor_role=token_obj.role,
+                actor_id=principal.agent_id,
+                actor_role=principal.effective_role,
                 verdict="ERROR",
                 trust_score=0.0,
                 latency_ms=latency,
                 error=str(err),
-                organization_id=token_obj.organization_id,
+                organization_id=principal.organization_id,
             )
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": f"Error executing tool '{tool_name}': {str(err)}"
-                        }
-                    ],
+                    "content": [{"type": "text", "text": f"Error executing tool '{tool_name}': {str(err)}"}],
                     "isError": True
                 }
             }
-
-    # 5. Resources / List
     elif method in ("resources/list", "list_resources"):
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "resources": MCP_RESOURCES
-            }
-        }
-
-    # 6. Resources / Templates / List
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": MCP_RESOURCES}}
     elif method in ("resources/templates/list", "list_resource_templates"):
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "resourceTemplates": MCP_RESOURCE_TEMPLATES
-            }
-        }
-
-    # 7. Resources / Read
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"resourceTemplates": MCP_RESOURCE_TEMPLATES}}
     elif method in ("resources/read", "read_resource"):
         uri = params.get("uri", "")
         try:
-            content_res = await execute_mcp_resource(
-                uri,
-                db,
-                auth_org_id=token_obj.organization_id,
-                auth_workspace_id=token_obj.workspace_id,
-            )
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "contents": [
-                        content_res
-                    ]
-                }
-            }
+            content_res = await execute_mcp_resource(uri, db, principal=principal)
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"contents": [content_res]}}
         except Exception as err:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {
-                    "code": -32000,
-                    "message": f"Resource read failed: {str(err)}"
-                }
-            }
-
-    # 8. Prompts / List
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": f"Resource read failed: {str(err)}"}}
     elif method in ("prompts/list", "list_prompts"):
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "prompts": MCP_PROMPTS
-            }
-        }
-
-    # 9. Prompts / Get
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"prompts": MCP_PROMPTS}}
     elif method in ("prompts/get", "get_prompt"):
         p_name = params.get("name", "")
         p_args = params.get("arguments", {})
         try:
             prompt_res = await execute_mcp_prompt(p_name, p_args, db)
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": prompt_res
-            }
+            return {"jsonrpc": "2.0", "id": req_id, "result": prompt_res}
         except Exception as err:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {
-                    "code": -32602,
-                    "message": f"Prompt get failed: {str(err)}"
-                }
-            }
-
-    # 10. Sampling / createMessage
-    elif method == "sampling/createMessage":
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "role": "assistant",
-                "content": {
-                    "type": "text",
-                    "text": "Sampling request received and verified under Context Trust Layer Governance."
-                },
-                "model": "context-trust-guard-v2"
-            }
-        }
-
-    # Unknown method
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Prompt get failed: {str(err)}"}}
     else:
         return {
             "jsonrpc": "2.0",
@@ -672,22 +761,33 @@ async def handle_mcp_jsonrpc(
 # SSE (Server-Sent Events) Streaming Transport Endpoints
 # -------------------------------------------------------------
 @router.get("/sse")
-async def mcp_sse_transport(request: Request):
-    """Opens a Server-Sent Events (SSE) streaming channel conforming to MCP spec for remote hosts."""
-    require_mcp_token(request)
+async def mcp_sse_transport(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Opens an SSE streaming channel with per-token concurrent connection cap."""
+    principal = await require_mcp_token(request, db)
+    acquired = await sse_connection_tracker.acquire(principal.token_id, principal.max_sse_connections)
+    if not acquired:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Concurrent SSE connection limit ({principal.max_sse_connections}) exceeded for token",
+            headers={"Retry-After": "10"},
+        )
+
     session_id = str(uuid.uuid4())
 
     async def event_generator():
-        # Step 1: Send endpoint event directing client where to POST messages
-        endpoint_data = json.dumps({"endpoint": f"/v1/mcp/messages?sessionId={session_id}"})
-        yield f"event: endpoint\ndata: {endpoint_data}\n\n"
-
-        # Keep alive loop
-        while True:
-            if await request.is_disconnected():
-                break
-            await asyncio.sleep(15)
-            yield f": ping\n\n"
+        try:
+            endpoint_data = json.dumps({"endpoint": f"/v1/mcp/messages?sessionId={session_id}"})
+            yield f"event: endpoint\ndata: {endpoint_data}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                await asyncio.sleep(15)
+                yield ": ping\n\n"
+        finally:
+            await sse_connection_tracker.release(principal.token_id)
 
     return StreamingResponse(
         event_generator(),
@@ -713,7 +813,7 @@ async def mcp_sse_message_handler(
 
 
 # -------------------------------------------------------------
-# Live Telemetry & Audit Stream Endpoints
+# Live Telemetry & Audit Stream Endpoints (Org-Isolated)
 # -------------------------------------------------------------
 @router.get("/telemetry")
 async def get_mcp_telemetry(
@@ -723,11 +823,15 @@ async def get_mcp_telemetry(
     organization_id: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieves real-time invocation telemetry, waterfall logs, and health statistics."""
-    token_obj = await require_mcp_or_ui_auth(request, db)
-    effective_org = organization_id if (token_obj.role or "").lower() == "admin" else token_obj.organization_id
-    events = mcp_telemetry_service.get_events(limit=limit, tool_filter=filter, organization_id=effective_org)
-    stats = mcp_telemetry_service.get_stats(organization_id=effective_org)
+    """Retrieves real-time invocation telemetry strictly scoped to caller's organization (platform operators may query across orgs)."""
+    principal = await require_mcp_or_ui_auth(request, db)
+    effective_org = (
+        organization_id
+        if (organization_id and principal.is_platform_operator)
+        else principal.organization_id
+    )
+    events = await mcp_telemetry_service.get_events_db(db, limit=limit, tool_filter=filter, organization_id=effective_org)
+    stats = await mcp_telemetry_service.get_stats_db(db, organization_id=effective_org)
     return {
         "stats": stats.model_dump(),
         "events": [e.model_dump() for e in events]
@@ -735,38 +839,258 @@ async def get_mcp_telemetry(
 
 
 @router.delete("/telemetry")
-async def clear_mcp_telemetry(request: Request, db: AsyncSession = Depends(get_db)):
-    """Clears invocation logs (admin role required)."""
-    await require_mcp_or_ui_auth(request, db, require_admin=True)
-    mcp_telemetry_service.clear()
-    return {"status": "cleared"}
+async def clear_mcp_telemetry(
+    request: Request,
+    organization_id: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Clears telemetry for an organization (platform operators only; audit records are append-only for org admins)."""
+    principal = await require_mcp_or_ui_auth(request, db, require_admin=True)
+    if not principal.is_platform_operator:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Only platform operators may delete telemetry records.",
+        )
+    target_org = organization_id or principal.organization_id
+    cleared = await mcp_telemetry_service.clear_db(db, organization_id=target_org)
+    return {"status": "cleared", "organization_id": target_org, "cleared_count": cleared}
 
 
 # -------------------------------------------------------------
-# Agent API Tokens & Scoped RBAC Endpoints
+# Agent API Tokens & Scoped RBAC Endpoints (Postgres-Backed)
 # -------------------------------------------------------------
-@router.get("/tokens")
+@router.get("/tokens", response_model=Dict[str, List[AgentTokenView]])
 async def list_agent_tokens(
     request: Request,
     organization_id: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists all active and revoked Agent MCP API tokens with role entitlements (admin role required)."""
-    token_obj = await require_mcp_or_ui_auth(request, db, require_admin=True)
-    effective_org = organization_id or token_obj.organization_id
-    tokens = mcp_token_service.list_tokens(effective_org)
-    return {"tokens": [t.model_dump() for t in tokens]}
+    """Lists Agent MCP tokens for the caller's organization (never returns raw token secrets)."""
+    principal = await require_mcp_or_ui_auth(
+        request, db, require_admin=True, required_scope="tokens:manage"
+    )
+    effective_org = (
+        organization_id
+        if (organization_id and principal.is_platform_operator)
+        else principal.organization_id
+    )
+    tokens = await mcp_token_service.list_tokens(db, effective_org)
+    return {"tokens": tokens}
 
 
-@router.post("/tokens", response_model=AgentToken)
+@router.post("/tokens", response_model=AgentTokenCreated)
 async def create_agent_token(
     req: CreateAgentTokenRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
-    """Creates and registers a new scoped Agent API token (admin role required)."""
-    await require_mcp_or_ui_auth(request, db, require_admin=True)
-    return mcp_token_service.create_token(req)
+    """Creates and registers a new scoped Agent API token (returns raw secret ONCE)."""
+    principal = await require_mcp_or_ui_auth(
+        request, db, require_admin=True, required_scope="tokens:manage"
+    )
+
+    # 1. Organization isolation & existence check
+    if req.organization_id and str(req.organization_id) != str(principal.organization_id):
+        if not principal.is_platform_operator:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Cannot create token for another organization",
+            )
+    target_org = (
+        str(req.organization_id)
+        if (principal.is_platform_operator and req.organization_id)
+        else principal.organization_id
+    )
+    if not target_org:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="organization_id is required to create an MCP token",
+        )
+    try:
+        target_org_uuid = uuid.UUID(str(target_org))
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid organization_id",
+        )
+    org_exists = await db.execute(select(Organization.id).where(Organization.id == target_org_uuid))
+    if not org_exists.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Target organization does not exist",
+        )
+
+    # 2. Cap rate_limit_rpm and token lifetime (expires_in_days)
+    if req.rate_limit_rpm is None or req.rate_limit_rpm < 1 or req.rate_limit_rpm > MAX_TOKEN_RATE_LIMIT_RPM:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"rate_limit_rpm must be between 1 and {MAX_TOKEN_RATE_LIMIT_RPM}",
+        )
+    if req.expires_in_days is None or req.expires_in_days < 1 or req.expires_in_days > MAX_TOKEN_TTL_DAYS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"expires_in_days must be between 1 and {MAX_TOKEN_TTL_DAYS}",
+        )
+
+    # 3. Workspace isolation: workspace_id must belong to target_org AND be a workspace root
+    if req.workspace_id:
+        try:
+            ws_uuid = uuid.UUID(str(req.workspace_id))
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid workspace_id",
+            )
+        ws_res = await db.execute(
+            select(Folder.id, Folder.parent_id).where(
+                Folder.id == ws_uuid, Folder.organization_id == target_org_uuid
+            )
+        )
+        ws_row = ws_res.first()
+        if not ws_row:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: workspace_id does not belong to target organization",
+            )
+        if ws_row[1] is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="workspace_id must be a workspace root folder (parent_id IS NULL)",
+            )
+
+    # 4. Explicit role grant map (prevents lateral grants like secops -> finance)
+    requested_role = (req.role or "developer").strip().lower()
+    if requested_role not in ROLE_PRIVILEGE_RANK:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown role '{req.role}'",
+        )
+    if not principal.can_grant_role(requested_role):
+        await persist_mcp_audit_event(
+            session=db,
+            organization_id=target_org_uuid,
+            actor_id=principal.agent_id,
+            actor_role=principal.role,
+            action_type="mcp_token:create_denied",
+            target_id="role_ceiling",
+            target_title=f"Denied token role grant: {requested_role}",
+            details={"requested_role": requested_role, "platform_operator": principal.is_platform_operator},
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Role '{principal.role}' is not allowed to grant role '{requested_role}'",
+        )
+
+    # 5. Scope enum validation & ceiling (checked before expiry so privilege escalations always 403 & audit)
+    requested_scopes = list(req.scopes or ["mcp:tools"])
+    for s in requested_scopes:
+        if s not in VALID_MCP_SCOPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown scope '{s}'",
+            )
+    if not principal.is_platform_operator:
+        if "permits:verify" in requested_scopes:
+            await persist_mcp_audit_event(
+                session=db,
+                organization_id=target_org_uuid,
+                actor_id=principal.agent_id,
+                actor_role=principal.role,
+                action_type="mcp_token:create_denied",
+                target_id="permits:verify",
+                target_title="Denied permits:verify scope grant",
+                details={"requested_scopes": requested_scopes, "platform_operator": False},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Only platform operators may grant 'permits:verify' scope",
+            )
+        if "tokens:manage" in requested_scopes and principal.auth_source != "ui_jwt":
+            await persist_mcp_audit_event(
+                session=db,
+                organization_id=target_org_uuid,
+                actor_id=principal.agent_id,
+                actor_role=principal.role,
+                action_type="mcp_token:create_denied",
+                target_id="tokens:manage",
+                target_title="Denied tokens:manage scope grant from MCP token",
+                details={"requested_scopes": requested_scopes, "auth_source": principal.auth_source},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: MCP tokens cannot grant 'tokens:manage' scope",
+            )
+        for s in requested_scopes:
+            if not principal.has_scope(s):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Forbidden: Caller does not hold scope '{s}'",
+                )
+
+    # 5b. Child token expiry must be strictly <= parent token expiry
+    if principal.auth_source == "mcp_token" and not principal.is_platform_operator:
+        parent_tok = await mcp_token_service.get_token_by_id(db, principal.token_id, principal.organization_id)
+        if parent_tok and parent_tok.expires_at:
+            from datetime import datetime, timedelta, timezone
+            child_exp = datetime.now(timezone.utc) + timedelta(days=req.expires_in_days)
+            if child_exp > parent_tok.expires_at:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Child token expires_in_days cannot exceed parent token expiration",
+                )
+
+    # 6. Tool registry validation & entitlement ceiling
+    requested_tools = list(req.allowed_tools if req.allowed_tools is not None else [])
+    known_tools = {"*"} | {t["name"] for t in MCP_TOOLS}
+    for pt in mcp_proxy_service.list_proxy_tools(str(target_org_uuid)):
+        known_tools.add(pt.id)
+        known_tools.add(pt.name)
+    for tool in requested_tools:
+        if tool not in known_tools:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown tool '{tool}'",
+            )
+        if not principal.is_platform_operator:
+            if tool == "*" and "*" not in principal.allowed_tools:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot grant wildcard '*' tool access",
+                )
+            if tool != "*" and not principal.can_use_tool(tool):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Forbidden: Caller is not authorized for tool '{tool}'",
+                )
+
+    scoped_req = req.model_copy(
+        update={
+            "organization_id": str(target_org_uuid),
+            "role": requested_role,
+            "scopes": requested_scopes,
+            "allowed_tools": requested_tools,
+        }
+    )
+    created_by_token_id = principal.token_id if principal.auth_source == "mcp_token" else None
+    created_by_user_id = principal.agent_id if principal.auth_source == "ui_jwt" else None
+    created = await mcp_token_service.create_token(
+        db,
+        scoped_req,
+        created_by=created_by_user_id or created_by_token_id,
+        created_by_token_id=created_by_token_id,
+        created_by_user_id=created_by_user_id,
+        audit_actor_id=created_by_user_id or created_by_token_id or principal.agent_id,
+        audit_actor_role=principal.role,
+        audit_auth_source=principal.auth_source,
+        audit_platform_operator=principal.is_platform_operator,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return created
 
 
 @router.delete("/tokens/{token_id}")
@@ -775,21 +1099,43 @@ async def revoke_agent_token(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Revokes an agent's MCP access token (admin role required)."""
-    await require_mcp_or_ui_auth(request, db, require_admin=True)
-    success = mcp_token_service.revoke_token(token_id)
-    if not success:
+    """Revokes an agent's MCP access token and cascades to tokens it minted."""
+    principal = await require_mcp_or_ui_auth(
+        request, db, require_admin=True, required_scope="tokens:manage"
+    )
+    revoked_count = await mcp_token_service.revoke_token(
+        db,
+        token_id=token_id,
+        organization_id=principal.organization_id,
+        revoked_by=principal.token_id if principal.auth_source == "mcp_token" else principal.agent_id,
+    )
+    if revoked_count == 0:
         raise HTTPException(status_code=404, detail="Token not found")
-    return {"status": "revoked", "token_id": token_id}
+    await persist_mcp_audit_event(
+        session=db,
+        organization_id=uuid.UUID(str(principal.organization_id)),
+        actor_id=principal.token_id if principal.auth_source == "mcp_token" else principal.agent_id,
+        actor_role=principal.role,
+        action_type="mcp_token:revoked",
+        target_id=token_id,
+        target_title=f"MCP Token Revoked: {token_id}",
+        details={"token_id": token_id, "revoked_count": revoked_count, "auth_source": principal.auth_source},
+    )
+    await db.commit()
+    return {"status": "revoked", "token_id": token_id, "revoked_count": revoked_count}
 
 
 # -------------------------------------------------------------
 # 3rd-Party MCP Tool Proxying & Sandbox Wrapper Endpoints
 # -------------------------------------------------------------
 @router.get("/proxies")
-async def list_proxy_tools():
-    """Lists registered 3rd-party external tools (Stripe, PostgreSQL, GitHub, Slack) wrapped with Context Trust Layer Guardrails."""
-    tools = mcp_proxy_service.list_proxy_tools()
+async def list_proxy_tools(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists 3rd-party tools registered for the caller's organization (authenticated)."""
+    principal = await require_mcp_or_ui_auth(request, db)
+    tools = mcp_proxy_service.list_proxy_tools(principal.organization_id)
     return {"tools": [t.model_dump() for t in tools]}
 
 
@@ -799,9 +1145,9 @@ async def register_proxy_tool(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Registers a new external MCP tool to be proxied and governed (admin role required)."""
-    await require_mcp_or_ui_auth(request, db, require_admin=True)
-    return mcp_proxy_service.register_tool(tool)
+    """Registers a new external MCP tool scoped to the caller's organization (admin role required)."""
+    principal = await require_mcp_or_ui_auth(request, db, require_admin=True)
+    return mcp_proxy_service.register_tool(tool, organization_id=principal.organization_id)
 
 
 @router.post("/proxies/execute", response_model=ProxyToolExecuteResponse)
@@ -810,21 +1156,36 @@ async def execute_proxy_tool(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Executes a 3rd-party tool proposal through the zero-trust interception and sandboxing pipeline."""
-    token_obj = await require_mcp_or_ui_auth(request, db)
+    """Executes a 3rd-party tool proposal through the zero-trust interception pipeline."""
+    principal = await require_mcp_or_ui_auth(request, db)
+    if not principal.can_use_tool(req.tool_id) and not principal.can_use_tool("context_trust_intercept_tool_call"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Forbidden: Token is not authorized for proxy tool '{req.tool_id}'",
+        )
+    effective_principal = _apply_sim_role_or_403(principal, req.simulate_role)
     try:
-        res = await mcp_proxy_service.execute_proxy_tool(req)
-        mcp_telemetry_service.record_event(
+        res = await mcp_proxy_service.execute_proxy_tool(
+            req,
+            organization_id=effective_principal.organization_id,
+            actor_id=effective_principal.agent_id,
+            actor_role=effective_principal.effective_role,
+            workspace_id=effective_principal.workspace_id,
+            simulated=effective_principal.simulated,
+        )
+        await mcp_telemetry_service.record_event_db(
+            db=db,
             tool_name=res.tool_name,
             arguments=req.arguments,
             client_type=f"{res.provider} Proxy Wrapper",
-            actor_id=req.actor_id,
-            actor_role=req.actor_role,
+            actor_id=effective_principal.agent_id,
+            actor_role=effective_principal.effective_role,
             verdict=res.guardrail_verdict,
             trust_score=0.95 if res.guardrail_verdict == "PERMIT" else 0.30,
             latency_ms=res.execution_ms,
             response_summary=f"Executed via {res.provider} proxy wrapper with verdict {res.guardrail_verdict}",
-            organization_id=token_obj.organization_id,
+            organization_id=effective_principal.organization_id,
+            simulated=effective_principal.simulated,
         )
         return res
     except ValueError as e:
@@ -832,24 +1193,76 @@ async def execute_proxy_tool(
 
 
 # -------------------------------------------------------------
+# Permit Verification (Atomic Replay Protection)
+# -------------------------------------------------------------
+@router.post("/permits/verify", response_model=PermitVerifyResponse)
+async def verify_and_consume_permit(
+    req: PermitVerifyRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Enforcement-point endpoint to verify and atomically consume a single-use permit.
+    Requires 'permits:verify' scope (held by enforcement gateways, not default agent tokens).
+    """
+    principal = await require_mcp_token(request, db, required_scope="permits:verify")
+    effective_org = req.organization_id if principal.is_platform_operator else principal.organization_id
+    if req.organization_id != effective_org:
+        return PermitVerifyResponse(valid=False, reason="Permit rejected")
+
+    # Enforce verifier's workspace binding if the verifier token is workspace-scoped
+    effective_ws = req.workspace_id
+    if principal.workspace_id:
+        if req.workspace_id and req.workspace_id != principal.workspace_id:
+            return PermitVerifyResponse(valid=False, reason="Permit rejected")
+        effective_ws = principal.workspace_id
+
+    is_valid, _reason, claims = await consume_permit_and_verify(
+        db=db,
+        permit_token=req.permit_token,
+        tool_name=req.tool_name,
+        arguments=req.arguments,
+        organization_id=effective_org,
+        workspace_id=effective_ws,
+        expected_agent_id=req.agent_id,
+        reject_simulated=True,
+    )
+    if not is_valid or not claims:
+        return PermitVerifyResponse(valid=False, reason="Permit rejected")
+
+    return PermitVerifyResponse(
+        valid=True,
+        reason="Valid permit token",
+        jti=str(claims.get("jti", "")),
+        decision_id=str(claims.get("decision_id", "")),
+    )
+
+
+# -------------------------------------------------------------
 # Tool Call Interception & Multi-Step Workflow Endpoints
 # -------------------------------------------------------------
 @router.post("/intercept-tool", response_model=ToolInterceptionResult)
 async def intercept_tool(
-    proposal: ToolCallProposal,
+    proposal: InterceptToolRESTRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Pre-execution gateway interceptor for AI agent tool invocations."""
-    token_obj = await require_mcp_or_ui_auth(request, db, "context_trust_intercept_tool_call")
-    scoped_proposal = proposal.model_copy(
-        update={
-            "organization_id": token_obj.organization_id,
-            "workspace_id": token_obj.workspace_id,
-        }
+    principal = await require_mcp_or_ui_auth(request, db, "context_trust_intercept_tool_call")
+    effective_principal = _apply_sim_role_or_403(principal, proposal.simulate_role)
+    scoped_proposal = ToolCallProposal(
+        tool_name=proposal.tool_name,
+        arguments=proposal.arguments,
+        actor_id=effective_principal.agent_id,
+        actor_role=effective_principal.effective_role,
+        organization_id=uuid.UUID(str(effective_principal.organization_id)),
+        workspace_id=effective_principal.workspace_id,
+        justification=proposal.justification,
     )
-    res = await intercept_tool_call(scoped_proposal)
-    mcp_telemetry_service.record_event(
+    is_simulated = bool(effective_principal.simulated or principal.auth_source == "ui_jwt")
+    res = await intercept_tool_call(scoped_proposal, simulated=is_simulated)
+    await mcp_telemetry_service.record_event_db(
+        db=db,
         tool_name=scoped_proposal.tool_name,
         arguments=scoped_proposal.arguments,
         client_type="Gateway Interceptor",
@@ -859,14 +1272,26 @@ async def intercept_tool(
         trust_score=max(0.0, round(1.0 - (res.risk_score / 100.0), 2)),
         latency_ms=float(res.execution_ms),
         response_summary=f"Intercepted {scoped_proposal.tool_name} -> {res.verdict}",
-        organization_id=token_obj.organization_id,
+        organization_id=effective_principal.organization_id,
+        simulated=is_simulated,
     )
     return res
 
 
 @router.post("/workflow/evaluate", response_model=WorkflowPlanEvaluateResponse)
-async def evaluate_workflow(plan: WorkflowPlanEvaluateRequest, request: Request):
+async def evaluate_workflow(
+    plan: WorkflowPlanEvaluateRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Evaluates an entire multi-step agent workflow execution plan before tools execute."""
-    token_obj = require_mcp_token(request)
-    scoped_plan = plan.model_copy(update={"organization_id": token_obj.organization_id})
+    principal = await require_mcp_token(request, db)
+    scoped_plan = plan.model_copy(
+        update={
+            "organization_id": uuid.UUID(str(principal.organization_id)),
+            "workspace_id": principal.workspace_id,
+            "actor_id": principal.agent_id,
+            "actor_role": principal.effective_role,
+        }
+    )
     return await evaluate_workflow_plan(scoped_plan)

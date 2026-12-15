@@ -673,7 +673,7 @@ export default function DocumentReader({
   }, [sidebarWidth]);
 
   return (
-    <div className="trulin-doc-reader">
+    <div className="trulin-doc-reader" data-testid="document-preview">
       {/* Top Document Viewer Header (shown in Document Workspace view) */}
       {showHeader && (
         <div className="trulin-dv-header">
@@ -1267,6 +1267,7 @@ export default function DocumentReader({
                 <div ref={exportRef} style={{ position: 'relative' }}>
                   <button
                     type="button"
+                    data-testid="document-export-trigger"
                     className="trulin-dv-export-trigger"
                     aria-expanded={exportOpen}
                     onClick={() => setExportOpen((o) => !o)}

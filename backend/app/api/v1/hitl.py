@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_optional_current_user
+from app.api.deps import get_current_user
 from app.db.database import get_db
 from app.db.models.hitl_escalation import HitlEscalation
 from app.db.models.user import User
@@ -101,7 +101,7 @@ async def get_hitl_summary(
 async def resolve_escalation(
     escalation_id: uuid.UUID,
     payload: HitlResolveRequest,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Auditor adjudication endpoint to approve (with override) or reject an escalated agent action."""
@@ -126,6 +126,11 @@ async def resolve_escalation(
         res = await db.execute(stmt)
         record = res.scalar_one_or_none()
         if record:
+            if getattr(record, "organization_id", None) and record.organization_id != current_user.organization_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot resolve an escalation belonging to another organization.",
+                )
             record.status = resolved_status
             record.resolution_decision = decision_clean
             record.resolution_notes = payload.notes

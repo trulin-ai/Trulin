@@ -688,6 +688,66 @@ def test_genai_prohibition_predicate_aliases_route_through_validation(raw_pred, 
     )
     assert bad_res.polarity_consistency is False
     assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes
+
+
+@pytest.mark.parametrize(
+    "text,expected_intent",
+    [
+        ("Hi", "greeting"),
+        ("Thanks!", "thanks"),
+        ("Goodbye", "goodbye"),
+        ("Who are you?", "identity"),
+        ("What can you do?", "capability"),
+        ("Got it", "acknowledgment"),
+    ],
+)
+def test_conversational_responder_handles_small_talk_without_retrieval(text, expected_intent):
+    from app.services.conversational_responder import ConversationalResponder
+
+    reply = ConversationalResponder.match(text)
+    assert reply is not None
+    assert reply.intent_type == expected_intent
+    assert reply.message
+
+
+def test_conversational_responder_does_not_intercept_policy_questions():
+    from app.services.conversational_responder import ConversationalResponder
+
+    assert ConversationalResponder.match("Can Google use customer data to train AI?") is None
+    assert ConversationalResponder.match("What is the exact annual fee for Workspace?") is None
+
+
+def test_policy_answer_contract_populates_copilot_ux_fields_and_feedback_reason():
+    from app.services.feedback_telemetry_service import FeedbackSubmitRequest
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    cits = [
+        {
+            "claim_id": "c_ai",
+            "claim_text": "Google will not use Customer Data to train generative AI models without prior permission.",
+            "evidence": "Google will not use Customer Data to train generative AI models without prior permission.",
+            "source_title": "Google Workspace – Specific Terms",
+            "predicate": "will_not_use_customer_data_for_ai_training_without_permission",
+            "trust_score": 0.96,
+            "is_canonical": True,
+        }
+    ]
+    contract = PolicyAnswerSynthesizer.synthesize_structured(
+        query="Can Google use our customer data to train its generative AI models?",
+        citations=cits,
+    )
+    assert contract.direct_answer == contract.bottom_line_answer
+    assert contract.answer_status == contract.status
+    assert contract.confidence is not None
+    assert len(contract.suggested_follow_ups) >= 1
+
+    fb = FeedbackSubmitRequest(
+        message_id="m1",
+        session_id="s1",
+        rating="thumbs_down",
+        reason_code="missing_citation",
+    )
+    assert fb.reason_code == "missing_citation"
     assert bad_res.all_gates_passed is False
 
 
@@ -721,6 +781,66 @@ def test_excludes_indemnification_obligation_passes_with_negated_evidence_and_bl
     )
     assert bad_res.polarity_consistency is False
     assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes
+
+
+@pytest.mark.parametrize(
+    "text,expected_intent",
+    [
+        ("Hi", "greeting"),
+        ("Thanks!", "thanks"),
+        ("Goodbye", "goodbye"),
+        ("Who are you?", "identity"),
+        ("What can you do?", "capability"),
+        ("Got it", "acknowledgment"),
+    ],
+)
+def test_conversational_responder_handles_small_talk_without_retrieval(text, expected_intent):
+    from app.services.conversational_responder import ConversationalResponder
+
+    reply = ConversationalResponder.match(text)
+    assert reply is not None
+    assert reply.intent_type == expected_intent
+    assert reply.message
+
+
+def test_conversational_responder_does_not_intercept_policy_questions():
+    from app.services.conversational_responder import ConversationalResponder
+
+    assert ConversationalResponder.match("Can Google use customer data to train AI?") is None
+    assert ConversationalResponder.match("What is the exact annual fee for Workspace?") is None
+
+
+def test_policy_answer_contract_populates_copilot_ux_fields_and_feedback_reason():
+    from app.services.feedback_telemetry_service import FeedbackSubmitRequest
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    cits = [
+        {
+            "claim_id": "c_ai",
+            "claim_text": "Google will not use Customer Data to train generative AI models without prior permission.",
+            "evidence": "Google will not use Customer Data to train generative AI models without prior permission.",
+            "source_title": "Google Workspace – Specific Terms",
+            "predicate": "will_not_use_customer_data_for_ai_training_without_permission",
+            "trust_score": 0.96,
+            "is_canonical": True,
+        }
+    ]
+    contract = PolicyAnswerSynthesizer.synthesize_structured(
+        query="Can Google use our customer data to train its generative AI models?",
+        citations=cits,
+    )
+    assert contract.direct_answer == contract.bottom_line_answer
+    assert contract.answer_status == contract.status
+    assert contract.confidence is not None
+    assert len(contract.suggested_follow_ups) >= 1
+
+    fb = FeedbackSubmitRequest(
+        message_id="m1",
+        session_id="s1",
+        rating="thumbs_down",
+        reason_code="missing_citation",
+    )
+    assert fb.reason_code == "missing_citation"
 
 
 def test_maps_condition_preservation_and_termination_for_convenience():
@@ -895,6 +1015,16 @@ def test_priority_b_predicates_settlement_gate_and_controlled_remediation():
         "requires_30_day_change_notice",
         "issues_billing_refunds_as_service_credits",
         "requires_payment_by_due_date",
+        "will_not_use_customer_data_for_ai_training_without_permission",
+        "prohibits_clinical_or_medical_ai_use",
+        "prohibits_exceeding_ai_service_limits",
+        "prohibits_reverse_engineering_generated_output",
+        "may_suspend_or_terminate_for_policy_violation",
+        "may_not_support_emergency_calls_via_one_way_dialing",
+        "requires_alternative_emergency_calling_access",
+        "requires_15_day_non_renewal_notice",
+        "terminates_access_on_non_renewal",
+        "requires_legal_notice_to_designated_address",
     ],
 )
 def test_selective_batch_canonical_predicates_registered(pred):
@@ -934,3 +1064,63 @@ def test_google_voice_limitation_predicates_enforce_negative_polarity():
     )
     assert bad_res.polarity_consistency is False
     assert GateFailureCode.ERR_POLARITY_INVERSION.value in bad_res.reason_codes
+
+
+@pytest.mark.parametrize(
+    "text,expected_intent",
+    [
+        ("Hi", "greeting"),
+        ("Thanks!", "thanks"),
+        ("Goodbye", "goodbye"),
+        ("Who are you?", "identity"),
+        ("What can you do?", "capability"),
+        ("Got it", "acknowledgment"),
+    ],
+)
+def test_conversational_responder_handles_small_talk_without_retrieval(text, expected_intent):
+    from app.services.conversational_responder import ConversationalResponder
+
+    reply = ConversationalResponder.match(text)
+    assert reply is not None
+    assert reply.intent_type == expected_intent
+    assert reply.message
+
+
+def test_conversational_responder_does_not_intercept_policy_questions():
+    from app.services.conversational_responder import ConversationalResponder
+
+    assert ConversationalResponder.match("Can Google use customer data to train AI?") is None
+    assert ConversationalResponder.match("What is the exact annual fee for Workspace?") is None
+
+
+def test_policy_answer_contract_populates_copilot_ux_fields_and_feedback_reason():
+    from app.services.feedback_telemetry_service import FeedbackSubmitRequest
+    from app.services.policy_answer_synthesizer import PolicyAnswerSynthesizer
+
+    cits = [
+        {
+            "claim_id": "c_ai",
+            "claim_text": "Google will not use Customer Data to train generative AI models without prior permission.",
+            "evidence": "Google will not use Customer Data to train generative AI models without prior permission.",
+            "source_title": "Google Workspace – Specific Terms",
+            "predicate": "will_not_use_customer_data_for_ai_training_without_permission",
+            "trust_score": 0.96,
+            "is_canonical": True,
+        }
+    ]
+    contract = PolicyAnswerSynthesizer.synthesize_structured(
+        query="Can Google use our customer data to train its generative AI models?",
+        citations=cits,
+    )
+    assert contract.direct_answer == contract.bottom_line_answer
+    assert contract.answer_status == contract.status
+    assert contract.confidence is not None
+    assert len(contract.suggested_follow_ups) >= 1
+
+    fb = FeedbackSubmitRequest(
+        message_id="m1",
+        session_id="s1",
+        rating="thumbs_down",
+        reason_code="missing_citation",
+    )
+    assert fb.reason_code == "missing_citation"

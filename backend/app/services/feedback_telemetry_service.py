@@ -85,6 +85,7 @@ class FeedbackSubmitRequest(BaseModel):
     message_id: str
     session_id: str
     rating: str = Field(description="'thumbs_up', 'thumbs_down', or 'disputed'")
+    reason_code: str | None = Field(default=None, description="wrong_answer|missing_citation|wrong_source|too_vague|wrong_policy_area|unsafe_action")
     failure_stage: FailureTaxonomyStage | None = None
     notes: str | None = None
     suggested_correction: str | None = None

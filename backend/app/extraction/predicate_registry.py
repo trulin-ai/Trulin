@@ -242,6 +242,18 @@ class CanonicalPredicate(str, Enum):
     ISSUES_BILLING_REFUNDS_AS_SERVICE_CREDITS = "issues_billing_refunds_as_service_credits"
     REQUIRES_PAYMENT_BY_DUE_DATE = "requires_payment_by_due_date"
 
+    # Cycle 5: Workspace GenAI, Google Meet Emergency, and GCP Lifecycle/Notice Predicates
+    WILL_NOT_USE_CUSTOMER_DATA_FOR_AI_TRAINING_WITHOUT_PERMISSION = "will_not_use_customer_data_for_ai_training_without_permission"
+    PROHIBITS_CLINICAL_OR_MEDICAL_AI_USE = "prohibits_clinical_or_medical_ai_use"
+    PROHIBITS_EXCEEDING_AI_SERVICE_LIMITS = "prohibits_exceeding_ai_service_limits"
+    PROHIBITS_REVERSE_ENGINEERING_GENERATED_OUTPUT = "prohibits_reverse_engineering_generated_output"
+    MAY_SUSPEND_OR_TERMINATE_FOR_POLICY_VIOLATION = "may_suspend_or_terminate_for_policy_violation"
+    MAY_NOT_SUPPORT_EMERGENCY_CALLS_VIA_ONE_WAY_DIALING = "may_not_support_emergency_calls_via_one_way_dialing"
+    REQUIRES_ALTERNATIVE_EMERGENCY_CALLING_ACCESS = "requires_alternative_emergency_calling_access"
+    REQUIRES_15_DAY_NON_RENEWAL_NOTICE = "requires_15_day_non_renewal_notice"
+    TERMINATES_ACCESS_ON_NON_RENEWAL = "terminates_access_on_non_renewal"
+    REQUIRES_LEGAL_NOTICE_TO_DESIGNATED_ADDRESS = "requires_legal_notice_to_designated_address"
+
 
 class PredicateRegistry:
     """

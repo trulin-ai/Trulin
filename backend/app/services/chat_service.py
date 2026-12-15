@@ -218,7 +218,54 @@ class ChatService:
 
         mode = "action_evaluation" if is_action_eval else "document_qa"
 
-        # 4. Input understanding & conversational query normalization
+        # 4. Pre-retrieval Conversational Responder (greetings, thanks, goodbye, identity, capabilities, ack)
+        from app.services.conversational_responder import ConversationalResponder
+        conv_reply = ConversationalResponder.match(content)
+        if conv_reply is not None:
+            assistant_meta = {
+                "mode": "conversational",
+                "answer_status": "CONVERSATIONAL",
+                "contract_status": "CONVERSATIONAL",
+                "decision": "CONVERSATIONAL",
+                "confidence": 1.0,
+                "citations": [],
+                "warnings": [],
+                "has_conflicts": False,
+                "conflicts": [],
+                "total_evaluated_claims": 0,
+                "structured_answer": {
+                    "schema_version": "2",
+                    "status": "CONVERSATIONAL",
+                    "verification_status": "CONVERSATIONAL",
+                    "direct_answer": conv_reply.message,
+                    "bottom_line_answer": conv_reply.message,
+                    "explanation": None,
+                    "input_type": conv_reply.intent_type,
+                    "detected_topics": [],
+                    "suggested_questions": conv_reply.suggested_follow_ups,
+                    "suggested_follow_ups": conv_reply.suggested_follow_ups,
+                    "verified_claims_used": [],
+                    "conditions": [],
+                    "exceptions": [],
+                    "consequences": [],
+                },
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+            }
+            assistant_msg = await self.repo.add_message(
+                session_id=session_id,
+                role="assistant",
+                content=conv_reply.message,
+                metadata_json=assistant_meta,
+            )
+            await self.session.commit()
+            return {
+                "session_id": str(session_id),
+                "session_title": session_obj.title if session_obj else "New Conversation",
+                "user_message": user_msg.to_dict(),
+                "assistant_message": assistant_msg.to_dict(),
+            }
+
+        # 4b. Input understanding & conversational query normalization
         from app.services.input_understanding import InputUnderstandingService
         input_analysis = InputUnderstandingService.analyze(content, history=recent_history)
 
@@ -438,13 +485,32 @@ class ChatService:
             else:
                 answer_status = "PARTIAL"
 
+            plain_reason = eval_res.reasons[0] if eval_res.reasons else "Evaluated against authorized enterprise policies."
+            req_conds = [
+                r for r in eval_res.reasons
+                if any(k in r.lower() for k in ("missing", "not authorized", "insufficient", "approval", "required", "blocked", "role", "condition", "unless", "if "))
+            ]
+            evidence_rules = [
+                {
+                    "source_index": c["source_index"],
+                    "source_title": c["source_title"],
+                    "section": c.get("section"),
+                    "claim_text": c["claim_text"],
+                    "trust_score": c["trust_score"],
+                }
+                for c in citations[:5]
+            ]
             action_eval_data = {
                 "verdict": decision,
-                "reason": eval_res.reasons[0] if eval_res.reasons else "Evaluated against enterprise baseline policies.",
+                "reason": plain_reason,
+                "plain_language_reason": plain_reason,
                 "matched_claims": [c.claim for c in decision_contexts],
-                "missing_requirements": [r for r in eval_res.reasons if any(k in r.lower() for k in ["missing", "not authorized", "insufficient", "approval", "required", "blocked", "role"])],
+                "evidence_backed_rules": evidence_rules,
+                "required_conditions": req_conds,
+                "missing_requirements": req_conds,
                 "audit_id": audit_id,
                 "suggested_action": eval_res.suggested_action,
+                "suggested_next_action": eval_res.suggested_action,
                 "risk_level": risk_level,
             }
 

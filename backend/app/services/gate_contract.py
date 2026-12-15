@@ -173,6 +173,11 @@ class SharedGovernanceGateEngine:
         "may_not_support_emergency_alerts",
         "may_not_support_text_to_emergency_services",
         "will_not_use_customer_data_for_ai_training",
+        "will_not_use_customer_data_for_ai_training_without_permission",
+        "prohibits_clinical_or_medical_ai_use",
+        "prohibits_exceeding_ai_service_limits",
+        "prohibits_reverse_engineering_generated_output",
+        "may_not_support_emergency_calls_via_one_way_dialing",
     }
 
     OBLIGATION_PREDICATES = {

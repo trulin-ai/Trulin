@@ -5,28 +5,24 @@ import {
   Copy, Check, ChevronDown, ChevronRight, BookOpen, Layers, Shield,
   ExternalLink, ShieldAlert, ArrowUpRight, Mic, ArrowUp, FileText, X,
   PanelLeftClose, PanelLeftOpen, Pencil, Share2, Scale, Info, Hash,
-  UploadCloud, GitCompare, HelpCircle, Pin, PinOff, ClipboardCheck
+  UploadCloud, GitCompare, HelpCircle, Pin, PinOff, ClipboardCheck,
+  ThumbsUp, ThumbsDown
 } from 'lucide-react';
 
 const PROCESS_STEPS = [
   {
-    action: "Searching indexed policy claims & vector embeddings",
+    action: "Searching authorized sources...",
     tag: "Retrieval",
     icon: "🔍"
   },
   {
-    action: "Evaluating freshness decay & temporal validity",
-    tag: "Decay Engine",
-    icon: "⏳"
-  },
-  {
-    action: "Auditing cross-source contradictions & policy disputes",
-    tag: "Zero-Trust Gate",
+    action: "Verifying citations...",
+    tag: "Verification",
     icon: "🛡️"
   },
   {
-    action: "Evaluating governance thresholds & synthesizing answer",
-    tag: "Context Gate",
+    action: "Preparing answer...",
+    tag: "Synthesis",
     icon: "🎯"
   }
 ];
@@ -1507,6 +1503,7 @@ function EvidenceSourceCard({
   return (
     <div
       id={`citation-${msgId}-${sourceIndex}`}
+      data-testid="citation-source-card"
       style={{
         background: '#FFFFFF',
         border: isHighlighted ? '2px solid #2563EB' : '1px solid #E2E8F0',
@@ -1563,8 +1560,10 @@ function EvidenceSourceCard({
       </div>
 
       {/* Verbatim Quote */}
-      <div style={{
-        borderLeft: '3px solid #3B82F6',
+      <div
+        data-testid="evidence-span"
+        style={{
+          borderLeft: '3px solid #3B82F6',
         background: '#F8FAFC',
         padding: '8px 12px',
         borderRadius: '0 6px 6px 0',
@@ -1698,6 +1697,8 @@ export default function AgentChatPlayground({
   const [activeCitationHighlight, setActiveCitationHighlight] = useState({});
   const [messageDepth, setMessageDepth] = useState({});
   const [copiedMsgId, setCopiedMsgId] = useState(null);
+  const [feedbackByMsgId, setFeedbackByMsgId] = useState({});
+  const [feedbackPickerMsgId, setFeedbackPickerMsgId] = useState(null);
   const [whyThisAnswerModalData, setWhyThisAnswerModalData] = useState(null);
   const [pilotReviewModalData, setPilotReviewModalData] = useState(null);
   const [pilotReviewsByMsgId, setPilotReviewsByMsgId] = useState({});
@@ -2657,6 +2658,7 @@ export default function AgentChatPlayground({
 
                   {/* Top Textarea */}
                   <textarea
+                    data-testid="chat-input"
                     className="copilot-textarea"
                     rows={2}
                     value={inputPrompt}
@@ -2690,6 +2692,7 @@ export default function AgentChatPlayground({
 
                       <button
                         type="button"
+                        data-testid="chat-send"
                         className="copilot-send-btn"
                         disabled={(!inputPrompt.trim() && !attachedFile) || isSending}
                         onClick={() => handleSendMessage()}
@@ -2781,6 +2784,7 @@ export default function AgentChatPlayground({
                     </div>
                   ) : (
                     <div
+                      data-testid="assistant-message"
                       style={{
                         width: '100%',
                         maxWidth: '100%',
@@ -2806,10 +2810,48 @@ export default function AgentChatPlayground({
 
                       {(() => {
                         const structured = meta.structured_answer || null;
+                        const isConversational = meta.mode === 'conversational' || meta.answer_status === 'CONVERSATIONAL';
                         const isActionEvaluation = meta.mode === 'action_evaluation' || meta.answer_status === 'EVALUATED' || !!meta.action_evaluation;
                         const isConflict = meta.answer_status === 'DISPUTED' || meta.has_conflicts || !!structured?.conflict_analysis?.is_conflicted;
                         const isClarificationNeeded = structured?.status === 'CLARIFICATION_NEEDED' || meta.answer_status === 'CLARIFICATION_NEEDED';
                         const isNoVerifiedRule = !isClarificationNeeded && meta.answer_status === 'NO_VERIFIED_RULE';
+
+                        // -----------------------------------------------------------
+                        // STATE 0: CONVERSATIONAL (Greetings, Small Talk, Identity)
+                        // -----------------------------------------------------------
+                        if (isConversational) {
+                          const convFollowUps = structured?.suggested_follow_ups || structured?.suggested_questions || [];
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                              <div style={{ fontSize: '0.96rem', lineHeight: 1.6, color: '#1C1917', fontWeight: 450 }}>
+                                {structured?.direct_answer || msg.content}
+                              </div>
+                              {convFollowUps.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                  {convFollowUps.map((fq, fIdx) => (
+                                    <button
+                                      key={fIdx}
+                                      type="button"
+                                      onClick={() => setInputPrompt(fq)}
+                                      style={{
+                                        fontSize: '0.78rem',
+                                        color: '#0369A1',
+                                        background: '#F8FAFC',
+                                        border: '1px solid #BAE6FD',
+                                        borderRadius: '14px',
+                                        padding: '4px 10px',
+                                        cursor: 'pointer',
+                                        fontWeight: 500
+                                      }}
+                                    >
+                                      {fq}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
 
                         // -----------------------------------------------------------
                         // STATE 4: ADVISORY ACTION EVALUATION (Mode B Decision Brief)
@@ -3324,7 +3366,9 @@ export default function AgentChatPlayground({
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                               {/* Header Badge */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{
+                                <span
+                                  data-testid="answer-status-badge"
+                                  style={{
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '5px',
@@ -3342,8 +3386,10 @@ export default function AgentChatPlayground({
                               </div>
 
                               {/* Plain-Language Abstention */}
-                              <div style={{
-                                fontSize: '0.96rem',
+                              <div
+                                data-testid="abstention-message"
+                                style={{
+                                  fontSize: '0.96rem',
                                 lineHeight: 1.6,
                                 color: '#1C1917',
                                 fontWeight: 450
@@ -3532,8 +3578,10 @@ export default function AgentChatPlayground({
                             {/* Header: Status Badge on left, Adaptive Depth Controls [Brief | Standard | Detailed] on right */}
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '2px' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{
-                                  display: 'inline-flex',
+                                <span
+                                  data-testid="answer-status-badge"
+                                  style={{
+                                    display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '5px',
                                   fontSize: '0.72rem',
@@ -3987,6 +4035,111 @@ export default function AgentChatPlayground({
                               ⚡ {meta.latency_ms}ms
                             </span>
                           )}
+
+                          {/* Thumbs Up / Thumbs Down Feedback Loop */}
+                          {(() => {
+                            const fb = feedbackByMsgId[msg.id];
+                            const submitQuickFeedback = async (rating, reasonCode = null) => {
+                              try {
+                                await fetch(`/v1/chat/sessions/${activeSessionId}/messages/${msg.id}/feedback`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({
+                                    message_id: String(msg.id),
+                                    session_id: String(activeSessionId),
+                                    rating,
+                                    reason_code: reasonCode,
+                                  })
+                                });
+                                setFeedbackByMsgId(prev => ({ ...prev, [msg.id]: { rating, reasonCode } }));
+                                setFeedbackPickerMsgId(null);
+                                if (showToast) showToast(rating === 'thumbs_up' ? 'Feedback recorded: helpful' : 'Feedback recorded for review');
+                              } catch (e) {
+                                console.error('Feedback error', e);
+                              }
+                            };
+                            return (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', position: 'relative' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => submitQuickFeedback('thumbs_up')}
+                                  style={{
+                                    background: fb?.rating === 'thumbs_up' ? '#DCFCE7' : 'none',
+                                    border: fb?.rating === 'thumbs_up' ? '1px solid #86EFAC' : 'none',
+                                    borderRadius: '4px',
+                                    padding: '2px 5px',
+                                    cursor: 'pointer',
+                                    color: fb?.rating === 'thumbs_up' ? '#15803D' : '#78716C',
+                                    display: 'inline-flex',
+                                    alignItems: 'center'
+                                  }}
+                                  title="Helpful answer"
+                                >
+                                  <ThumbsUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setFeedbackPickerMsgId(feedbackPickerMsgId === msg.id ? null : msg.id)}
+                                  style={{
+                                    background: fb?.rating === 'thumbs_down' ? '#FEE2E2' : 'none',
+                                    border: fb?.rating === 'thumbs_down' ? '1px solid #FCA5A5' : 'none',
+                                    borderRadius: '4px',
+                                    padding: '2px 5px',
+                                    cursor: 'pointer',
+                                    color: fb?.rating === 'thumbs_down' ? '#B91C1C' : '#78716C',
+                                    display: 'inline-flex',
+                                    alignItems: 'center'
+                                  }}
+                                  title="Report issue with answer"
+                                >
+                                  <ThumbsDown size={12} />
+                                </button>
+                                {feedbackPickerMsgId === msg.id && (
+                                  <div style={{
+                                    position: 'absolute',
+                                    bottom: '24px',
+                                    left: 0,
+                                    zIndex: 30,
+                                    background: '#FFFFFF',
+                                    border: '1px solid #CBD5E1',
+                                    borderRadius: '8px',
+                                    padding: '6px',
+                                    boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
+                                    display: 'flex',
+                                    flexWrap: 'wrap',
+                                    gap: '4px',
+                                    width: '260px'
+                                  }}>
+                                    {[
+                                      ['wrong_answer', 'Wrong answer'],
+                                      ['missing_citation', 'Missing citation'],
+                                      ['wrong_source', 'Wrong source'],
+                                      ['too_vague', 'Too vague'],
+                                      ['wrong_policy_area', 'Wrong policy area'],
+                                      ['unsafe_action', 'Unsafe action'],
+                                    ].map(([code, label]) => (
+                                      <button
+                                        key={code}
+                                        type="button"
+                                        onClick={() => submitQuickFeedback('thumbs_down', code)}
+                                        style={{
+                                          fontSize: '0.70rem',
+                                          padding: '3px 7px',
+                                          borderRadius: '4px',
+                                          border: '1px solid #E2E8F0',
+                                          background: '#F8FAFC',
+                                          color: '#334155',
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        {label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {/* Pilot Review Modal Trigger */}
@@ -4098,6 +4251,7 @@ export default function AgentChatPlayground({
                     e.target.style.height = 'auto';
                     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
                   }}
+                  data-testid="chat-input"
                   onKeyDown={e => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
@@ -4139,6 +4293,7 @@ export default function AgentChatPlayground({
 
                   <button
                     type="button"
+                    data-testid="chat-send"
                     onClick={() => {
                       if (!isSending) handleSendMessage();
                     }}

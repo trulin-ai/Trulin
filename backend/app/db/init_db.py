@@ -273,6 +273,75 @@ async def init_db_schema():
         "CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_batch ON ingestion_jobs(batch_id);",
         "CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_org_hash ON ingestion_jobs(organization_id, content_hash);",
         "CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_status ON ingestion_jobs(status);",
+        """
+        CREATE TABLE IF NOT EXISTS mcp_agent_tokens (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            name VARCHAR(255) NOT NULL,
+            token_hash VARCHAR(64) NOT NULL UNIQUE,
+            token_prefix VARCHAR(40) NOT NULL,
+            agent_id VARCHAR(255) NOT NULL,
+            role VARCHAR(50) NOT NULL DEFAULT 'developer',
+            is_platform_operator BOOLEAN NOT NULL DEFAULT FALSE,
+            allowed_tools JSONB NOT NULL DEFAULT '[]'::jsonb,
+            scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
+            rate_limit_rpm INTEGER NOT NULL DEFAULT 60,
+            max_sse_connections INTEGER NOT NULL DEFAULT 3,
+            organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            workspace_id UUID REFERENCES folders(id) ON DELETE SET NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'active',
+            expires_at TIMESTAMPTZ,
+            last_used_at TIMESTAMPTZ,
+            created_by UUID,
+            revoked_by UUID,
+            revoked_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_mcp_agent_tokens_org ON mcp_agent_tokens(organization_id);",
+        "ALTER TABLE mcp_agent_tokens ADD COLUMN IF NOT EXISTS created_by_token_id UUID;",
+        "ALTER TABLE mcp_agent_tokens ADD COLUMN IF NOT EXISTS created_by_user_id UUID;",
+        "CREATE INDEX IF NOT EXISTS idx_mcp_agent_tokens_created_by_tok ON mcp_agent_tokens(created_by_token_id);",
+        """
+        CREATE TABLE IF NOT EXISTS mcp_consumed_permits (
+            jti VARCHAR(64) PRIMARY KEY,
+            organization_id UUID NOT NULL,
+            tool_name VARCHAR(255) NOT NULL,
+            consumed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            expires_at TIMESTAMPTZ NOT NULL
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_mcp_consumed_permits_org ON mcp_consumed_permits(organization_id);",
+        "CREATE INDEX IF NOT EXISTS idx_mcp_consumed_permits_exp ON mcp_consumed_permits(expires_at);",
+        """
+        CREATE TABLE IF NOT EXISTS mcp_rate_limit_windows (
+            token_id VARCHAR(128) NOT NULL,
+            window_start TIMESTAMPTZ NOT NULL,
+            count INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (token_id, window_start)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_mcp_rate_limit_window_start ON mcp_rate_limit_windows(window_start);",
+        """
+        CREATE TABLE IF NOT EXISTS mcp_telemetry_events (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            organization_id UUID,
+            tool_name VARCHAR(255) NOT NULL,
+            client_type VARCHAR(120) NOT NULL DEFAULT 'REST Client',
+            actor_id VARCHAR(255) NOT NULL DEFAULT 'mcp-agent',
+            actor_role VARCHAR(64) NOT NULL DEFAULT 'support',
+            simulated BOOLEAN NOT NULL DEFAULT FALSE,
+            args_hash VARCHAR(64),
+            verdict VARCHAR(64) NOT NULL DEFAULT 'ALLOW',
+            trust_score DOUBLE PRECISION NOT NULL DEFAULT 0.90,
+            latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+            error TEXT,
+            response_summary TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_mcp_telemetry_org ON mcp_telemetry_events(organization_id);",
+        "CREATE INDEX IF NOT EXISTS idx_mcp_telemetry_tool ON mcp_telemetry_events(tool_name);",
+        "CREATE INDEX IF NOT EXISTS idx_mcp_telemetry_created_at ON mcp_telemetry_events(created_at);",
     ]
 
     async with engine.begin() as conn:

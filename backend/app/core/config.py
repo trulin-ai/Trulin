@@ -1,17 +1,49 @@
 from pathlib import Path
+import json
+import uuid
+from typing import Dict, Tuple
 
-from pydantic import model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DEV_ENV_ALLOWLIST = frozenset({"development", "local", "test"})
+DEV_PERMIT_KEYRING_KID = "dev-v1"
+DEV_PERMIT_KEYRING_SECRET = "trulin-dev-permit-hmac-secret-v1"
 
 
 class Settings(BaseSettings):
     app_name: str = "Context Trust Layer"
-    app_env: str = "development"
+    app_env: str
     secret_key: str = "context-trust-master-encryption-secret-key-32b"
     credential_encryption_key: str | None = None
+
+    # MCP Permit Keyring (supports JSON {"v1": "..."} or "v1:secret1,v2:secret2", plus single-key fallback)
+    mcp_permit_keys: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MCP_PERMIT_KEYS", "TRULIN_MCP_PERMIT_KEYS"),
+    )
+    mcp_permit_active_kid: str = Field(
+        default="v1",
+        validation_alias=AliasChoices("MCP_PERMIT_ACTIVE_KID", "TRULIN_MCP_PERMIT_ACTIVE_KID"),
+    )
+    mcp_permit_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("TRULIN_MCP_PERMIT_SECRET", "MCP_PERMIT_SECRET"),
+    )
+    platform_operator_emails: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("PLATFORM_OPERATOR_EMAILS", "TRULIN_PLATFORM_OPERATOR_EMAILS"),
+    )
+    platform_operator_user_ids: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("PLATFORM_OPERATOR_USER_IDS", "TRULIN_PLATFORM_OPERATOR_USER_IDS"),
+    )
+    cors_origins: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CORS_ORIGINS", "TRULIN_CORS_ORIGINS"),
+    )
 
     postgres_server: str = "127.0.0.1"
     postgres_user: str = "context_user"
@@ -103,7 +135,92 @@ class Settings(BaseSettings):
         if self.database_url and "sslmode=" in self.database_url:
             self.database_url = self.database_url.replace("sslmode=", "ssl=")
 
+        # Validate permit keyring and platform operator UUIDs on startup
+        self.get_permit_keyring()
+        self.get_platform_operator_user_ids()
+
         return self
+
+    def is_dev_env(self) -> bool:
+        return (self.app_env or "").strip().lower() in DEV_ENV_ALLOWLIST
+
+    def get_platform_operator_emails(self) -> frozenset[str]:
+        if not self.platform_operator_emails:
+            return frozenset()
+        return frozenset(
+            e.strip().lower() for e in self.platform_operator_emails.split(",") if e.strip()
+        )
+
+    def get_platform_operator_user_ids(self) -> frozenset[str]:
+        if not self.platform_operator_user_ids:
+            return frozenset()
+        result = set()
+        for raw in self.platform_operator_user_ids.split(","):
+            val = raw.strip()
+            if not val:
+                continue
+            try:
+                parsed = uuid.UUID(val)
+            except ValueError as exc:
+                raise ValueError(f"Invalid UUID in PLATFORM_OPERATOR_USER_IDS: '{val}'") from exc
+            result.add(str(parsed).lower())
+        return frozenset(result)
+
+    def get_cors_origins(self) -> list[str]:
+        if self.cors_origins and self.cors_origins.strip():
+            return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        if self.is_dev_env():
+            return ["http://localhost:4000", "http://127.0.0.1:4000", "http://localhost:5173", "http://127.0.0.1:5173"]
+        return []
+
+    def get_permit_keyring(self) -> Tuple[str, Dict[str, str]]:
+        """
+        Returns (active_kid, {kid: secret}) for MCP permit signing & verification.
+        Outside explicit dev environments (development, local, test), refuses to start
+        if no permit signing key is configured.
+        """
+        keyring: Dict[str, str] = {}
+        raw_keys = (self.mcp_permit_keys or "").strip()
+        if raw_keys:
+            if raw_keys.startswith("{"):
+                parsed = json.loads(raw_keys)
+                if not isinstance(parsed, dict):
+                    raise ValueError("MCP_PERMIT_KEYS JSON must be an object mapping kid -> secret")
+                keyring = {str(k).strip(): str(v).strip() for k, v in parsed.items() if str(k).strip() and str(v).strip()}
+            else:
+                for pair in raw_keys.split(","):
+                    if ":" in pair:
+                        k, v = pair.split(":", 1)
+                        if k.strip() and v.strip():
+                            keyring[k.strip()] = v.strip()
+
+        if not keyring and self.mcp_permit_secret and self.mcp_permit_secret.strip():
+            active_kid = (self.mcp_permit_active_kid or "v1").strip()
+            keyring[active_kid] = self.mcp_permit_secret.strip()
+
+        if not keyring:
+            if self.is_dev_env():
+                return DEV_PERMIT_KEYRING_KID, {DEV_PERMIT_KEYRING_KID: DEV_PERMIT_KEYRING_SECRET}
+            raise RuntimeError(
+                "MCP permit signing key must be configured outside dev environments "
+                "(set TRULIN_MCP_PERMIT_SECRET or MCP_PERMIT_KEYS)."
+            )
+
+        if not self.is_dev_env():
+            for kid, secret in keyring.items():
+                if secret == DEV_PERMIT_KEYRING_SECRET:
+                    raise RuntimeError(
+                        f"Permit signing key '{kid}' cannot use the dev fallback secret outside dev environments."
+                    )
+                if len(secret) < 32:
+                    raise RuntimeError(
+                        f"Permit signing key '{kid}' must be at least 32 characters outside dev environments."
+                    )
+
+        active_kid = (self.mcp_permit_active_kid or "").strip()
+        if active_kid not in keyring:
+            active_kid = next(iter(keyring.keys()))
+        return active_kid, keyring
 
     model_config = SettingsConfigDict(
         env_file=(PROJECT_ROOT / ".env", Path(__file__).resolve().parents[2] / ".env", ".env"),

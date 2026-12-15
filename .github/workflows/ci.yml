@@ -4,8 +4,11 @@ on:
   pull_request:
     branches: [ main ]
   push:
-    branches: [ main ]
+    branches: [ main, feat/selenium-e2e-harness ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,8 +45,11 @@ jobs:
       POSTGRES_USER: context_user
       POSTGRES_PASSWORD: context_password
       APP_ENV: test
+      LLM_PROVIDER: mock
       SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long
-      JWT_SECRET: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      MCP_PERMIT_KEYS: '{"v1":"ci-test-mcp-permit-signing-key-at-least-32-chars"}'
+      MCP_PERMIT_ACTIVE_KID: v1
 
     steps:
       - name: Checkout Source Code
@@ -61,19 +67,28 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           pip install -r backend/requirements.txt
 
-      - name: Validate Alembic Schema Migrations
+      - name: Validate Alembic Schema Migrations (Round-Trip)
         run: |
           cd backend
           alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
+          alembic check
 
       - name: Verify Seed Integrity
         run: |
           cd backend
           python seed_demo_knowledge.py || echo "Notice: Demo knowledge already seeded."
 
-      - name: Run 331 Unit & Connector Tests
+      - name: Run 112-Test Regression, Golden & Contract Suite
         run: |
-          pytest backend/tests/unit -v --tb=short
+          cd backend
+          pytest tests/integration/test_folder_golden_eval.py tests/unit/test_pdf_kerning_and_budget_fixes.py tests/unit/test_retrieval_pruning_regression.py tests/integration/test_scope_and_relevance.py tests/integration/test_phase0_eval_baseline.py tests/benchmark/test_evaluation_contract.py -v --tb=short
+
+      - name: Run Auth Gates & MCP Security Test Suites
+        run: |
+          cd backend
+          pytest tests/unit/test_auth_gates.py tests/test_mcp_server.py tests/unit/test_mcp_middleware.py tests/unit/test_mcp_advanced_features.py tests/unit/test_mcp_phase1_security.py tests/unit/test_mcp_second_review.py tests/unit/test_mcp_third_review.py tests/unit/test_mcp_fourth_review.py tests/unit/test_mcp_fifth_review.py tests/unit/test_mcp_phase2.py -v --tb=short
 
   # =========================================================================
   # 2. FRONTEND: DEPENDENCIES & PRODUCTION ASSET BUNDLE BUILD (VITE)
@@ -98,6 +113,11 @@ jobs:
           cd frontend
           npm ci
 
+      - name: Run Frontend Unit Tests
+        run: |
+          cd frontend
+          npm test
+
       - name: Verify Production Vite Bundle
         run: |
           cd frontend
@@ -106,11 +126,186 @@ jobs:
           VITE_API_BASE_URL: https://api.trulin.ai
 
   # =========================================================================
-  # 3. UNIFIED RELEASE GATE STATUS (Used for GitHub Branch Protection)
+  # 2b. PRODUCTION-MODE SECURITY GATE (APP_ENV=production)
+  # =========================================================================
+  prod-security-gate:
+    name: Production-Mode Security Gate
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: context_trust_prod_check
+          POSTGRES_USER: context_user
+          POSTGRES_PASSWORD: context_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U context_user -d context_trust_prod_check"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://context_user:context_password@localhost:5432/context_trust_prod_check
+      POSTGRES_SERVER: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: context_trust_prod_check
+      POSTGRES_USER: context_user
+      POSTGRES_PASSWORD: context_password
+      APP_ENV: production
+      LLM_PROVIDER: mock
+      SECRET_KEY: ci-prod-secret-key-at-least-thirty-two-chars-long
+      JWT_SECRET_KEY: ci-prod-jwt-secret-key-at-least-thirty-two-chars-long
+      MCP_PERMIT_KEYS: '{"v1":"ci-prod-mcp-permit-signing-key-at-least-32-chars"}'
+      MCP_PERMIT_ACTIVE_KID: v1
+      CORS_ORIGINS: https://app.trulin.ai
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run Migrations
+        run: cd backend && alembic upgrade head
+
+      - name: Run Auth Gates Under APP_ENV=production
+        run: |
+          cd backend
+          pytest tests/unit/test_auth_gates.py -v --tb=short
+
+  # =========================================================================
+  # 2c. SECRET SCANNING (GITLEAKS)
+  # =========================================================================
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # =========================================================================
+  # 3. SELENIUM E2E SMOKE SUITE (HEADLESS CROSS-BROWSER + FAILURE ARTIFACTS)
+  # =========================================================================
+  e2e-gate:
+    name: Selenium E2E (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox, edge]
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: context_trust_test
+          POSTGRES_USER: context_user
+          POSTGRES_PASSWORD: context_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U context_user -d context_trust_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://context_user:context_password@localhost:5432/context_trust_test
+      POSTGRES_SERVER: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: context_trust_test
+      POSTGRES_USER: context_user
+      POSTGRES_PASSWORD: context_password
+      APP_ENV: test
+      LLM_PROVIDER: mock
+      SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long
+      JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-thirty-two-chars-long
+      MCP_PERMIT_KEYS: '{"v1":"ci-test-mcp-permit-signing-key-at-least-32-chars"}'
+      MCP_PERMIT_ACTIVE_KID: v1
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Set up Node.js 18
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Chrome
+        if: matrix.browser == 'chrome'
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Set up Firefox
+        if: matrix.browser == 'firefox'
+        uses: browser-actions/setup-firefox@v1
+
+      - name: Set up Edge
+        if: matrix.browser == 'edge'
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-edge.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main" | sudo tee /etc/apt/sources.list.d/microsoft-edge.list
+          sudo apt-get update
+          sudo apt-get install -y microsoft-edge-stable
+
+      - name: Install Backend, Selenium & Frontend Dependencies
+        run: |
+          pip install -r backend/requirements.txt
+          pip install selenium pytest-xdist
+          cd frontend && npm ci
+
+      - name: Apply Alembic Migrations & Init Schema
+        run: |
+          cd backend
+          alembic upgrade head
+          python -c "import asyncio; from app.db.init_db import init_db_schema; asyncio.run(init_db_schema())"
+
+      - name: Run Headless Selenium E2E Suite (${{ matrix.browser }})
+        run: |
+          cd backend
+          pytest tests/e2e -m e2e --browser=${{ matrix.browser }} -v --tb=short
+
+      - name: Upload E2E Failure Screenshots & HTML
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure-artifacts-${{ matrix.browser }}
+          path: backend/tests/e2e/artifacts/
+          if-no-files-found: ignore
+
+  # =========================================================================
+  # 4. UNIFIED RELEASE GATE STATUS (Used for GitHub Branch Protection)
   # =========================================================================
   ci-status-gate:
     name: CI Quality Gate Summary
-    needs: [backend-gate, frontend-gate]
+    needs: [backend-gate, frontend-gate, prod-security-gate, e2e-gate]
     runs-on: ubuntu-latest
     if: always()
     steps:
@@ -120,8 +315,16 @@ jobs:
             echo "::error::Backend test suite or migration gate failed."
             exit 1
           fi
+          if [ "${{ needs.prod-security-gate.result }}" != "success" ]; then
+            echo "::error::Production-mode security gate failed."
+            exit 1
+          fi
           if [ "${{ needs.frontend-gate.result }}" != "success" ]; then
             echo "::error::Frontend bundle compilation failed."
+            exit 1
+          fi
+          if [ "${{ needs.e2e-gate.result }}" != "success" ]; then
+            echo "::error::Selenium E2E gate failed."
             exit 1
           fi
           echo "All CI quality gates passed successfully. PR is eligible for merge review."

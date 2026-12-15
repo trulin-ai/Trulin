@@ -1025,7 +1025,109 @@ class PolicyAnswerSynthesizer:
         return None
 
     @classmethod
+    def _finalize_copilot_contract(
+        cls,
+        contract: PolicyAnswerContract,
+        query: str,
+        citations: List[dict[str, Any]],
+    ) -> PolicyAnswerContract:
+        """Populate user-friendly Copilot UX fields without altering grounding or abstention semantics."""
+        contract.direct_answer = contract.bottom_line_answer
+        contract.confidence = round(float(contract.grounding_score or 0.0), 2)
+        contract.answer_status = contract.status
+
+        # Concise explanation from explanation_blocks or human-action guidance
+        if not contract.explanation:
+            parts: List[str] = []
+            for blk in (contract.explanation_blocks or [])[:2]:
+                for st in (blk.statements or [])[:2]:
+                    if st.text and st.text not in (contract.bottom_line_answer or ""):
+                        parts.append(st.text)
+            if not parts and contract.recommended_human_action:
+                parts.append(contract.recommended_human_action)
+            contract.explanation = " ".join(parts) if parts else None
+
+        # Consequences from termination/suspension/penalty/liability claims
+        if not contract.consequences:
+            conseq: List[str] = []
+            for c in citations:
+                txt = (c.get("claim_text") or "").strip()
+                pred = (c.get("predicate") or "").lower()
+                if any(k in pred or k in txt.lower() for k in ("terminate", "suspend", "liable", "liability", "penalty", "interest", "forfeit")):
+                    if txt and txt not in conseq:
+                        conseq.append(txt)
+                if len(conseq) >= 3:
+                    break
+            contract.consequences = conseq
+
+        # Contextual follow-up prompts
+        if not contract.suggested_follow_ups:
+            q_low = (query or "").lower()
+            follow_ups: List[str] = list(contract.suggested_questions or [])
+            if not follow_ups:
+                if contract.status in ("ABSTAINED", "CLARIFICATION_NEEDED"):
+                    follow_ups = [
+                        "What Workspace service terms and termination rules apply?",
+                        "What data-use and AI-training rules are verified?",
+                    ]
+                elif any(k in q_low for k in ("train", "generative ai", "gemini", "ai")):
+                    follow_ups = [
+                        "What customer responsibilities apply when using Agentic AI?",
+                        "What activities are prohibited under the Generative AI Prohibited Use Policy?",
+                    ]
+                elif any(k in q_low for k in ("security", "encrypt", "access")):
+                    follow_ups = [
+                        "Who approves customer data access by support personnel?",
+                        "How does Google Cloud handle retired storage media?",
+                    ]
+                elif any(k in q_low for k in ("voice", "emergency", "sip")):
+                    follow_ups = [
+                        "What emergency-address registration rules apply to Google Voice?",
+                        "How can a Customer terminate its use of Google Voice?",
+                    ]
+                else:
+                    follow_ups = [
+                        "What conditions or exceptions apply to this rule?",
+                        "What happens if a party breaches this policy?",
+                    ]
+            contract.suggested_follow_ups = follow_ups[:3]
+            if not contract.suggested_questions:
+                contract.suggested_questions = list(contract.suggested_follow_ups)
+
+        return contract
+
+    @classmethod
     def synthesize_structured(
+        cls,
+        query: str,
+        citations: List[dict[str, Any]],
+        has_conflicts: bool = False,
+        conflicts_data: Optional[List[dict[str, Any]]] = None,
+        warnings: Optional[List[str]] = None,
+        history: Optional[Sequence[dict[str, Any]]] = None,
+        workspace: str = "policy",
+        requested_depth: Optional[str] = None,
+        mode: str = "document_qa",
+        retrieval_relevance: Optional[dict[str, Any]] = None,
+        input_analysis: Optional[Any] = None,
+    ) -> PolicyAnswerContract:
+        contract = cls._synthesize_structured_impl(
+            query=query,
+            citations=citations,
+            has_conflicts=has_conflicts,
+            conflicts_data=conflicts_data,
+            warnings=warnings,
+            history=history,
+            workspace=workspace,
+            requested_depth=requested_depth,
+            mode=mode,
+            retrieval_relevance=retrieval_relevance,
+            input_analysis=input_analysis,
+        )
+        return cls._finalize_copilot_contract(contract, query=query, citations=citations)
+
+    @classmethod
+    def _synthesize_structured_impl(
         cls,
         query: str,
         citations: List[dict[str, Any]],
@@ -1123,6 +1225,43 @@ class PolicyAnswerSynthesizer:
         # 2. Build Scope Summary
         scope_summary = cls.build_scope_summary(citations=citations, workspace=workspace)
 
+        # 2b. Compound Governing-Law & Venue Topical-Relevance Gate
+        _gov_law_q_re = re.compile(
+            r"\b(?:governing\s+law|applicable\s+law|jurisdiction|venue|arbitrat\w*|dispute\s+resolution|courts?)\b",
+            re.IGNORECASE,
+        )
+        _gov_law_c_re = re.compile(
+            r"\b(?:governing\s+law|applicable\s+law|governed\s+by|laws\s+of|jurisdiction|exclusive\s+jurisdiction|"
+            r"venue|arbitrat\w*|dispute\s+resolution|litigated|courts?\s+of|santa\s+clara)\b",
+            re.IGNORECASE,
+        )
+        _liab_or_fee_c_re = re.compile(
+            r"\b(?:liabilit\w*|liable|damages|capped\s+at|aggregate\s+liability|indemnif\w*|refund\w*|fees?)\b",
+            re.IGNORECASE,
+        )
+        is_gov_law_q = bool(_gov_law_q_re.search(query or ""))
+        found_liab_only_for_gov_law = bool(retrieval_meta.get("found_liability_without_governing_law"))
+        if is_gov_law_q:
+            filtered_gov_cits: List[dict[str, Any]] = []
+            for c in citations:
+                c_blob = f"{c.get('claim_text', '')} {c.get('predicate', '')} {c.get('section', '')} {c.get('evidence', '')}"
+                if (
+                    str(c.get("predicate") or "").lower() in ("has_governing_law", "has_dispute_resolution_preference")
+                    or _gov_law_c_re.search(c_blob)
+                ):
+                    filtered_gov_cits.append(c)
+                elif _liab_or_fee_c_re.search(c_blob):
+                    found_liab_only_for_gov_law = True
+            citations = filtered_gov_cits
+            if conflicts_data:
+                conflicts_data = [
+                    cf for cf in conflicts_data
+                    if _gov_law_c_re.search(cf.get("claim_a_text", ""))
+                    and _gov_law_c_re.search(cf.get("claim_b_text", ""))
+                ]
+                if not conflicts_data:
+                    has_conflicts = False
+
         # 3. Rule 5: If active conflicts detected on this topic, build ConflictPathwayAnalysis immediately
         conflict_analysis: Optional[ConflictPathwayAnalysis] = None
         if has_conflicts and conflicts_data:
@@ -1151,7 +1290,19 @@ class PolicyAnswerSynthesizer:
                 )
             else:
                 abstention_reason = retrieval_meta.get("abstention_reason") or "no_relevant_authorized_policy"
-                if query_intent == QuestionType.APPROVAL_AUTHORITY.value:
+                if is_gov_law_q:
+                    scope_label = "Google Maps Platform claims" if "maps" in q_lower else "this agreement"
+                    if found_liab_only_for_gov_law:
+                        bottom_line = (
+                            f"I found liability-limitation rules, but not evidence establishing the governing law or venue for {scope_label}. "
+                            "I can’t determine the governing law or venue without the applicable dispute-resolution provision."
+                        )
+                    else:
+                        bottom_line = (
+                            f"I can’t verify the governing law and venue for {scope_label} from the currently authorized evidence. "
+                            "To avoid an unsupported answer, I’m not identifying a governing law or venue."
+                        )
+                elif query_intent == QuestionType.APPROVAL_AUTHORITY.value:
                     bottom_line = (
                         "I could not find an authorized policy that establishes who may approve this request. "
                         "Please provide or authorize the applicable policy so I can identify the approver role, "
