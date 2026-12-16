@@ -69,50 +69,94 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* App Layout Grid: Left Sidebar + Main Content */
+/* App Layout Grid: Full-Width Top Header + (Left Sidebar + Main Content) */
 .app-layout {
   display: flex;
+  flex-direction: column;
   min-height: 100vh;
   background-color: #FAF8F5;
   background: #FAF8F5;
 }
 
+.global-top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  height: 54px;
+  width: 100%;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E5E7EB;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px 0 14px;
+  box-sizing: border-box;
+  gap: 16px;
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .sidebar {
-  width: max-content;
-  min-width: 196px;
-  max-width: 250px;
+  width: 218px;
+  min-width: 218px;
+  max-width: 218px;
   flex-shrink: 0;
-  background: #FAF8F5;
-  border-right: 1px solid var(--border-subtle);
+  background: #FFFFFF;
+  border-right: 1px solid #E5E7EB;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: 54px;
+  height: calc(100vh - 54px);
   z-index: 40;
-  padding: 14px 10px 14px 10px;
+  padding: 0;
   box-sizing: border-box;
-  transition: width 0.18s ease, min-width 0.18s ease, padding 0.18s ease;
+  overflow: hidden;
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1), min-width 0.22s cubic-bezier(0.4, 0, 0.2, 1), max-width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .sidebar .nav-item {
   white-space: nowrap;
+  overflow: hidden;
+  justify-content: flex-start;
+  padding: 7px 21px;
+  gap: 12px;
+  width: 218px;
+  min-width: 218px;
+  box-sizing: border-box;
+}
+
+.sidebar .nav-item > span {
+  opacity: 1;
+  transition: opacity 0.14s ease;
 }
 
 .sidebar.sidebar-collapsed {
   width: 62px;
   min-width: 62px;
-  padding: 14px 8px;
+  max-width: 62px;
+  padding: 0;
 }
 
 .sidebar.sidebar-collapsed .nav-item {
-  justify-content: center;
-  padding: 10px 0;
+  justify-content: flex-start;
+  padding: 7px 21px;
 }
 
-.sidebar.sidebar-collapsed .nav-item span {
-  display: none;
+.sidebar.sidebar-collapsed .nav-item > span {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar.sidebar-collapsed .sidebar-accordion-wrapper {
+  grid-template-rows: 0fr !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .main-content {
@@ -139,52 +183,60 @@ body {
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  padding-top: 8px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 7px 10px;
-  font-size: 0.84rem;
+  padding: 7px 21px;
+  font-size: 0.78rem;
   font-weight: 500;
-  color: #64748B;
+  color: #1E293B;
   background: transparent;
   border: none;
   cursor: pointer;
   text-align: left;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: color 0.15s ease;
   font-family: inherit;
-  border-radius: 8px;
+  border-radius: 0;
   margin: 0;
 }
 
 .nav-item svg {
-  color: #64748B;
+  color: #475569;
   flex-shrink: 0;
+  width: 18px;
+  height: 18px;
   transition: color 0.15s ease;
 }
 
+.nav-item svg.nav-chevron {
+  width: 12px !important;
+  height: 12px !important;
+}
+
 .nav-item:hover {
-  background: #F0ECE4;
-  color: #1E293B;
+  background: transparent;
+  color: #0F172A;
 }
 
 .nav-item:hover svg {
-  color: #1E293B;
+  color: #0F172A;
 }
 
 .nav-item-active {
-  background: #F7EFE4;
-  color: #C2410C;
+  background: transparent !important;
+  color: #EA580C !important;
   font-weight: 600;
-  box-shadow: inset 3px 0 0 #FFAB4A;
+  box-shadow: none !important;
 }
 
 .nav-item-active svg {
-  color: #EA580C;
+  color: #EA580C !important;
 }
 
 /* Chats / Workflows Section Header */
@@ -277,14 +329,15 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-left: 10px;
-  padding-top: 2px;
-  padding-bottom: 3px;
+  gap: 0;
+  padding: 0 0 0 10px;
   border-left: 2px solid #E2E8F0;
-  margin-left: 14px;
-  margin-top: 2px;
-  margin-bottom: 4px;
+  margin: 0 0 0 30px;
+}
+
+.sidebar-accordion-wrapper.expanded .sidebar-accordion-inner {
+  padding: 2px 0 4px 10px;
+  margin: 0 0 0 30px;
 }
 
 .nav-chat-item:hover svg {
@@ -331,10 +384,10 @@ body {
 .sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  margin-top: 6px;
+  gap: 0;
+  padding: 6px 0;
+  border-top: 1px solid #E5E7EB;
+  margin-top: 0;
 }
 
 /* Top Header Controls Bar */
@@ -2908,33 +2961,37 @@ textarea:focus {
 /* ========================================================================== */
 
 html, body, #root, .app-layout {
-  background-color: #FAF8F5 !important;
-  background: #FAF8F5 !important;
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
 }
 
 .app-layout {
-  background-color: #F1EDE6 !important;
+  background-color: #FFFFFF !important;
 }
 
 .sidebar {
-  background-color: #F1EDE6 !important;
-  border-right: none !important;
+  background-color: #FFFFFF !important;
+  border-right: 1px solid #E5E7EB !important;
 }
 
 .main-content {
-  background-color: #F1EDE6 !important;
-  background: #F1EDE6 !important;
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
   padding: 0 !important;
   display: flex !important;
   flex-direction: column !important;
 }
 
 .top-breadcrumb-bar {
-  background-color: #F1EDE6 !important;
-  border-bottom: none !important;
-  height: 49px !important;
+  background-color: #FFFFFF !important;
+  border-bottom: 1px solid #E5E7EB !important;
+  height: 44px !important;
   box-sizing: border-box !important;
   margin: 0 !important;
+}
+
+.top-breadcrumb-bar:has(#top-header-left-slot:empty) {
+  display: none !important;
 }
 
 .main-workspace-surface {
@@ -2942,11 +2999,10 @@ html, body, #root, .app-layout {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid #E2DDD4;
-  border-left: 1px solid #E2DDD4;
-  border-top-left-radius: 14px;
+  border: none;
+  border-radius: 0;
   overflow: hidden;
-  background: #FAF8F5;
+  background: #FFFFFF;
 }
 
 .mcp-side-nav-btn {
@@ -2980,9 +3036,9 @@ html, body, #root, .app-layout {
 }
 
 .main-content:not(.main-content-fixed) .main-workspace-surface {
-  padding: 16px 20px 20px 20px;
+  padding: 8px 20px 20px 20px;
   overflow: visible;
-  min-height: calc(100vh - 49px);
+  min-height: calc(100vh - 54px);
 }
 
 /* Fixed full-height layout for AI Copilot Chat to ensure page stability */

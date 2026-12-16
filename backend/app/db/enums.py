@@ -152,3 +152,18 @@ class SourceIntent(str, Enum):
     FACTUAL_KNOWLEDGE = "factual_knowledge"  # Q&A pairs, data dictionary, definitions
     ANALYTICS_METRIC = "analytics_metric"    # Calculated measures, KPIs, aggregation rules
 
+
+class IngestionJobStatus(str, Enum):
+    """Lifecycle states for durable asynchronous document ingestion jobs."""
+    QUEUED = "QUEUED"
+    PARSING = "PARSING"
+    EXTRACTING = "EXTRACTING"
+    VALIDATING = "VALIDATING"
+    EMBEDDING = "EMBEDDING"
+    PERSISTING = "PERSISTING"
+    READY = "READY"
+    FAILED = "FAILED"
+    QUARANTINED = "QUARANTINED"
+    CANCELLED = "CANCELLED"
+
+

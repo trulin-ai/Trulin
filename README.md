@@ -245,3 +245,49 @@ python scripts/demo_backend_api.py
 * **Zero Leaked Secrets**: All local environment files (`.env`, `.env.*`) are strictly git-ignored. The repository provides an annotated [.env.example](.env.example) with placeholder configurations.
 * **Deterministic Sandboxing**: The test suite runs in full isolation without transmitting external API requests or persisting confidential telemetry.
 * **Tamper-Evident Provenance**: Every decision and claim verification is cryptographically anchored to a SHA-256 Merkle root.
+
+
+---
+
+## 🧪 Selenium E2E Testing (Local, CI & BrowserStack)
+
+The E2E suite in [`backend/tests/e2e/`](backend/tests/e2e/) runs 9 read-only UI smoke and failure-state tests against an isolated test organization, seeded corpus, Vite dev server, and FastAPI backend (`LLM_PROVIDER=mock`).
+
+### Run Locally
+```powershell
+cd backend
+# Serial Chrome (headless by default; pass --headed to watch)
+.\.venv\Scripts\python.exe -m pytest tests/e2e -m e2e --browser=chrome -v
+
+# Parallel cross-browser (Chrome + Edge)
+.\.venv\Scripts\python.exe -m pytest tests/e2e -m e2e --browser=chrome,edge -n 2 --dist loadgroup -v
+```
+*(Default `pytest` runs exclude `@pytest.mark.e2e` via `backend/pytest.ini`.)*
+
+### Run in CI
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `e2e-gate` headless across `chrome`, `firefox`, and `edge` on every push/PR to `main` and `feat/selenium-e2e-harness`, uploading failure screenshots and HTML snapshots from `backend/tests/e2e/artifacts/`.
+
+### Run on BrowserStack Automate
+Install `browserstack-local` in `backend/.venv`, keep credentials in environment variables only (never in `.env` or committed files), and run:
+```powershell
+cd backend
+$env:BROWSERSTACK_USERNAME = "<your-username>"
+$env:BROWSERSTACK_ACCESS_KEY = "<your-access-key>"
+$env:BROWSERSTACK_PROJECT = "Trulin E2E"
+$env:BROWSERSTACK_TARGETS = "chrome:Windows:11,firefox:OS X:Sonoma"
+
+.\.venv\Scripts\python.exe -m pytest tests/e2e -m e2e -n 2 --dist loadgroup -v
+```
+
+### E2E Environment Variables
+| Variable | Purpose | Default / Example |
+|---|---|---|
+| `E2E_BROWSERS` | Comma-separated browsers (`chrome`, `firefox`, `edge`, `all`) | `chrome` (or `--browser`) |
+| `SELENIUM_REMOTE_URL` | Generic remote WebDriver hub URL (overrides BrowserStack URL) | Unset (local) |
+| `BROWSERSTACK_USERNAME` | BrowserStack Automate username (env-only) | Unset |
+| `BROWSERSTACK_ACCESS_KEY` | BrowserStack Automate access key (env-only) | Unset |
+| `BROWSERSTACK_TARGETS` | Per-browser OS matrix for parallel runs | `chrome:Windows:11,firefox:OS X:Sonoma` |
+| `BROWSERSTACK_OS` / `BROWSERSTACK_OS_VERSION` | Single-target OS and OS version | `Windows` / `11` |
+| `BROWSERSTACK_PROJECT` / `BROWSERSTACK_BUILD` | Automate project and build name | `Trulin E2E` / `trulin-<sha>-<browser>-<os>` |
+| `BROWSERSTACK_LOCAL` | Auto-start shared BrowserStack Local tunnel (`true`/`false`) | `true` |
+| `E2E_WAIT_TIMEOUT` / `E2E_WAIT_MULTIPLIER` | Override or scale explicit `WebDriverWait` timeouts | `2.0x` on remote, `1.0x` local |

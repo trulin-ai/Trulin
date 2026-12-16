@@ -1346,6 +1346,25 @@ class UniversalGateEvaluator:
             is_predicate_valid = False
             reasons.append(f"Predicate failure: Predicate '{pred_clean}' is not present in versioned taxonomy registry.")
 
+        # Fix 2 (Taxonomy V2): Hard Predicate-Modality Consistency Validator
+        from app.core.config import settings as _cfg
+        if getattr(_cfg, "enable_extraction_taxonomy_v2", False):
+            mod_upper = str(kwargs.get("modality") or (metadata or {}).get("modality") or "").strip().upper()
+            if mod_upper:
+                if pred_lower == "prohibits" and mod_upper not in ("PROHIBITION", "PROHIBITED", "CANNOT"):
+                    is_predicate_valid = False
+                    reasons.append(f"predicate_modality_mismatch: 'prohibits' paired with '{mod_upper}' instead of PROHIBITION.")
+                elif pred_lower == "requires" and mod_upper not in ("OBLIGATION", "MUST", "REQUIRED"):
+                    is_predicate_valid = False
+                    reasons.append(f"predicate_modality_mismatch: 'requires' paired with '{mod_upper}' instead of MUST/OBLIGATION.")
+                elif pred_lower == "permits" and mod_upper not in ("PERMISSION", "MAY", "PERMITTED"):
+                    is_predicate_valid = False
+                    reasons.append(f"predicate_modality_mismatch: 'permits' paired with '{mod_upper}' instead of PERMISSION.")
+            rev_reason = kwargs.get("review_reason") or (metadata or {}).get("review_reason")
+            if rev_reason:
+                is_predicate_valid = False
+                reasons.append(f"Review required: {rev_reason}")
+
         # =========================================================================
         # Gate 8: atomicity_valid
         # =========================================================================
@@ -1436,6 +1455,16 @@ class UniversalGateEvaluator:
             "human_approved_if_required": is_human_approved_if_required,
         }
 
+        # Enforce ClaimQualityGate (reject/quarantine malformed or interleaved multi-column PDF text)
+        from app.services.claim_quality_gate import ClaimQualityGate
+        cq_res = ClaimQualityGate.validate(repaired_text or claim_text)
+        if not cq_res.is_coherent:
+            is_text_integrity = False
+            gates["text_integrity"] = False
+            cq_reason = f"claim_quality_failed:{cq_res.reason}"
+            if cq_reason not in reasons:
+                reasons.append(cq_reason)
+
         all_10_passed = all(gates[g] is True for g in UNIVERSAL_10_GATES)
         all_passed = all_10_passed and is_human_approved_if_required and not missing_table_context
 
@@ -1444,6 +1473,11 @@ class UniversalGateEvaluator:
             state = ClaimLifecycleState.AUTOMATED_CERTIFIED
             is_canon = True
             agent_acc = True
+        elif not cq_res.is_coherent:
+            tier = "QUARANTINED"
+            state = ClaimLifecycleState.QUARANTINED
+            is_canon = False
+            agent_acc = False
         elif not is_duplicate_valid or ct_clean == "duplicate":
             tier = "DUPLICATE"
             state = ClaimLifecycleState.DUPLICATE

@@ -511,8 +511,8 @@ class MeaningEvaluator:
                 for w in subj_words
             )
             is_pronoun_grounded = bool(
-                {'you', 'your', 'we', 'our', 'us', 'company', 'agreement'}.intersection(ev_words)
-                and any(w in {'customer', 'customers', 'admin', 'admins', 'vendor', 'microsoft', 'supplier', 'parties', 'employer', 'employee'} for w in subj_words)
+                {'you', 'your', 'we', 'our', 'us', 'company', 'agreement', 'enterprise', 'organization', 'google'}.intersection(ev_words)
+                and any(w in {'customer', 'customers', 'admin', 'admins', 'vendor', 'microsoft', 'google', 'enterprise', 'organization', 'provider', 'company', 'supplier', 'parties', 'employer', 'employee'} for w in subj_words)
             )
             is_doc_meta_subj = any(w in {'policy', 'governance', 'document'} for w in subj_words) and ('policy' in ev_lower or 'guideline' in ev_lower or 'policy' in loc_headings)
             if not matched_subj and not is_doc_meta_subj and not is_pronoun_grounded:
@@ -767,15 +767,12 @@ class TableCellCoverageAuditor:
         reconciled = list(claims)
         for col_name in missing_cols:
             cell_val = str(cols.get(col_name, "")).strip()
-            # If the cell is explicitly empty/dash, emit a typed empty cell record
+            # Suppress empty/not-applicable table cells instead of emitting noisy unmapped-cell claims
             if cell_val in ("", "-", "—", "N/A", "n/a", "None", "none", "nil"):
-                disposition = "EMPTY_OR_NOT_APPLICABLE"
-                ambig_reason = "CELL_EXPLICITLY_EMPTY"
-                is_canonical = False
-            else:
-                disposition = "REVIEW"
-                ambig_reason = "CELL_DROPPED_WITHOUT_DISPOSITION"
-                is_canonical = False
+                continue
+            disposition = "REVIEW"
+            ambig_reason = "CELL_DROPPED_WITHOUT_DISPOSITION"
+            is_canonical = False
 
             review_claim = CandidateClaim.create(
                 envelope_id=unit.envelope_id,

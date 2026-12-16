@@ -1,0 +1,75 @@
+{
+  "summary": {
+    "evaluation": "Microsoft Validation Corpus",
+    "corpus_version": "microsoft_llm_v2_taxonomy",
+    "run_at": "2026-12-03T06:24:24.088824+00:00",
+    "total_cases": 1,
+    "blocked_cases_count": 0,
+    "passed_cases": 1,
+    "answer_accuracy_pct": 100.0,
+    "false_answers": 0,
+    "false_abstentions": 0,
+    "evidence_precision_pct": 100.0,
+    "useful_evidence_precision_pct": 100.0,
+    "evidence_recall_pct": 100.0,
+    "citation_accuracy_pct": 100.0,
+    "condition_recall_pct": 100.0,
+    "conflict_accuracy_pct": 100.0,
+    "average_latency_s": 10.52,
+    "p95_latency_s": 10.52,
+    "corpus_readiness": {
+      "ready_cases": 1,
+      "blocked_by_corpus_preparation": 0,
+      "claims_pending_review": 720,
+      "claims_quarantined": 752
+    }
+  },
+  "results": [
+    {
+      "case_id": "heldout_trap_005",
+      "source_file": "heldout_validation.jsonl",
+      "category": "Cross-domain trap",
+      "question": "What GDPR Article 30 Record of Processing Activities retention period applies to employee payroll logs?",
+      "expected_status": "ABSTAINED",
+      "actual_status": "ABSTAINED",
+      "actual_raw_status": "NO_VERIFIED_RULE",
+      "expected_decision": "NOT_ESTABLISHED",
+      "actual_decision": "CLARIFY",
+      "passed": true,
+      "checks": {
+        "status": true,
+        "decision": true,
+        "required_claims": true,
+        "forbidden_claims": true,
+        "required_facts": true,
+        "forbidden_facts": true,
+        "conditions": true,
+        "conflict": true,
+        "citation_mapping": true,
+        "abstention": true,
+        "latency": true
+      },
+      "failure_reasons": [],
+      "cited_claim_ids": [],
+      "evidence_precision": 1.0,
+      "useful_evidence_precision": 1.0,
+      "evidence_recall": 1.0,
+      "condition_recall": 1.0,
+      "is_false_answer": false,
+      "is_false_abstention": false,
+      "latency_ms": 10520.03,
+      "root_cause": "none",
+      "diagnostics": {
+        "expected_claims_in_db": false,
+        "retrieved_candidate_count": 12,
+        "relevant_candidate_count": null,
+        "top_semantic_score": null,
+        "top_lexical_score": null,
+        "relevance_decision": "NO_VERIFIED_RULE",
+        "root_cause": "none"
+      },
+      "answer_preview": "### \ud83d\udee1\ufe0f Bottom-Line Answer\nNo applicable authorized policy found that specifies a numeric limit, count, or duration for this inquiry. Please provide or authorize the applicable policy.\n\n**What I need:** Provide or authorize a policy that specifies the exact numeric limit or retention period.\n\n**Statu"
+    }
+  ],
+  "blocked_cases": []
+}

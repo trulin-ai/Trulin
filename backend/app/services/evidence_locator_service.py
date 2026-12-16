@@ -22,10 +22,108 @@ class EvidenceLocationResult:
     resolved_end: Optional[int]
     hash_valid: bool
     error_reason: Optional[str] = None
+    evidence_match: str = "exact"
+    match_score: float = 1.0
+
+
+_ENTITY_ORG_ALIAS_RE = re.compile(
+    r"\b(?:the\s+company|company|enterprise|organization|google|we|our|us)\b",
+    re.IGNORECASE,
+)
+_ENTITY_CUST_ALIAS_RE = re.compile(
+    r"\b(?:end\s+users?|customers?|you|your)\b",
+    re.IGNORECASE,
+)
+_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "all", "per", "from", "any", "upon", "under", "into",
+    "that", "this", "are", "will", "may", "must", "shall", "can", "not", "their", "its",
+})
 
 
 class EvidenceLocatorService:
     """Universal document-agnostic evidence verification service."""
+
+    @classmethod
+    def normalize_for_match(cls, text: str, apply_aliases: bool = True) -> str:
+        """Normalize whitespace, punctuation, case, and configured entity/pronoun aliases."""
+        s = (text or "").lower()
+        s = s.replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
+        s = s.replace("\u2013", "-").replace("\u2014", "-").replace("|", " ").replace("\x7f", " ")
+        if apply_aliases:
+            s = _ENTITY_ORG_ALIAS_RE.sub(" __org__ ", s)
+            s = _ENTITY_CUST_ALIAS_RE.sub(" __cust__ ", s)
+        s = re.sub(r"[^\w\s]", " ", s)
+        return re.sub(r"\s+", " ", s).strip()
+
+    @classmethod
+    def match_evidence_in_text(
+        cls,
+        quote: str,
+        source_content: str,
+        fuzzy_threshold: float = 0.65,
+    ) -> tuple[bool, str, float, Optional[int], Optional[int]]:
+        """
+        Match quote against source_content via:
+          1. exact (verbatim or whitespace/case-normalized)
+          2. normalized (punctuation + entity/pronoun alias normalization)
+          3. semantic_verified (bounded lexical overlap >= fuzzy_threshold against a source window)
+        Returns: (located, evidence_match, match_score, resolved_start, resolved_end)
+        """
+        q = (quote or "").strip()
+        src = source_content or ""
+        if not q or not src:
+            return False, "unmatched", 0.0, None, None
+
+        # 1. Exact / whitespace-normalized substring
+        idx = src.find(q)
+        if idx >= 0:
+            return True, "exact", 1.0, idx, idx + len(q)
+
+        ws_q = re.sub(r"\s+", " ", q).strip()
+        ws_src = re.sub(r"\s+", " ", src)
+        if ws_q.lower() in ws_src.lower():
+            approx = src.lower().find(q.lower()[:30])
+            return True, "exact", 1.0, (approx if approx >= 0 else None), ((approx + len(q)) if approx >= 0 else None)
+
+        # 2. Controlled normalization + entity/pronoun aliases
+        norm_q = cls.normalize_for_match(q, apply_aliases=True)
+        norm_src = cls.normalize_for_match(src, apply_aliases=True)
+        if norm_q and norm_q in norm_src:
+            return True, "normalized", 0.95, None, None
+
+        # 3. Bounded fuzzy / lexical overlap against source sentences/windows
+        q_tokens = {w for w in norm_q.split() if len(w) >= 3 and w not in _STOPWORDS}
+        if not q_tokens:
+            return False, "unmatched", 0.0, None, None
+
+        # Split source into sentence-like windows + overlapping 40-word windows
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", src) if s.strip()]
+        best_overlap = 0.0
+        for sent in sentences:
+            s_norm = cls.normalize_for_match(sent, apply_aliases=True)
+            s_tokens = {w for w in s_norm.split() if len(w) >= 3 and w not in _STOPWORDS}
+            if not s_tokens:
+                continue
+            overlap = len(q_tokens & s_tokens) / len(q_tokens)
+            if overlap > best_overlap:
+                best_overlap = overlap
+
+        if best_overlap < fuzzy_threshold:
+            src_words = norm_src.split()
+            win = max(len(norm_q.split()) + 15, 35)
+            step = max(win // 2, 10)
+            for i in range(0, max(1, len(src_words) - win + 1), step):
+                w_tokens = {w for w in src_words[i : i + win] if len(w) >= 3 and w not in _STOPWORDS}
+                if not w_tokens:
+                    continue
+                overlap = len(q_tokens & w_tokens) / len(q_tokens)
+                if overlap > best_overlap:
+                    best_overlap = overlap
+
+        if best_overlap >= fuzzy_threshold:
+            return True, "semantic_verified", round(best_overlap, 3), None, None
+
+        return False, "unmatched", round(best_overlap, 3), None, None
 
     @classmethod
     def locate_and_verify(
@@ -90,31 +188,29 @@ class EvidenceLocatorService:
                     resolved_start = evidence.char_start
                     resolved_end = evidence.char_end
 
-        # 3. If exact offsets didn't match directly, locate verbatim quote in content
+        evidence_match = "exact"
+        match_score = 1.0
+        # 3. If exact offsets didn't match directly, locate via controlled matching
         if not exact_offset_match:
-            found_idx = content_to_check.find(quote)
-            if found_idx >= 0:
-                resolved_start = found_idx
-                resolved_end = found_idx + len(quote)
+            located, evidence_match, match_score, resolved_start, resolved_end = cls.match_evidence_in_text(
+                quote=quote,
+                source_content=content_to_check,
+            )
+            if located and evidence_match == "exact" and resolved_start is not None:
                 exact_offset_match = (
                     evidence.char_start == resolved_start and evidence.char_end == resolved_end
                 )
-            else:
-                # Try normalized whitespace search
-                norm_quote = re.sub(r"\s+", " ", quote).strip()
-                norm_content = re.sub(r"\s+", " ", content_to_check)
-                if norm_quote in norm_content:
-                    resolved_start = content_to_check.lower().find(quote.lower()[:30])
-                    resolved_end = (resolved_start + len(quote)) if resolved_start >= 0 else None
-                else:
-                    return EvidenceLocationResult(
-                        located=False,
-                        exact_offset_match=False,
-                        resolved_start=None,
-                        resolved_end=None,
-                        hash_valid=hash_valid,
-                        error_reason=f"Verbatim quote '{quote[:50]}...' was not found in source text.",
-                    )
+            if not located:
+                return EvidenceLocationResult(
+                    located=False,
+                    exact_offset_match=False,
+                    resolved_start=None,
+                    resolved_end=None,
+                    hash_valid=hash_valid,
+                    error_reason=f"Verbatim quote '{quote[:50]}...' was not found in source text.",
+                    evidence_match=evidence_match,
+                    match_score=match_score,
+                )
 
         return EvidenceLocationResult(
             located=True,
@@ -123,4 +219,6 @@ class EvidenceLocatorService:
             resolved_end=resolved_end,
             hash_valid=hash_valid,
             error_reason=None,
+            evidence_match=evidence_match,
+            match_score=match_score,
         )

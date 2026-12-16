@@ -60,9 +60,12 @@ export default function VisualLineageGraph({
   initialSection = 'summary',
   onSectionChange,
   onOpenFileBrowser,
+  returnToFileBrowser = false,
   onLocateSource
 }) {
-  const { user } = useAuth();
+  const { user, token: authToken } = useAuth();
+  const [docContentCache, setDocContentCache] = useState({});
+  const [docContentLoading, setDocContentLoading] = useState(false);
   const [deleteTargetAsset, setDeleteTargetAsset] = useState(null);
   const [graphData, setGraphData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -116,22 +119,6 @@ export default function VisualLineageGraph({
     }
   }, [initialSection]);
 
-  const handleSectionChange = (secId) => {
-    setAsset360Section(secId);
-    if (secId === 'dag' || secId === 'all') {
-      // Switching to Lineage DAG facility: Reset DAG to full document version
-      setActiveClaimInspector(null);
-      const docNodeId = selectedAsset360?.node?.id || openedAssetId;
-      if (docNodeId) {
-        setSelectedNodeId(docNodeId);
-        setInteractiveRootId(docNodeId);
-        setExpandedUpstreamSet(new Set([docNodeId]));
-        setExpandedDownstreamSet(new Set([docNodeId]));
-        setLineageGranularity('document');
-      }
-    }
-    onSectionChange?.(secId);
-  };
   const [copiedHash, setCopiedHash] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(true);
   const [activeClaimInspector, setActiveClaimInspector] = useState(null);
@@ -2108,6 +2095,23 @@ export default function VisualLineageGraph({
     return null;
   }, [vaultSubTab, selectedNode, documentsList, sourcesList, allClaimsRaw, allConflictsRaw, decisionsList, conflictMap, graphData]);
 
+  const handleSectionChange = (secId) => {
+    setAsset360Section(secId);
+    if (secId === 'dag' || secId === 'all') {
+      // Switching to Lineage DAG facility: Reset DAG to full document version
+      setActiveClaimInspector(null);
+      const docNodeId = selectedAsset360?.node?.id || openedAssetId;
+      if (docNodeId) {
+        setSelectedNodeId(docNodeId);
+        setInteractiveRootId(docNodeId);
+        setExpandedUpstreamSet(new Set([docNodeId]));
+        setExpandedDownstreamSet(new Set([docNodeId]));
+        setLineageGranularity('document');
+      }
+    }
+    onSectionChange?.(secId);
+  };
+
   // Deep-Link Claim Activation: Focus and inspect specific claim if initialClaimId was passed
   useEffect(() => {
     if (!initialClaimId) return;
@@ -2130,6 +2134,35 @@ export default function VisualLineageGraph({
     setExpandedDownstreamSet(new Set([actualNodeId]));
     fetchBlastRadius(cid);
   }, [initialClaimId, graphData, selectedAsset360]);
+
+  // Fetch full document content for 360° DocumentReader when not embedded in graph node
+  useEffect(() => {
+    if (!selectedAsset360 || selectedAsset360.mode !== 'document') return;
+    const rawDocId = selectedAsset360.node.data?.doc_id || String(selectedAsset360.node.id || '').replace(/^doc_/, '');
+    if (!rawDocId || docContentCache[rawDocId] !== undefined) return;
+    const embedded = selectedAsset360.node.data?.content_uri || '';
+    if (embedded) {
+      setDocContentCache((prev) => ({ ...prev, [rawDocId]: embedded }));
+      return;
+    }
+    let cancelled = false;
+    setDocContentLoading(true);
+    const activeToken = authToken || localStorage.getItem('ctl_token');
+    fetch(`/v1/documents/${encodeURIComponent(rawDocId)}`, {
+      headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((doc) => {
+        if (cancelled) return;
+        const text = doc?.versions?.[0]?.content_uri || '';
+        setDocContentCache((prev) => ({ ...prev, [rawDocId]: text }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setDocContentLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [selectedAsset360, docContentCache, authToken]);
 
   return (
     <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -2929,6 +2962,10 @@ export default function VisualLineageGraph({
             <button
               type="button"
               onClick={() => {
+                if (returnToFileBrowser && onOpenFileBrowser) {
+                  onOpenFileBrowser();
+                  return;
+                }
                 setOpenedAssetId(null);
                 onAssetChange?.(null);
               }}
@@ -2948,7 +2985,7 @@ export default function VisualLineageGraph({
                 flexShrink: 0,
                 transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
               }}
-              title={`Back to ${vaultSubTab === 'documents' ? 'Documents' : 'Connectors'} list`}
+              title={returnToFileBrowser ? 'Back to File Browser' : `Back to ${vaultSubTab === 'documents' ? 'Documents' : 'Connectors'} list`}
               onMouseEnter={e => {
                 e.currentTarget.style.background = '#FFF7ED';
                 e.currentTarget.style.borderColor = '#FED7AA';
@@ -3332,7 +3369,7 @@ export default function VisualLineageGraph({
 
               const renderDocPane = () => {
                 const rawDocId = selectedAsset360.node.data?.doc_id || String(selectedAsset360.node.id || '').replace(/^doc_/, '');
-                const rawOriginalText = selectedAsset360.node.data?.content_uri || '';
+                const rawOriginalText = docContentCache[rawDocId] ?? selectedAsset360.node.data?.content_uri ?? '';
 
                 return selectedAsset360.mode === 'document' ? (
                   <SmartDocumentCanvas

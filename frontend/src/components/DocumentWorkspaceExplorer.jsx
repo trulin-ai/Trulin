@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import DocumentReader from './DocumentReader';
+import { pollDocumentIngestionStatus, formatIngestionStage } from '../utils/ingestionPolling';
 import {
   Folder,
   FolderPlus,
@@ -138,18 +140,15 @@ const renderFormattedMarkdown = (text) => {
       flushList();
       const sub = trimmed.substring(3).trim();
       elements.push(
-        <div key={`h2-${i}`} style={{
-          fontSize: '0.92rem',
+        <h2 key={`h2-${i}`} style={{
+          fontSize: '0.90rem',
           fontWeight: 700,
-          color: '#1E293B',
-          margin: '8px 0 4px 0',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px'
+          color: '#111827',
+          margin: '14px 0 6px 0',
+          lineHeight: 1.35,
         }}>
-          <span style={{ width: '3px', height: '12px', background: '#3B82F6', display: 'inline-block' }} />
-          <span>{sub}</span>
-        </div>
+          {sub}
+        </h2>
       );
     }
     // Heading 3: ### Subtitle
@@ -157,14 +156,15 @@ const renderFormattedMarkdown = (text) => {
       flushList();
       const sub = trimmed.substring(4).trim();
       elements.push(
-        <div key={`h3-${i}`} style={{
-          fontSize: '0.84rem',
+        <h3 key={`h3-${i}`} style={{
+          fontSize: '0.83rem',
           fontWeight: 700,
-          color: '#334155',
-          margin: '6px 0 3px 0'
+          color: '#1F2937',
+          margin: '11px 0 5px 0',
+          lineHeight: 1.35,
         }}>
           {sub}
-        </div>
+        </h3>
       );
     }
     // Bullet item (- or *)
@@ -180,11 +180,11 @@ const renderFormattedMarkdown = (text) => {
       flushList();
       elements.push(
         <p key={`p-${i}`} style={{
-          fontSize: '0.82rem',
-          color: '#334155',
-          lineHeight: 1.5,
-          margin: '0 0 6px 0',
-          wordBreak: 'break-word'
+          fontSize: '0.79rem',
+          color: '#1F2937',
+          lineHeight: 1.62,
+          margin: '0 0 8px 0',
+          wordBreak: 'break-word',
         }}>
           {trimmed}
         </p>
@@ -235,6 +235,7 @@ export default function DocumentWorkspaceExplorer({
   const [selectedDocId, setSelectedDocId] = useState(null);
   const [selectedDocDetails, setSelectedDocDetails] = useState(null);
   const [selectedDocArtifacts, setSelectedDocArtifacts] = useState(null);
+  const [selectedDocStructured, setSelectedDocStructured] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
   const [activeFacilityTab, setActiveFacilityTab] = useState('preview'); // 'preview' | 'claims'
@@ -307,6 +308,36 @@ export default function DocumentWorkspaceExplorer({
 
   const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
   const directoryContainerRef = useRef(null);
+  const [customDirectoryWidth, setCustomDirectoryWidth] = useState(null);
+  const [isResizingDirectory, setIsResizingDirectory] = useState(false);
+  const effectiveDirectoryWidth = customDirectoryWidth ?? (selectedDocId ? 216 : 260);
+
+  const startDirectoryResize = useCallback((e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = effectiveDirectoryWidth;
+    setIsResizingDirectory(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMouseMove = (moveEvent) => {
+      const nextWidth = Math.min(440, Math.max(170, startWidth + (moveEvent.clientX - startX)));
+      setCustomDirectoryWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      setIsResizingDirectory(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, [effectiveDirectoryWidth]);
 
   // Dismiss context menu
   useEffect(() => {
@@ -655,6 +686,7 @@ export default function DocumentWorkspaceExplorer({
     if (!selectedDocId) {
       setSelectedDocDetails(null);
       setSelectedDocArtifacts(null);
+      setSelectedDocStructured(null);
       setSelectedClaimId(null);
       return;
     }
@@ -667,15 +699,22 @@ export default function DocumentWorkspaceExplorer({
         if (token) headers['Authorization'] = `Bearer ${token}`;
         headers['X-Organization-Id'] = orgId;
 
-        const [docRes, artRes] = await Promise.all([
+        const [docRes, artRes, structRes] = await Promise.all([
           fetch(`/v1/documents/${selectedDocId}`, { headers }),
-          fetch(`/v1/documents/${selectedDocId}/artifacts`, { headers })
+          fetch(`/v1/documents/${selectedDocId}/artifacts`, { headers }),
+          fetch(`/v1/documents/${selectedDocId}/structured`, { headers }).catch(() => null),
         ]);
 
         if (isMounted) {
           if (docRes.ok) {
             const docData = await docRes.json();
             setSelectedDocDetails(docData);
+          }
+          if (structRes && structRes.ok) {
+            const structData = await structRes.json();
+            setSelectedDocStructured(structData);
+          } else {
+            setSelectedDocStructured(null);
           }
           if (artRes.ok) {
             const artData = await artRes.json();
@@ -1167,12 +1206,28 @@ export default function DocumentWorkspaceExplorer({
 
       if (res.ok) {
         const result = await res.json();
-        showToast?.(`Uploaded & extracted '${uploadFile.name}' successfully.`);
+        const docId = result.document_id || result.document?.id;
+        if ((res.status === 202 || result.async_mode) && docId) {
+          showToast?.(`Queued '${uploadFile.name}' for background ingestion…`);
+          const finalStatus = await pollDocumentIngestionStatus(docId, {
+            token,
+            onProgress: (st) => {
+              showToast?.(`${uploadFile.name}: ${formatIngestionStage(st)}`);
+            },
+          });
+          if (finalStatus.status === 'FAILED' || finalStatus.status === 'QUARANTINED') {
+            showToast?.(finalStatus.error || `Ingestion ${finalStatus.status.toLowerCase()}`, 'error');
+            return;
+          }
+          showToast?.(`Ready: '${uploadFile.name}' (${finalStatus.claims_extracted || 0} claims).`);
+        } else {
+          showToast?.(`Uploaded & extracted '${uploadFile.name}' successfully.`);
+        }
         setShowUploadModal(false);
         setUploadFile(null);
         await fetchData();
-        if (result.document?.id) {
-          setSelectedDocId(result.document.id);
+        if (docId) {
+          setSelectedDocId(docId);
         }
         onClaimExtracted?.();
         onDocumentUploaded?.(result);
@@ -1601,9 +1656,9 @@ export default function DocumentWorkspaceExplorer({
           }
         }}
         style={{
-          width: '280px',
-          minWidth: '250px',
-          maxWidth: '340px',
+          width: `${effectiveDirectoryWidth}px`,
+          minWidth: '170px',
+          maxWidth: '440px',
           flexShrink: 0,
           background: '#FAF8F5',
           borderRadius: 0,
@@ -1613,13 +1668,14 @@ export default function DocumentWorkspaceExplorer({
           height: '100%',
           maxHeight: '100%',
           overflow: 'hidden',
-          boxSizing: 'border-box'
+          boxSizing: 'border-box',
+          transition: isResizingDirectory ? 'none' : 'width 0.18s ease, min-width 0.18s ease'
         }}
       >
         {/* Directory Top Bar */}
         <div
           style={{
-            padding: '12px 14px 10px 14px',
+            padding: '10px 10px 8px 10px',
             borderBottom: '1px solid #E8E3DC',
             background: '#FAF8F5',
             borderRadius: 0,
@@ -1631,14 +1687,14 @@ export default function DocumentWorkspaceExplorer({
           }}
         >
           {/* Header Title + Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
               <Folder size={14} style={{ color: '#EA580C', flexShrink: 0 }} />
-              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1C1917', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#1C1917', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                 Directory
               </span>
               {folderTree.length > 0 && (
-                <span style={{ fontSize: '0.66rem', fontWeight: 600, color: '#78716C', background: '#EFECE6', padding: '1px 6px', borderRadius: '10px' }}>
+                <span style={{ fontSize: '0.64rem', fontWeight: 600, color: '#78716C', background: '#EFECE6', padding: '1px 5px', borderRadius: '10px' }}>
                   {folderTree.length}
                 </span>
               )}
@@ -1646,11 +1702,11 @@ export default function DocumentWorkspaceExplorer({
                 title="Tip: Right-click any folder or file for options (rename, move, delete, upload)"
                 style={{ display: 'inline-flex', alignItems: 'center', cursor: 'help' }}
               >
-                <Info size={13} style={{ color: '#A8A29E' }} />
+                <Info size={12} style={{ color: '#A8A29E' }} />
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
               {readOnly && (
                 <span
                   style={{
@@ -1684,11 +1740,11 @@ export default function DocumentWorkspaceExplorer({
                     borderRadius: '5px',
                     cursor: 'pointer',
                     color: '#2563EB',
-                    padding: '3px 8px',
+                    padding: '2px 6px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '0.70rem',
+                    gap: '3px',
+                    fontSize: '0.68rem',
                     fontWeight: 600,
                     boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
                     transition: 'all 0.15s ease'
@@ -1813,6 +1869,31 @@ export default function DocumentWorkspaceExplorer({
         </div>
       </div>
 
+      {/* Directory Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize directory sidebar"
+        title="Drag to resize directory"
+        onMouseDown={startDirectoryResize}
+        style={{
+          width: '5px',
+          marginLeft: '-3px',
+          flexShrink: 0,
+          cursor: 'col-resize',
+          position: 'relative',
+          zIndex: 25,
+          background: isResizingDirectory ? 'rgba(249, 115, 22, 0.35)' : 'transparent',
+          transition: 'background 0.15s ease'
+        }}
+        onMouseEnter={(e) => {
+          if (!isResizingDirectory) e.currentTarget.style.background = 'rgba(249, 115, 22, 0.25)';
+        }}
+        onMouseLeave={(e) => {
+          if (!isResizingDirectory) e.currentTarget.style.background = 'transparent';
+        }}
+      />
+
       {/* ── RIGHT PANE: LIVE DOCUMENT PREVIEW & WORKSPACE ── */}
       <div
         style={{
@@ -1875,146 +1956,117 @@ export default function DocumentWorkspaceExplorer({
 
           return (
             <>
-              {/* Full Document Content & Ingestion Preview (Seamless white surface, edge-to-edge) */}
-              <div
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  overflowY: 'auto',
-                  overflowX: 'hidden',
-                  background: '#FFFFFF',
-                  padding: '16px 24px 32px 24px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                  boxSizing: 'border-box'
+              <DocumentReader
+                key={selectedDocDetails.id}
+                title={selectedDocDetails.title}
+                content={rawReaderContent}
+                loading={loadingPreview}
+                fileHref={`/v1/documents/${selectedDocDetails.id}/file`}
+                claims={claimsList}
+                structuredDoc={selectedDocStructured}
+                onSaveStructured={async (payload) => {
+                  const headers = { 'Content-Type': 'application/json', 'X-Organization-Id': orgId };
+                  if (token) headers['Authorization'] = `Bearer ${token}`;
+                  const res = await fetch(`/v1/documents/${selectedDocDetails.id}/structured`, {
+                    method: 'PUT',
+                    headers,
+                    body: JSON.stringify(payload),
+                  });
+                  if (!res.ok) throw new Error('Failed to save structured copy');
+                  const data = await res.json();
+                  setSelectedDocStructured(payload);
+                  return data;
                 }}
-              >
-                {loadingPreview ? (
-                  <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)', fontSize: '0.80rem' }}>
-                    <RefreshCw size={18} className="spin" style={{ margin: '0 auto 8px auto', display: 'block', color: '#2563EB' }} />
-                    <span>Loading policy document preview...</span>
-                  </div>
-                ) : (
-                  <div style={{ minHeight: '80px' }}>
-                    {rawReaderContent ? (
-                      renderFormattedMarkdown(rawReaderContent)
-                    ) : (
-                      <div style={{ padding: '20px 10px', textAlign: 'center', color: '#94A3B8', fontSize: '0.80rem' }}>
-                        No text content available for this document.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                showHeader={false}
+                docType={selectedDocDetails.document_type || 'PDF'}
+                statusLabel={selectedDocDetails.status && selectedDocDetails.status !== 'READY' ? selectedDocDetails.status : 'Processed Successfully'}
+                versionLabel={selectedDocDetails.versions?.[0]?.version_number ? `v${selectedDocDetails.versions[0].version_number}` : 'v1.0'}
+                onClose={() => setSelectedDocId(null)}
+              />
 
               {/* Bottom Metadata & Navigation Bridges to Curator and Vault */}
               <div
                 style={{
-                  padding: '8px 16px',
+                  position: 'sticky',
+                  bottom: 0,
+                  zIndex: 30,
+                  padding: '10px 20px',
                   borderTop: '1px solid #E2E8F0',
                   background: '#FFFFFF',
-                  borderRadius: 0,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: '0.74rem',
-                  gap: '10px',
-                  flexWrap: 'wrap',
+                  justifyContent: 'flex-end',
+                  gap: '12px',
                   flexShrink: 0,
-                  minHeight: '44px',
+                  minHeight: '50px',
                   boxSizing: 'border-box'
                 }}
               >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span
-                      style={{
-                        fontSize: '0.68rem',
-                        padding: '2px 8px',
-                        borderRadius: 0,
-                        background: '#F0FDF4',
-                        color: '#15803D',
-                        border: '1px solid #BBF7D0',
-                        fontWeight: 700
-                      }}
-                    >
-                      {claimsList.length} Extracted Claim{claimsList.length === 1 ? '' : 's'}
-                    </span>
-                    <span style={{ color: '#64748B' }}>
-                      Hash: <code style={{ fontSize: '0.70rem', background: '#F1F5F9', padding: '1px 4px', borderRadius: 0 }}>{selectedDocDetails.content_hash?.substring(0, 10)}...</code>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(selectedDocDetails.content_hash)}
-                      style={{ background: 'none', border: 'none', color: '#2563EB', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center' }}
-                      title="Copy SHA-256 hash"
-                    >
-                      {copiedHash ? <Check size={13} style={{ color: '#16A34A' }} /> : <Copy size={13} />}
-                    </button>
-                  </div>
+                {/* Right: Clean Action Buttons */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onNavigateToCuratorApprovals) {
+                        onNavigateToCuratorApprovals(selectedDocDetails.id);
+                      } else {
+                        window.location.href = `/curator/approvals?doc=${selectedDocDetails.id}`;
+                      }
+                    }}
+                    style={{
+                      padding: '7px 14px',
+                      fontSize: '0.76rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      background: candidateCount > 0 ? '#FEF3C7' : '#EFF6FF',
+                      border: `1px solid ${candidateCount > 0 ? '#F59E0B' : '#BFDBFE'}`,
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      color: candidateCount > 0 ? '#B45309' : '#1D4ED8',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      transition: 'all 0.15s ease'
+                    }}
+                    title="Open Candidate Claim Approvals in Context Curator"
+                  >
+                    <ShieldCheck size={14} />
+                    <span>{candidateCount > 0 ? `Review ${candidateCount} Candidates` : 'Curator Approvals'}</span>
+                  </button>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {/* Bridge 1: Curator Approvals */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onNavigateToCuratorApprovals) {
-                          onNavigateToCuratorApprovals(selectedDocDetails.id);
-                        } else {
-                          window.location.href = `/curator/approvals?doc=${selectedDocDetails.id}`;
-                        }
-                      }}
-                      style={{
-                        padding: '4px 10px',
-                        fontSize: '0.74rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        background: candidateCount > 0 ? '#FEF3C7' : '#F1F5F9',
-                        border: `1px solid ${candidateCount > 0 ? '#FDE68A' : '#CBD5E1'}`,
-                        borderRadius: 0,
-                        cursor: 'pointer',
-                        color: candidateCount > 0 ? '#B45309' : '#475569',
-                        fontWeight: 700,
-                        transition: 'all 0.15s ease'
-                      }}
-                      title="Open Candidate Claim Approvals in Context Curator"
-                    >
-                      <ShieldCheck size={13} style={{ color: candidateCount > 0 ? '#D97706' : '#64748B' }} />
-                      <span>{candidateCount > 0 ? `Review ${candidateCount} Candidates in Curator ➔` : 'Approvals in Curator ➔'}</span>
-                    </button>
-
-                    {/* Bridge 2: 360 Lineage in Vault */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onViewClaims) {
-                          onViewClaims(selectedDocDetails, 'summary');
-                        } else {
-                          window.location.href = `/vault?doc=${selectedDocDetails.id}`;
-                        }
-                      }}
-                      style={{
-                        padding: '4px 10px',
-                        fontSize: '0.74rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        background: 'linear-gradient(135deg, #EA580C 0%, #F97316 100%)',
-                        border: 'none',
-                        color: '#FFFFFF',
-                        borderRadius: 0,
-                        cursor: 'pointer',
-                        fontWeight: 700,
-                        transition: 'all 0.15s ease'
-                      }}
-                      title="Inspect full 360° Lineage DAG & Evidence in Context Vault"
-                    >
-                      <Sparkles size={12} />
-                      <span>View 360° in Vault ↗</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onViewClaims) {
+                        onViewClaims(selectedDocDetails, 'summary');
+                      } else {
+                        window.location.href = `/vault?doc=${selectedDocDetails.id}`;
+                      }
+                    }}
+                    style={{
+                      padding: '7px 14px',
+                      fontSize: '0.76rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      background: 'linear-gradient(135deg, #EA580C 0%, #F97316 100%)',
+                      border: 'none',
+                      color: '#FFFFFF',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      whiteSpace: 'nowrap',
+                      boxShadow: '0 2px 6px rgba(234, 88, 12, 0.25)',
+                      transition: 'opacity 0.15s ease'
+                    }}
+                    title="Inspect full 360° Lineage DAG & Evidence in Context Vault"
+                  >
+                    <Shield size={13} />
+                    <span>View 360° in Vault</span>
+                    <ExternalLink size={12} />
+                  </button>
                 </div>
+              </div>
 
             </>
           );
@@ -3156,6 +3208,44 @@ export default function DocumentWorkspaceExplorer({
                             </div>
                           </div>
                         </div>
+
+                        {/* Quick Section Jump Outline */}
+                        {(() => {
+                          const outline = String(readerContent || '')
+                            .split('\n')
+                            .map((line, idx) => ({ line: line.trim(), idx }))
+                            .filter((x) => x.line.startsWith('## ') && !/^##\s*page\s+\d+$/i.test(x.line));
+                          if (outline.length === 0) return null;
+                          return (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '18px', padding: '10px 12px', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', alignItems: 'center' }}>
+                              <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.06em', marginRight: '4px' }}>
+                                Sections
+                              </span>
+                              {outline.slice(0, 10).map((sec) => {
+                                const label = sec.line.substring(3).trim();
+                                return (
+                                  <button
+                                    key={sec.idx}
+                                    type="button"
+                                    onClick={() => document.getElementById(`doc-sec-${sec.idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                                    style={{
+                                      fontSize: '0.72rem',
+                                      fontWeight: 600,
+                                      color: '#1E40AF',
+                                      background: '#FFFFFF',
+                                      border: '1px solid #DBEAFE',
+                                      borderRadius: '999px',
+                                      padding: '3px 10px',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
 
                         {fullReaderSearch.trim() ? (
                           <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65, fontSize: '0.84rem', color: '#334155' }}>

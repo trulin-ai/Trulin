@@ -20,6 +20,56 @@ logger = logging.getLogger(__name__)
 class DeterministicSchemaExtractor:
     """Zero-hallucination extractor for structured and relational data."""
 
+    @staticmethod
+    def _build_table_readable_metadata(
+        unit: ParsedEvidenceUnit,
+        cols: dict[str, Any],
+        final_subject: str,
+        col_header: str,
+        bound_val: str,
+        is_ambiguous: bool,
+    ) -> dict[str, Any]:
+        """Capture real table headers & cells and generate a readable claim only when mapping is unambiguous."""
+        raw_headers = list(getattr(unit, "column_headers", None) or cols.keys())
+        headers = [str(h).strip() for h in raw_headers]
+        cells = [str(v).strip() for v in cols.values()]
+
+        placeholder_re = re.compile(r"^(?:col(?:umn)?_?\d+|)$", re.IGNORECASE)
+        headers_resolved = (
+            bool(headers)
+            and all(not placeholder_re.match(h) for h in headers)
+            and len(headers) == len(cells)
+        )
+        subject_clear = bool(final_subject) and final_subject.lower() not in (
+            "policy matrix", "unknown", "entity", "governed entity"
+        )
+        mapping_unambiguous = (
+            headers_resolved
+            and not is_ambiguous
+            and subject_clear
+            and bool(str(col_header).strip())
+            and bool(str(bound_val).strip())
+            and not placeholder_re.match(str(col_header).strip())
+        )
+        if mapping_unambiguous:
+            readable = f"For {final_subject}, {str(col_header).strip()} is {str(bound_val).strip()}."
+            return {
+                "table_headers": headers,
+                "cells": cells,
+                "readable_claim": readable,
+                "review_reason": None,
+                "is_ambiguous": False,
+                "ambiguity_reason": None,
+            }
+        return {
+            "table_headers": headers,
+            "cells": cells,
+            "readable_claim": None,
+            "review_reason": "unresolved_table_context",
+            "is_ambiguous": True,
+            "ambiguity_reason": "UNRESOLVED_TABLE_CONTEXT",
+        }
+
     # Fields that represent high-value enterprise invariants
     HIGH_VALUE_FIELDS = {
         "encryption", "key_rotation_days", "enforce_tls", "tls_version",
@@ -836,6 +886,27 @@ class DeterministicSchemaExtractor:
                     else:
                         claim_statement = f"{final_subject} | {normalized['predicate']} | {bound_val}"
 
+                    from app.core.config import settings
+                    if getattr(settings, "enable_extraction_taxonomy_v2", False):
+                        pred_low = str(normalized.get("predicate") or "").lower()
+                        if re.match(r"^has_col\d+$", pred_low) or pred_low in ("has_start_free_trial", "has_contact_sales"):
+                            continue
+                        if not bound_val or bound_val in ("-", "—", "N/A", "n/a"):
+                            continue
+
+                    table_meta = (
+                        cls._build_table_readable_metadata(
+                            unit=unit,
+                            cols=cols,
+                            final_subject=final_subject,
+                            col_header=k,
+                            bound_val=bound_val,
+                            is_ambiguous=is_ambiguous,
+                        )
+                        if getattr(settings, "enable_table_header_readable_claims", False)
+                        else None
+                    )
+
                     c = CandidateClaim.create(
                         envelope_id=unit.envelope_id,
                         unit_id=unit.unit_id,
@@ -864,6 +935,10 @@ class DeterministicSchemaExtractor:
                         content_role=content_role_val,
                         is_canonical=is_canonical_val,
                         extraction_strategy=ExtractionStrategyType.TABLE_AWARE,
+                        table_headers=table_meta["table_headers"] if table_meta else None,
+                        table_cells=table_meta["cells"] if table_meta else None,
+                        readable_claim=table_meta["readable_claim"] if table_meta else None,
+                        review_reason=table_meta["review_reason"] if table_meta else None,
                         locator=enhanced_locator,
                         deadline=deadline_rule,
                         structured_values={
@@ -871,12 +946,18 @@ class DeterministicSchemaExtractor:
                             "scope": scope_dict,
                             "table_grid": grid_coordinates,
                             "section_context": unit.hierarchical_context,
+                            **({
+                                "table_headers": table_meta["table_headers"],
+                                "cells": table_meta["cells"],
+                                "readable_claim": table_meta["readable_claim"],
+                                "review_reason": table_meta["review_reason"],
+                            } if table_meta else {}),
                             **({"validity": normalized["validity"]} if "validity" in normalized else {}),
                             **({"deadline": deadline_rule} if deadline_rule else {}),
                         },
-                        is_ambiguous=is_ambiguous,
-                        ambiguity_reason=ambiguity_reason,
-                        confidence=0.70 if is_ambiguous else 0.98,
+                        is_ambiguous=table_meta["is_ambiguous"] if table_meta else is_ambiguous,
+                        ambiguity_reason=(table_meta["ambiguity_reason"] or ambiguity_reason) if table_meta else ambiguity_reason,
+                        confidence=0.70 if (table_meta["is_ambiguous"] if table_meta else is_ambiguous) else 0.98,
                     )
                     claims.append(c)
 

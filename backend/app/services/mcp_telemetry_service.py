@@ -1,8 +1,18 @@
-import time
+import hashlib
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.mcp import McpTelemetryEventRow
+
+
+def _hash_args(arguments: Optional[Dict[str, Any]]) -> str:
+    canonical = json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
 
 
 class MCPTelemetryEvent(BaseModel):
@@ -12,9 +22,10 @@ class MCPTelemetryEvent(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     organization_id: Optional[str] = None
     tool_name: str
-    client_type: str = "Claude Desktop"  # "Claude Desktop", "Cursor IDE", "LangChain", "Ollama", "REST Client"
+    client_type: str = "Claude Desktop"
     actor_id: str = "mcp-agent"
     actor_role: str = "support"
+    simulated: bool = False
     arguments: Dict[str, Any] = Field(default_factory=dict)
     verdict: str = "ALLOW"  # "ALLOW", "BLOCK", "REVIEW", "SUCCESS", "ERROR"
     trust_score: float = 0.90
@@ -41,39 +52,8 @@ class MCPTelemetryService:
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super(MCPTelemetryService, cls).__new__(cls)
-            cls._instance._init_seed_events()
+            cls._instance._events = []
         return cls._instance
-
-    def _init_seed_events(self):
-        # Pre-seed realistic telemetry events for immediate UI showcase
-        sample_tools = [
-            ("context_trust_get_trusted_context", "Claude Desktop", "billing-agent-01", "finance", {"query": "What is enterprise refund window?"}, "ALLOW", 0.94, 28.4, "Retrieved 4 verified claims"),
-            ("context_trust_evaluate_decision", "Cursor IDE", "cursor-developer", "developer", {"action_type": "Execute hotfix bypass"}, "REVIEW", 0.68, 45.1, "Requires Senior SecOps review"),
-            ("context_trust_intercept_tool_call", "LangChain Agent", "support-lead", "support", {"tool_name": "execute_sql", "query": "DROP TABLE refunds;--"}, "BLOCK", 0.12, 18.2, "Destructive SQL injection detected"),
-            ("context_trust_search_claims", "Ollama Local Gateway", "qwen3-assistant", "developer", {"search_text": "Wi-Fi VPN security"}, "ALLOW", 0.96, 15.6, "Matched 3 active baseline policies"),
-            ("context_trust_check_conflicts", "Claude Desktop", "policy-curator", "admin", {"claim_text": "Unlimited 90-day refund for all tiers"}, "REVIEW", 0.55, 38.9, "Contradicts 30-day handbook policy"),
-            ("context_trust_get_lineage", "Cursor IDE", "cursor-developer", "developer", {"claim_id": "c-4412"}, "ALLOW", 0.92, 22.0, "DAG depth 3, blast radius low"),
-            ("context_trust_intercept_tool_call", "Autonomous Billing Agent", "billing-bot-02", "support", {"tool_name": "process_refund", "amount": 15000.0}, "BLOCK", 0.40, 24.5, "Amount exceeds support role threshold $500"),
-            ("context_trust_get_trusted_context", "Claude Desktop", "hr-copilot", "hr", {"query": "Remote work workstation stipend"}, "ALLOW", 0.95, 31.2, "Retrieved HR equipment policy"),
-        ]
-
-        now = datetime.now(timezone.utc)
-        for i, (tool, client, actor, role, args, verdict, score, latency, summary) in enumerate(sample_tools):
-            self._events.append(
-                MCPTelemetryEvent(
-                    id=str(uuid.uuid4()),
-                    timestamp=now,
-                    tool_name=tool,
-                    client_type=client,
-                    actor_id=actor,
-                    actor_role=role,
-                    arguments=args,
-                    verdict=verdict,
-                    trust_score=score,
-                    latency_ms=latency,
-                    response_summary=summary,
-                )
-            )
 
     def record_event(
         self,
@@ -88,6 +68,7 @@ class MCPTelemetryService:
         error: Optional[str] = None,
         response_summary: Optional[str] = None,
         organization_id: Optional[str] = None,
+        simulated: bool = False,
     ) -> MCPTelemetryEvent:
         event = MCPTelemetryEvent(
             id=str(uuid.uuid4()),
@@ -97,6 +78,7 @@ class MCPTelemetryService:
             client_type=client_type,
             actor_id=actor_id,
             actor_role=actor_role,
+            simulated=simulated,
             arguments=arguments,
             verdict=verdict,
             trust_score=trust_score,
@@ -115,17 +97,28 @@ class MCPTelemetryService:
         tool_filter: Optional[str] = None,
         organization_id: Optional[str] = None,
     ) -> List[MCPTelemetryEvent]:
-        events = self._events
-        if organization_id:
-            events = [e for e in events if e.organization_id == organization_id]
+        if not organization_id:
+            return []
+        events = [e for e in self._events if e.organization_id == organization_id]
         if tool_filter and tool_filter != "all":
-            events = [e for e in events if e.tool_name == tool_filter or e.client_type.lower() == tool_filter.lower()]
+            events = [
+                e for e in events
+                if e.tool_name == tool_filter or e.client_type.lower() == tool_filter.lower()
+            ]
         return events[:limit]
 
     def get_stats(self, organization_id: Optional[str] = None) -> MCPTelemetryStats:
-        events = self._events
-        if organization_id:
-            events = [e for e in events if e.organization_id == organization_id]
+        if not organization_id:
+            return MCPTelemetryStats(
+                total_invocations=0,
+                allowed_count=0,
+                blocked_count=0,
+                review_count=0,
+                avg_latency_ms=0.0,
+                avg_trust_score=0.0,
+                active_connections=0,
+            )
+        events = [e for e in self._events if e.organization_id == organization_id]
         if not events:
             return MCPTelemetryStats(
                 total_invocations=0,
@@ -134,7 +127,7 @@ class MCPTelemetryService:
                 review_count=0,
                 avg_latency_ms=0.0,
                 avg_trust_score=0.0,
-                active_connections=0 if organization_id else 3,
+                active_connections=0,
             )
 
         allowed = sum(1 for e in events if e.verdict in ("ALLOW", "PERMIT", "SUCCESS"))
@@ -153,8 +146,191 @@ class MCPTelemetryService:
             active_connections=len(set(e.client_type for e in events[:20])),
         )
 
-    def clear(self):
-        self._events.clear()
+    def clear(self, organization_id: Optional[str] = None) -> int:
+        if not organization_id:
+            return 0
+        before = len(self._events)
+        self._events = [e for e in self._events if e.organization_id != organization_id]
+        return before - len(self._events)
+
+    async def record_event_db(
+        self,
+        db: AsyncSession,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        client_type: str = "REST Client",
+        actor_id: str = "mcp-agent",
+        actor_role: str = "support",
+        verdict: str = "ALLOW",
+        trust_score: float = 0.90,
+        latency_ms: float = 0.0,
+        error: Optional[str] = None,
+        response_summary: Optional[str] = None,
+        organization_id: Optional[str] = None,
+        simulated: bool = False,
+    ) -> MCPTelemetryEvent:
+        """Records event to both PostgreSQL (durable, multi-worker safe) and in-memory buffer."""
+        evt = self.record_event(
+            tool_name=tool_name,
+            arguments=arguments,
+            client_type=client_type,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            verdict=verdict,
+            trust_score=trust_score,
+            latency_ms=latency_ms,
+            error=error,
+            response_summary=response_summary,
+            organization_id=organization_id,
+            simulated=simulated,
+        )
+        try:
+            org_uuid = uuid.UUID(str(organization_id)) if organization_id else None
+        except Exception:
+            org_uuid = None
+        row = McpTelemetryEventRow(
+            id=uuid.UUID(evt.id),
+            organization_id=org_uuid,
+            tool_name=tool_name[:255],
+            client_type=(client_type or "REST Client")[:120],
+            actor_id=(actor_id or "mcp-agent")[:255],
+            actor_role=(actor_role or "support")[:64],
+            simulated=bool(simulated),
+            args_hash=_hash_args(arguments),
+            verdict=(verdict or "ALLOW")[:64],
+            trust_score=float(trust_score),
+            latency_ms=float(latency_ms),
+            error=error,
+            response_summary=response_summary,
+            created_at=evt.timestamp,
+        )
+        try:
+            db.add(row)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+        return evt
+
+    async def get_events_db(
+        self,
+        db: AsyncSession,
+        limit: int = 50,
+        tool_filter: Optional[str] = None,
+        organization_id: Optional[str] = None,
+    ) -> List[MCPTelemetryEvent]:
+        if not organization_id:
+            return []
+        try:
+            org_uuid = uuid.UUID(str(organization_id))
+        except Exception:
+            return []
+        stmt = (
+            select(McpTelemetryEventRow)
+            .where(McpTelemetryEventRow.organization_id == org_uuid)
+            .order_by(McpTelemetryEventRow.created_at.desc())
+            .limit(limit)
+        )
+        if tool_filter and tool_filter != "all":
+            stmt = stmt.where(
+                or_(
+                    McpTelemetryEventRow.tool_name == tool_filter,
+                    McpTelemetryEventRow.client_type.ilike(tool_filter),
+                )
+            )
+        res = await db.execute(stmt)
+        rows = res.scalars().all()
+        return [
+            MCPTelemetryEvent(
+                id=str(r.id),
+                timestamp=r.created_at,
+                organization_id=str(r.organization_id) if r.organization_id else None,
+                tool_name=r.tool_name,
+                client_type=r.client_type,
+                actor_id=r.actor_id,
+                actor_role=r.actor_role,
+                simulated=bool(r.simulated),
+                arguments={"args_hash": r.args_hash} if r.args_hash else {},
+                verdict=r.verdict,
+                trust_score=float(r.trust_score),
+                latency_ms=float(r.latency_ms),
+                error=r.error,
+                response_summary=r.response_summary,
+            )
+            for r in rows
+        ]
+
+    async def get_stats_db(
+        self,
+        db: AsyncSession,
+        organization_id: Optional[str] = None,
+    ) -> MCPTelemetryStats:
+        if not organization_id:
+            return MCPTelemetryStats(
+                total_invocations=0,
+                allowed_count=0,
+                blocked_count=0,
+                review_count=0,
+                avg_latency_ms=0.0,
+                avg_trust_score=0.0,
+                active_connections=0,
+            )
+        try:
+            org_uuid = uuid.UUID(str(organization_id))
+        except Exception:
+            return MCPTelemetryStats(
+                total_invocations=0,
+                allowed_count=0,
+                blocked_count=0,
+                review_count=0,
+                avg_latency_ms=0.0,
+                avg_trust_score=0.0,
+                active_connections=0,
+            )
+        res = await db.execute(
+            select(McpTelemetryEventRow).where(McpTelemetryEventRow.organization_id == org_uuid)
+        )
+        rows = res.scalars().all()
+        if not rows:
+            return MCPTelemetryStats(
+                total_invocations=0,
+                allowed_count=0,
+                blocked_count=0,
+                review_count=0,
+                avg_latency_ms=0.0,
+                avg_trust_score=0.0,
+                active_connections=0,
+            )
+        allowed = sum(1 for r in rows if r.verdict in ("ALLOW", "PERMIT", "SUCCESS"))
+        blocked = sum(1 for r in rows if r.verdict in ("BLOCK", "ERROR"))
+        review = sum(1 for r in rows if r.verdict in ("REVIEW", "REQUIRE_REVIEW"))
+        avg_lat = sum(float(r.latency_ms) for r in rows) / len(rows)
+        avg_trust = sum(float(r.trust_score) for r in rows) / len(rows)
+        return MCPTelemetryStats(
+            total_invocations=len(rows),
+            allowed_count=allowed,
+            blocked_count=blocked,
+            review_count=review,
+            avg_latency_ms=round(avg_lat, 1),
+            avg_trust_score=round(avg_trust, 2),
+            active_connections=len(set(r.client_type for r in rows[:20])),
+        )
+
+    async def clear_db(self, db: AsyncSession, organization_id: Optional[str] = None) -> int:
+        if not organization_id:
+            return 0
+        self.clear(organization_id)
+        try:
+            org_uuid = uuid.UUID(str(organization_id))
+        except Exception:
+            return 0
+        res = await db.execute(
+            delete(McpTelemetryEventRow)
+            .where(McpTelemetryEventRow.organization_id == org_uuid)
+            .returning(McpTelemetryEventRow.id)
+        )
+        deleted_ids = res.scalars().all()
+        await db.commit()
+        return len(deleted_ids)
 
 
 mcp_telemetry_service = MCPTelemetryService()

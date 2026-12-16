@@ -1,33 +1,80 @@
-services:
-  - type: web
-    name: context-trust-backend
-    runtime: python
-    plan: free
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: bash start.sh
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: context-trust-db
-          property: connectionString
-      - key: APP_ENV
-        value: production
-      - key: APP_NAME
-        value: Context Trust Layer
-      - key: LLM_PROVIDER
-        value: mock
-      - key: PYTHON_VERSION
-        value: 3.11.9
-      - key: WEB_CONCURRENCY
-        value: 2
-      - key: SECRET_KEY
-        generateValue: true
-      - key: JWT_SECRET
-        generateValue: true
+# Render Blueprint for Trulin (Free Tier)
+# Docs: https://render.com/docs/blueprint-spec
+#
+# IMPORTANT:
+# 1. Render's `free` Postgres expires 30 days after creation. Before 30 days,
+#    upgrade `trulin-db` or point `DATABASE_URL` to a persistent Postgres (e.g. Neon/Supabase).
+# 2. Enable pgvector in your database if not already enabled:
+#    CREATE EXTENSION IF NOT EXISTS vector;
+# 3. Fill in the `sync: false` environment variables in the Render Dashboard.
 
 databases:
-  - name: context-trust-db
-    plan: free
+  - name: trulin-db
     databaseName: context_trust
     user: context_user
+    postgresMajorVersion: "16"
+    plan: free # NOTE: Render free DBs expire after 30 days
+
+services:
+  - type: web
+    name: trulin-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free # Sleeps after 15 min idle (~30-60s cold start)
+    healthCheckPath: /ready
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: WEB_CONCURRENCY
+        value: "1" # Keep 1 until SSEConnectionTracker & telemetry move to Redis/Postgres
+      - key: DATABASE_URL
+        fromDatabase:
+          name: trulin-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: MCP_PERMIT_ACTIVE_KID
+        value: v1
+      - key: MCP_PERMIT_KEYS
+        sync: false # Set JSON keyring in Render Dashboard, e.g. {"v1":"<32+ char secret>"}
+      - key: CORS_ORIGINS
+        sync: false # Set to your frontend URL, e.g. https://trulin-web.onrender.com
+      - key: PLATFORM_OPERATOR_USER_IDS
+        sync: false # Comma-separated UUIDs of platform operators
+      - key: LLM_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY
+        sync: false
+
+  - type: web
+    name: trulin-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /index.html
+        name: Cache-Control
+        value: no-store, no-cache, must-revalidate
+    routes:
+      - type: rewrite
+        source: /v1/*
+        destination: https://trulin-api.onrender.com/v1/*
+      - type: rewrite
+        source: /health
+        destination: https://trulin-api.onrender.com/health
+      - type: rewrite
+        source: /ready
+        destination: https://trulin-api.onrender.com/ready
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false # Set to your backend URL, e.g. https://trulin-api.onrender.com

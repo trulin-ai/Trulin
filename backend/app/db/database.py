@@ -10,16 +10,35 @@ from app.core.config import settings
 from sqlalchemy.pool import NullPool
 
 connect_args = {}
-if "ssl=" not in (settings.database_url or ""):
+_db_url = settings.database_url or ""
+if "ssl=" not in _db_url and (
+    settings.is_dev_env()
+    or "127.0.0.1" in _db_url
+    or "localhost" in _db_url
+    or "@postgres:" in _db_url
+):
     connect_args["ssl"] = False
 
-engine = create_async_engine(
-    settings.database_url,
-    echo=False,
-    pool_pre_ping=True,
-    poolclass=NullPool,
-    connect_args=connect_args,
-)
+# Keep NullPool in test mode (avoids cross-loop asyncpg pool issues in pytest);
+# use persistent pooling in dev/staging/production for fast response times.
+if (settings.app_env or "").strip().lower() == "test":
+    engine = create_async_engine(
+        settings.database_url,
+        echo=False,
+        pool_pre_ping=True,
+        poolclass=NullPool,
+        connect_args=connect_args,
+    )
+else:
+    engine = create_async_engine(
+        settings.database_url,
+        echo=False,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=20,
+        pool_recycle=1800,
+        connect_args=connect_args,
+    )
 
 
 AsyncSessionLocal = async_sessionmaker(

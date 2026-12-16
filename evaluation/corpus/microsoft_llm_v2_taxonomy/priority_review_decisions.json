@@ -1,0 +1,424 @@
+{
+  "decisions": [
+    {
+      "claim_id": "d89e6fc4-386c-5bd8-8016-a67b8e942b74",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "001fb069-4d0e-54d0-b4cd-6c81b2ca84d0",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "ccb79708-261d-57b2-a6e8-0e35bf4600ec",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "c93e4546-2a30-57a0-8bbe-31e629b90055",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "7edd6cb4-587b-5244-99e6-b7706f621e9b",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "8fc380af-afe9-585c-8a66-523ab42981cb",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "f91d7360-5be0-51ba-9ff1-2c63c990d1b9",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "68ebaa86-fd35-5652-b3b8-f49ee84a996b",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "9614d28c-b75d-5325-9217-cd034db3b081",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "9142f0a1-181f-5fb7-86e4-f72938bc9f44",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "283b9473-8af7-5bc6-b69b-08b13ba8cc58",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "aad228a5-892a-5a9b-8abf-509ebb19c288",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "a0e996d5-d22e-54d8-b8d8-3b3efc28c9dd",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "57c862cb-4aeb-5f3b-832e-c4b1cb7edf0a",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "dae8088d-0729-5a97-a47a-89e270fa4227",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "69522ab5-3daa-5b2f-bb7b-327f6d58cbe0",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "b4d7a1f7-80f2-59dd-80a1-de690d056312",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "034f9341-74fd-596d-9229-c99628448594",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "808368f8-2169-5fa3-b434-c7135a9ef8de",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "0e2b6957-b053-508b-a824-e882e9156f53",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "e46f5866-b76c-5f96-801d-e2d71398db28",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "fd2eaf83-431b-5768-8383-6b4682ca57f3",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "15fb3151-d1f6-5e10-8a3c-b28ef68f516d",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "fc6d79d0-28bf-538c-87d7-e1d9175c93e5",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "50717266-0dba-5fae-8208-a4bb4676c223",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "d20cad63-bb30-5e2f-b0a4-d353a4af050c",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "33066933-9949-5dcb-9ead-177d0cb6e93e",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "518df47f-78b4-5a96-b383-58fdec76ea3f",
+      "decision": "DEFERRED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "corrupt_subject_or_wrong_modality"
+    },
+    {
+      "claim_id": "2d58a7bb-2ea7-543e-bf30-ddacfe6b89d0",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "ac7ffa46-a76e-55ab-86a0-2f3af51f8761",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "cce8b158-210d-5e52-a8cc-24751ffb1d03",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "924d64aa-0418-55e3-ba9e-0fdce0a2447c",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "4523c335-37cb-5f27-91f1-9c834e97e9aa",
+      "decision": "DEFERRED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "unresolved_pronoun_it"
+    },
+    {
+      "claim_id": "1f2d8f1f-ce72-50f8-92c5-02b0643c2c2e",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "c5085651-fd6a-5b55-b87a-1fa35d95dde1",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "ad50c00b-996b-5c9c-85b3-a8adf5413313",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "78ec6bb1-25b9-5929-a0b4-7263d8b4836b",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "43d13d77-045b-5dd6-b49e-a1c2fb9da942",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "d0edf144-56ea-5f9c-9c31-0f10dde26e81",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "5ec0b18a-4d48-5010-8cf1-7cf7f7e8d6d2",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "d03e4c60-3fb2-5c15-9df1-05e8e6a7a1f5",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "5ec50915-3e05-5b48-8fdf-1b6f2e7d4657",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "f302ef4e-5d1d-5347-bf02-978fab7afa60",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "c2d53d87-95a0-5790-8a87-3982667444cb",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "de7bcf2e-13a3-5582-ab52-c1202ef24de8",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "3c76279e-7c3f-5968-b447-6da69ac02f1b",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "d32e8964-d570-564d-bacd-3261001a8f57",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "2d2be1ca-7327-5a3d-8b9e-8c36d3038112",
+      "decision": "DEFERRED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "truncated_clause_missing_condition"
+    },
+    {
+      "claim_id": "0b8a483e-e6bb-50de-a49c-6f2ef4c191c7",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "8736c8c0-8e88-55ba-a7af-cc0f298324bb",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "c28edb01-a24d-5468-bdc1-9be1d49ed6a2",
+      "decision": "DEFERRED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "noisy_web_nav_header_concatenation"
+    },
+    {
+      "claim_id": "6369e6a3-7edb-5865-8e1b-a83fed127179",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "f813eda8-50fc-5c05-9041-f2b4d948382e",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "7f0b6106-ecaf-58a8-a2a7-e47937d66fda",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "0331e97e-c94a-5166-9562-6c880864b1cd",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "c8e9bdc4-a75a-5c9a-a114-625c8cb27cda",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "970463c2-9002-57fd-ba0c-80b31a72b96f",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "6037f0b7-87b2-5fc0-8d18-783ec2cc8058",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "25f4ec54-8b3c-5e33-86cf-71affc838974",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "605f4fca-d22b-509e-8bb3-50c1b1579f07",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "8e5c4560-8389-5b9c-9d53-11d733c58877",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "3273f808-c63a-59cd-9c11-b183c64dd5a6",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_grounded_claim"
+    },
+    {
+      "claim_id": "fd502d4a-7d67-579b-9938-7ea5847e6340",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "2b050ab1-7755-58e3-b933-9c3894d0aceb",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "13b42fd8-fb04-5c5b-a2c8-460b6188a178",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "8e1ba668-2639-508c-9680-03308a27e109",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "d0c02042-98d2-511f-b47d-af466536baaa",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "12ffc42f-eb83-5d2d-a7d1-96b6f71099df",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "9372c80e-7ec3-5457-a858-6d2aa8901b6d",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    },
+    {
+      "claim_id": "0be5e57c-c8ce-574e-9753-3868bee423ae",
+      "decision": "APPROVED",
+      "reviewer": "human_audit_v2_priority",
+      "reason": "clear_operative_gsa_clause"
+    }
+  ]
+}

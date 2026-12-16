@@ -1,3 +1,4 @@
+import hashlib
 import io
 import logging
 import os
@@ -6,22 +7,27 @@ import textwrap
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
+from app.core.security import decode_token
 from app.db.database import get_db
-from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus, SourceFamily, SourceIntent
+from app.db.enums import ClaimStatus, ConflictStatus, IngestionJobStatus, RecordStatus, SourceFamily, SourceIntent
 from app.db.models.claim import Claim
 from app.db.models.claim_conflict import ClaimConflict
 from app.db.models.data_source import DataSource
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
+from app.db.models.ingestion_job import IngestionJob
 from app.db.models.organization import Organization
+from app.db.models.user import User
 from app.db.repositories.document_repository import DocumentRepository
 from app.ingestion.document_ingestion import DocumentIngestionService
 from app.normalization.normalizer import DocumentNormalizer
@@ -40,8 +46,176 @@ from app.services.claim_gate_evaluator import ClaimGateEvaluator
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+batch_router = APIRouter(prefix="/document-batches", tags=["documents"])
 
 STORAGE_UPLOADS_DIR = Path(__file__).resolve().parents[3] / "storage" / "uploads"
+
+
+async def _authorize_ingestion_scope(
+    db: AsyncSession,
+    organization_id: uuid.UUID | None,
+    authorization: str | None = None,
+    x_user_role: str | None = None,
+    require_write: bool = False,
+) -> User | None:
+    """Enforce server-side org/role authorization when credentials or role headers are supplied."""
+    current_user: User | None = None
+    if authorization:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authorization header")
+        try:
+            payload = decode_token(token)
+            user_id = uuid.UUID(str(payload.get("sub")))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+        res = await db.execute(select(User).where(User.id == user_id))
+        current_user = res.scalar_one_or_none()
+        if current_user is None or not getattr(current_user, "is_active", True):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+        if organization_id is not None and current_user.organization_id != organization_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization access denied")
+        if require_write and str(current_user.role or "").lower() in ("viewer", "auditor"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for document ingestion")
+    elif require_write and x_user_role and x_user_role.lower().strip() in ("viewer", "auditor"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for document ingestion")
+    return current_user
+
+
+async def _find_idempotent_job(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    content_hash: str,
+) -> IngestionJob | None:
+    """Return an existing non-failed ingestion job for the same SHA-256 and org/workspace scope."""
+    stmt = (
+        select(IngestionJob)
+        .where(
+            IngestionJob.organization_id == organization_id,
+            IngestionJob.content_hash == content_hash,
+            IngestionJob.status.notin_([IngestionJobStatus.FAILED.value, IngestionJobStatus.CANCELLED.value]),
+        )
+        .order_by(IngestionJob.created_at.desc())
+    )
+    if workspace_id is not None:
+        stmt = stmt.where(IngestionJob.workspace_id == workspace_id)
+    res = await db.execute(stmt.limit(1))
+    return res.scalar_one_or_none()
+
+
+async def _enqueue_ingestion_job(
+    db: AsyncSession,
+    *,
+    raw_bytes: bytes,
+    filename: str,
+    relative_path: str | None,
+    organization_id: uuid.UUID,
+    source_id: uuid.UUID,
+    folder_id: uuid.UUID | None,
+    title: str | None,
+    document_type: str,
+    external_id: str | None,
+    provider: str | None,
+    use_mock: bool,
+    source_family: str | None,
+    source_intent: str | None,
+    batch_id: uuid.UUID | None = None,
+    created_by_user_id: uuid.UUID | None = None,
+) -> tuple[IngestionJob, Document, DocumentVersion, uuid.UUID, bool]:
+    """Persist raw bytes + Document/DocumentVersion + QUEUED IngestionJob, or return idempotent match."""
+    content_hash = hashlib.sha256(raw_bytes).hexdigest()
+    clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
+    doc_title = (title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()).replace("\x00", "").strip()
+    base_file_id = os.path.basename((relative_path or filename).replace("\\", "/"))
+    doc_external_id = (external_id or f"file://{base_file_id}").replace("\x00", "").strip()
+
+    resolved_folder_id = await _resolve_folder_path(
+        db,
+        organization_id,
+        relative_path=relative_path,
+        base_folder_id=folder_id,
+        default_title=doc_title,
+        doc_type=document_type,
+    )
+
+    existing_job = await _find_idempotent_job(db, organization_id, resolved_folder_id, content_hash)
+    if existing_job is not None:
+        doc = await db.get(Document, existing_job.document_id)
+        ver = await db.get(DocumentVersion, existing_job.document_version_id) if existing_job.document_version_id else None
+        if doc is not None:
+            return existing_job, doc, ver, resolved_folder_id, True
+
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
+    placeholder_content = f"[Queued for background ingestion: {clean_name}]"
+    doc_in = DocumentCreate(
+        organization_id=organization_id,
+        source_id=resolved_source_id,
+        folder_id=resolved_folder_id,
+        title=doc_title,
+        content=placeholder_content,
+        document_type=document_type.replace("\x00", ""),
+        external_id=doc_external_id,
+        metadata={"filename": filename, "file_size": len(raw_bytes), "upload_mode": "async_queued", "sha256": content_hash},
+    )
+    ingestion_service = DocumentIngestionService(db)
+    document, version, _ = await ingestion_service.ingest_document(doc_in)
+    document.status = RecordStatus.PROCESSING
+    document.content_hash = content_hash
+    _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
+
+    job = IngestionJob(
+        id=uuid.uuid4(),
+        document_id=document.id,
+        document_version_id=version.id,
+        batch_id=batch_id,
+        organization_id=organization_id,
+        workspace_id=resolved_folder_id,
+        created_by_user_id=created_by_user_id,
+        content_hash=content_hash,
+        filename=filename,
+        relative_path=relative_path,
+        document_type=document_type.replace("\x00", ""),
+        source_family=source_family,
+        source_intent=source_intent,
+        provider=provider,
+        use_mock=use_mock,
+        status=IngestionJobStatus.QUEUED.value,
+        stage=IngestionJobStatus.QUEUED.value,
+        progress_percent=0,
+        max_retries=int(getattr(settings, "ingestion_job_max_retries", 3)),
+        checkpoint_data={},
+    )
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    await db.refresh(document)
+
+    from app.workers.ingestion_worker import global_ingestion_worker
+    global_ingestion_worker.notify()
+    return job, document, version, resolved_folder_id, False
+
+
+def _serialize_ingestion_job(job: IngestionJob) -> dict:
+    return {
+        "document_id": str(job.document_id),
+        "ingestion_job_id": str(job.id),
+        "batch_id": str(job.batch_id) if job.batch_id else None,
+        "status": job.status,
+        "stage": job.stage,
+        "progress_percent": job.progress_percent,
+        "units_total": job.units_total,
+        "units_completed": job.units_completed,
+        "chunks_total": job.chunks_total,
+        "chunks_completed": job.chunks_completed,
+        "claims_extracted": job.claims_extracted,
+        "claims_quarantined": job.claims_quarantined,
+        "error": job.error,
+        "retry_count": job.retry_count,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
 
 
 async def _get_claims_counts_for_documents(
@@ -245,7 +419,7 @@ def _persist_uploaded_file_bytes(doc_id: uuid.UUID, filename: str, raw_bytes: by
     try:
         doc_dir = STORAGE_UPLOADS_DIR / str(doc_id)
         doc_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = os.path.basename(filename or "document.pdf")
+        safe_name = os.path.basename((filename or "document.pdf").replace("\\", "/"))
         (doc_dir / safe_name).write_bytes(raw_bytes)
         if safe_name.lower().endswith(".pdf"):
             (STORAGE_UPLOADS_DIR / f"{doc_id}.pdf").write_bytes(raw_bytes)
@@ -269,67 +443,206 @@ def _escape_pdf_text(text: str) -> str:
     return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def _clean_inline_markdown(text: str) -> str:
+    """Strip inline markdown syntax for clean plain-text PDF rendering."""
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text or "")
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    s = re.sub(r"\*([^*]+)\*", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    return s
+
+
 def _build_pdf_bytes_from_document(title: str, external_id: str | None, content: str) -> bytes:
-    """Builds a standards-compliant multi-page PDF 1.4 binary stream from the full original document content."""
-    raw_lines = (content or "").splitlines()
+    """Builds an A4 PDF 1.4 stream styled to match the Document Preview UI (top/bottom rules, footer, structured blocks & tables)."""
+    raw_lines = (content or "").lstrip("\ufeff").splitlines()
     if not raw_lines:
         raw_lines = [title or "Enterprise Document"]
 
-    # Prepare wrapped lines with style metadata: (text, font_key, font_size, leading, indent)
-    styled_lines: list[tuple[str, str, int, int, int]] = []
-    styled_lines.append((title or "Document", "/F2", 15, 22, 0))
-    if external_id:
-        styled_lines.append((f"Source URI: {external_id}", "/F1", 9, 16, 0))
-    styled_lines.append(("", "/F1", 10, 10, 0))
+    # Check if content already starts with an H1 matching title (avoid duplicate title)
+    first_non_empty = next((l.strip() for l in raw_lines if l.strip()), "")
+    has_leading_h1 = first_non_empty.startswith("# ")
 
-    for line in raw_lines:
-        stripped = line.strip()
+    # Render items:
+    # ("text", text, font_key, font_size, leading, indent)
+    # ("break",)
+    # ("table_row", wrapped_cells_per_col, col_widths, is_header, row_height)
+    render_items: list[tuple] = []
+    if not has_leading_h1:
+        doc_title = title or "Document"
+        for w in textwrap.wrap(doc_title, width=62) or [doc_title]:
+            render_items.append(("text", w, "/F2", 14, 20, 0))
+        render_items.append(("text", "", "/F1", 9, 8, 0))
+
+    def _flush_table_block(tbl_lines: list[str]) -> None:
+        parsed_rows: list[list[str]] = []
+        for tl in tbl_lines:
+            if re.match(r"^\|[\s:\-\|]+\|$", tl):
+                continue
+            cells = [_clean_inline_markdown(c.strip()) for c in tl.strip("|").split("|")]
+            if any(cells):
+                parsed_rows.append(cells)
+        if not parsed_rows:
+            return
+        num_cols = max(len(r) for r in parsed_rows)
+        if num_cols <= 0:
+            return
+        norm_rows = [r + [""] * (num_cols - len(r)) for r in parsed_rows]
+
+        # Compute proportional column widths across 507pt (x=44..551)
+        total_w = 507.0
+        col_weights = []
+        for c_i in range(num_cols):
+            max_len = max([len(r[c_i]) for r in norm_rows] + [6])
+            col_weights.append(min(max(max_len, 8), 48))
+        weight_sum = sum(col_weights) or 1
+        min_col_w = min(64.0, total_w / num_cols)
+        raw_widths = [max(min_col_w, (w / weight_sum) * total_w) for w in col_weights]
+        scale = total_w / sum(raw_widths)
+        col_widths = [round(w * scale, 2) for w in raw_widths]
+        # Adjust rounding drift on last column
+        col_widths[-1] = round(total_w - sum(col_widths[:-1]), 2)
+
+        render_items.append(("text", "", "/F1", 9, 4, 0))
+        for r_idx, row in enumerate(norm_rows):
+            is_header = r_idx == 0
+            wrapped_cols: list[list[str]] = []
+            for c_i, cell_txt in enumerate(row):
+                usable_w = max(24.0, col_widths[c_i] - 10.0)
+                max_chars = max(6, int(usable_w / 4.65))
+                w_lines = textwrap.wrap(cell_txt, width=max_chars, break_long_words=True) if cell_txt else [""]
+                wrapped_cols.append(w_lines or [""])
+            max_lines = max(len(wl) for wl in wrapped_cols)
+            row_h = max(18.0, max_lines * 11.5 + 8.0)
+            render_items.append(("table_row", wrapped_cols, col_widths, is_header, row_h))
+        render_items.append(("text", "", "/F1", 9, 6, 0))
+
+    i = 0
+    while i < len(raw_lines):
+        stripped = raw_lines[i].strip()
         if not stripped:
-            styled_lines.append(("", "/F1", 10, 10, 0))
+            render_items.append(("text", "", "/F1", 9, 7, 0))
+            i += 1
+            continue
+        if stripped.startswith("|") and stripped.endswith("|"):
+            tbl_buf: list[str] = []
+            while i < len(raw_lines):
+                cand = raw_lines[i].strip()
+                if cand.startswith("|") and cand.endswith("|"):
+                    tbl_buf.append(cand)
+                    i += 1
+                else:
+                    break
+            _flush_table_block(tbl_buf)
+            continue
+        i += 1
+        if re.match(r"^##\s*page\s+\d+\s*$", stripped, re.IGNORECASE):
+            if len(render_items) > 3:
+                render_items.append(("break",))
+            continue
+        if re.match(r"^(-{3,}|\*{3,}|_{3,})$", stripped):
+            render_items.append(("text", "", "/F1", 9, 10, 0))
             continue
         if stripped.startswith("# "):
-            heading = stripped[2:].strip()
-            for w in textwrap.wrap(heading, width=68) or [heading]:
-                styled_lines.append((w, "/F2", 13, 19, 0))
+            heading = _clean_inline_markdown(stripped[2:].strip())
+            for w in textwrap.wrap(heading, width=62) or [heading]:
+                render_items.append(("text", w, "/F2", 14, 20, 0))
+            render_items.append(("text", "", "/F1", 9, 6, 0))
         elif stripped.startswith("## "):
-            heading = stripped[3:].strip()
-            for w in textwrap.wrap(heading, width=74) or [heading]:
-                styled_lines.append((w, "/F2", 11, 17, 0))
+            heading = _clean_inline_markdown(stripped[3:].strip())
+            render_items.append(("text", "", "/F1", 9, 4, 0))
+            for w in textwrap.wrap(heading, width=72) or [heading]:
+                render_items.append(("text", w, "/F2", 11, 16, 0))
         elif stripped.startswith("### "):
-            heading = stripped[4:].strip()
+            heading = _clean_inline_markdown(stripped[4:].strip())
             for w in textwrap.wrap(heading, width=78) or [heading]:
-                styled_lines.append((w, "/F2", 10, 15, 0))
+                render_items.append(("text", w, "/F2", 10, 15, 0))
+        elif stripped.startswith(">"):
+            q_text = _clean_inline_markdown(stripped.lstrip(">").strip())
+            for w in textwrap.wrap(q_text, width=82) or [q_text]:
+                render_items.append(("text", w, "/F1", 9, 14, 14))
         else:
-            clean_line = stripped.replace("**", "")
-            is_bullet = clean_line.startswith(("- ", "* "))
-            wrap_width = 84 if not is_bullet else 80
+            clean_line = _clean_inline_markdown(stripped)
+            is_bullet = bool(re.match(r"^(?:[-*+]|\d+\.)\s+", clean_line))
+            wrap_width = 86 if is_bullet else 92
             wrapped = textwrap.wrap(clean_line, width=wrap_width) or [clean_line]
-            for idx, w in enumerate(wrapped):
-                indent = 12 if (is_bullet and idx > 0) else (4 if is_bullet else 0)
-                styled_lines.append((w, "/F1", 10, 14, indent))
+            for idx_w, w in enumerate(wrapped):
+                indent = 16 if (is_bullet and idx_w > 0) else (8 if is_bullet else 0)
+                render_items.append(("text", w, "/F1", 9.5, 14, indent))
 
-    # Paginate into US Letter (612 x 792 pt), top=740, bottom=55
+    # Paginate into A4 (595 x 842 pt): top rule y=806, body y=782..70, bottom rule y=52, footer y=34
     pages_streams: list[str] = []
     idx = 0
-    total_lines = len(styled_lines)
-    while idx < total_lines:
-        y = 742
-        ops = ["BT"]
-        # Top header rule
-        while idx < total_lines and y >= 60:
-            txt, font_key, fsize, leading, indent = styled_lines[idx]
+    total_items = len(render_items)
+    while idx < total_items:
+        y = 782.0
+        ops: list[str] = []
+        in_text = False
+        while idx < total_items and y >= 70.0:
+            item = render_items[idx]
+            kind = item[0]
+            if kind == "break":
+                idx += 1
+                if y < 775.0:
+                    break
+                continue
+            if kind == "table_row":
+                _, wrapped_cols, col_widths, is_header, row_h = item
+                if y - row_h < 68.0 and y < 775.0:
+                    break
+                idx += 1
+                if in_text:
+                    ops.append("ET")
+                    in_text = False
+                row_top = y + 10.0
+                row_bot = row_top - row_h
+                x_cursor = 44.0
+                # Background fill for header or alternating subtle tint
+                if is_header:
+                    ops.append("0.945 0.953 0.969 rg")
+                    ops.append(f"44.0 {row_bot:.2f} 507.0 {row_h:.2f} re f")
+                # Cell borders
+                ops.append("0.796 0.835 0.882 RG 0.5 w")
+                ops.append(f"44.0 {row_bot:.2f} 507.0 {row_h:.2f} re S")
+                for cw in col_widths[:-1]:
+                    x_cursor += cw
+                    ops.append(f"{x_cursor:.2f} {row_bot:.2f} m {x_cursor:.2f} {row_top:.2f} l S")
+                # Cell text
+                ops.append("0.059 0.090 0.165 rg")
+                ops.append("BT")
+                font_key = "/F2" if is_header else "/F1"
+                ops.append(f"{font_key} 8.5 Tf")
+                cx = 44.0
+                for c_i, w_lines in enumerate(wrapped_cols):
+                    for l_i, c_line in enumerate(w_lines):
+                        if not c_line:
+                            continue
+                        cy = row_top - 11.5 - (l_i * 11.5)
+                        esc = _escape_pdf_text(c_line)
+                        ops.append(f"1 0 0 1 {cx + 5.0:.2f} {cy:.2f} Tm ({esc}) Tj")
+                    cx += col_widths[c_i]
+                ops.append("ET")
+                y -= row_h
+                continue
+
+            # Regular text line
+            _, txt, font_key, fsize, leading, indent = item
             idx += 1
             if txt:
+                if not in_text:
+                    ops.append("0.059 0.090 0.165 rg")
+                    ops.append("BT")
+                    in_text = True
                 esc = _escape_pdf_text(txt)
-                x = 50 + indent
+                x = 44 + indent
                 ops.append(f"{font_key} {fsize} Tf")
-                ops.append(f"1 0 0 1 {x} {y} Tm ({esc}) Tj")
+                ops.append(f"1 0 0 1 {x} {y:.2f} Tm ({esc}) Tj")
             y -= leading
-        ops.append("ET")
+        if in_text:
+            ops.append("ET")
         pages_streams.append("\n".join(ops))
 
     if not pages_streams:
-        pages_streams = ["BT /F2 14 Tf 1 0 0 1 50 730 Tm (Document) Tj ET"]
+        pages_streams = ["0.059 0.090 0.165 rg\nBT /F2 14 Tf 1 0 0 1 44 782 Tm (Document) Tj ET"]
 
     # Assemble PDF objects:
     # 1: Catalog, 2: Pages, 3: Font Regular (/F1), 4: Font Bold (/F2)
@@ -342,19 +655,28 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
     objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
     objects[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
 
+    footer_title = _escape_pdf_text(f"\xa9 {title or 'Document'}")
     for i, stream_text in enumerate(pages_streams):
         page_obj_id = 5 + 2 * i
         content_obj_id = 6 + 2 * i
-        # Add page number footer
-        footer = f"\nBT /F1 8 Tf 1 0 0 1 280 32 Tm (Page {i + 1} of {num_pages}) Tj ET"
-        full_stream = (stream_text + footer).encode("latin-1", errors="replace")
+        page_label = f"Page {i + 1} of {num_pages}"
+        page_x = max(430, 551 - int(len(page_label) * 4.3))
+        decorations = (
+            # Top & bottom horizontal rules (#D4B996 -> 0.831 0.725 0.588)
+            "\nq 0.831 0.725 0.588 RG 1.2 w 44 806 m 551 806 l S 44 52 m 551 52 l S Q\n"
+            # Footer text (#64748B -> 0.392 0.455 0.545)
+            f"0.392 0.455 0.545 rg\n"
+            f"BT /F1 8.5 Tf 1 0 0 1 44 34 Tm ({footer_title}) Tj ET\n"
+            f"BT /F1 8.5 Tf 1 0 0 1 {page_x} 34 Tm ({_escape_pdf_text(page_label)}) Tj ET"
+        )
+        full_stream = (stream_text + decorations).encode("latin-1", errors="replace")
         objects[content_obj_id] = (
             f"<< /Length {len(full_stream)} >>\nstream\n".encode("ascii")
             + full_stream
             + b"\nendstream"
         )
         objects[page_obj_id] = (
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
             f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
             f"/Contents {content_obj_id} 0 R >>"
         ).encode("ascii")
@@ -443,8 +765,7 @@ async def create_document(
 
 @router.post(
     "/upload",
-    response_model=DocumentIngestionResult,
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_document_file(
     file: UploadFile = File(...),
@@ -455,13 +776,47 @@ async def upload_document_file(
     title: str | None = Form(None),
     document_type: str = Form("policy"),
     external_id: str | None = Form(None),
+    sync: bool = Form(False),
+    authorization: str | None = Header(None),
+    x_user_role: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload a file (.pdf, .docx, .txt, .md, .json, .csv) and ingest into PostgreSQL."""
-    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
-    import io
+    """Upload a file (.pdf, .docx, .txt, .md, .json, .csv). Returns 202 Accepted in async mode or 201 in sync mode."""
+    current_user = await _authorize_ingestion_scope(
+        db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
+    )
     raw_bytes = await file.read()
     filename = file.filename or "uploaded_doc.txt"
+
+    if settings.enable_async_ingestion and not sync:
+        job, document, _, _, deduplicated = await _enqueue_ingestion_job(
+            db,
+            raw_bytes=raw_bytes,
+            filename=filename,
+            relative_path=relative_path,
+            organization_id=organization_id,
+            source_id=source_id,
+            folder_id=folder_id,
+            title=title,
+            document_type=document_type,
+            external_id=external_id,
+            provider=None,
+            use_mock=False,
+            source_family=None,
+            source_intent=None,
+            created_by_user_id=current_user.id if current_user else None,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "document_id": str(document.id),
+                "ingestion_job_id": str(job.id),
+                "status": job.status,
+                "deduplicated": deduplicated,
+            },
+        )
+
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
     doc_title = title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
     doc_title = doc_title.replace("\x00", "").strip()
@@ -552,7 +907,7 @@ async def upload_document_file(
 
 @router.post(
     "/upload-and-extract",
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_and_extract_document(
     file: UploadFile = File(...),
@@ -567,9 +922,62 @@ async def upload_and_extract_document(
     provider: str | None = Form(None),
     source_family: str | None = Form(None),
     source_intent: str | None = Form(None),
+    sync: bool = Form(False),
+    authorization: str | None = Header(None),
+    x_user_role: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload a file, parse text, extract atomic claims, score trust, and run conflict checks in 1 atomic pipeline."""
+    """Upload a file and enqueue durable background extraction (202 Accepted), or run synchronously if sync=True / async disabled."""
+    current_user = await _authorize_ingestion_scope(
+        db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
+    )
+    raw_bytes = await file.read()
+    filename = file.filename or "uploaded_doc.txt"
+
+    if settings.enable_async_ingestion and not sync:
+        job, document, version, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
+            db,
+            raw_bytes=raw_bytes,
+            filename=filename,
+            relative_path=relative_path,
+            organization_id=organization_id,
+            source_id=source_id,
+            folder_id=folder_id,
+            title=title,
+            document_type=document_type,
+            external_id=external_id,
+            provider=provider,
+            use_mock=use_mock,
+            source_family=source_family,
+            source_intent=source_intent,
+            created_by_user_id=current_user.id if current_user else None,
+        )
+        folder_res = await db.execute(select(Folder).where(Folder.id == resolved_folder_id))
+        folder_obj = folder_res.scalar_one_or_none()
+        folder_name = folder_obj.name if folder_obj else "Inbox"
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "success": True,
+                "async_mode": True,
+                "document_id": str(document.id),
+                "ingestion_job_id": str(job.id),
+                "status": job.status,
+                "deduplicated": deduplicated,
+                "document": {
+                    "id": str(document.id),
+                    "title": document.title,
+                    "status": document.status.value if hasattr(document.status, "value") else str(document.status),
+                    "folder_id": str(resolved_folder_id),
+                },
+                "current_version": {"id": str(version.id), "version_number": version.version_number} if version else None,
+                "folder_id": str(resolved_folder_id),
+                "folder_name": folder_name,
+                "relative_path": relative_path or filename,
+                "message": f"Queued '{filename}' for background ingestion.",
+            },
+        )
+
     resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     import io
     import time
@@ -580,8 +988,6 @@ async def upload_and_extract_document(
     from app.db.repositories.claim_repository import ClaimRepository
 
     start_time = time.time()
-    raw_bytes = await file.read()
-    filename = file.filename or "uploaded_doc.txt"
     clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
     doc_title = title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
     doc_title = doc_title.replace("\x00", "").strip()
@@ -667,6 +1073,7 @@ async def upload_and_extract_document(
             external_id=doc_external_id,
             persist_to_db=True,
             document_version_id=version.id,
+            parsed_content=content_text,
         )
 
         unified_res = await UnifiedExtractionPipeline.execute(
@@ -782,8 +1189,12 @@ async def upload_and_extract_document(
 
 
 @router.post(
+    "/upload-folder-batch",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@router.post(
     "/upload-folder",
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 async def upload_folder_batch(
     files: list[UploadFile] = File(...),
@@ -796,9 +1207,15 @@ async def upload_folder_batch(
     provider: str | None = Form(None),
     source_family: str | None = Form(None),
     source_intent: str | None = Form(None),
+    sync: bool = Form(False),
+    authorization: str | None = Header(None),
+    x_user_role: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Batch upload an entire folder with multiple files preserving relative subfolder structure."""
+    """Batch upload an entire folder preserving subfolder structure; returns 202 Accepted with batch_id & job IDs."""
+    current_user = await _authorize_ingestion_scope(
+        db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
+    )
     import json
     paths = []
     if relative_paths_json:
@@ -806,6 +1223,56 @@ async def upload_folder_batch(
             paths = json.loads(relative_paths_json)
         except Exception:
             paths = []
+
+    if settings.enable_async_ingestion and not sync:
+        batch_id = uuid.uuid4()
+        job_ids = []
+        results = []
+        for idx, file in enumerate(files):
+            rel_path = paths[idx] if idx < len(paths) else (file.filename or "doc.txt")
+            raw_bytes = await file.read()
+            filename = file.filename or "uploaded_doc.txt"
+            job, document, _, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
+                db,
+                raw_bytes=raw_bytes,
+                filename=filename,
+                relative_path=rel_path,
+                organization_id=organization_id,
+                source_id=source_id,
+                folder_id=folder_id,
+                title=None,
+                document_type=document_type,
+                external_id=f"file://{rel_path}",
+                provider=provider,
+                use_mock=use_mock,
+                source_family=source_family,
+                source_intent=source_intent,
+                batch_id=batch_id,
+                created_by_user_id=current_user.id if current_user else None,
+            )
+            job_ids.append(str(job.id))
+            results.append({
+                "document_id": str(document.id),
+                "ingestion_job_id": str(job.id),
+                "title": document.title,
+                "filename": filename,
+                "relative_path": rel_path,
+                "folder_id": str(resolved_folder_id),
+                "status": job.status,
+                "deduplicated": deduplicated,
+            })
+
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "success": True,
+                "batch_id": str(batch_id),
+                "ingestion_job_ids": job_ids,
+                "status": IngestionJobStatus.QUEUED.value,
+                "total_files": len(files),
+                "documents": results,
+            },
+        )
 
     resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     results = []
@@ -887,6 +1354,83 @@ async def move_document_to_folder(
 
 
 
+@router.get("/{document_id}/ingestion-status")
+async def get_document_ingestion_status(
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID | None = Query(None),
+    authorization: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return real-time durable ingestion status and progress for a document."""
+    res = await db.execute(
+        select(IngestionJob)
+        .where(IngestionJob.document_id == document_id)
+        .order_by(IngestionJob.created_at.desc())
+        .limit(1)
+    )
+    job = res.scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingestion job not found for document")
+
+    await _authorize_ingestion_scope(db, job.organization_id, authorization=authorization, require_write=False)
+    if organization_id is not None and organization_id != job.organization_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization status access denied")
+
+    return _serialize_ingestion_job(job)
+
+
+@batch_router.get("/{batch_id}/ingestion-status")
+async def get_batch_ingestion_status(
+    batch_id: uuid.UUID,
+    organization_id: uuid.UUID | None = Query(None),
+    authorization: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return aggregated durable ingestion status for a folder batch."""
+    res = await db.execute(
+        select(IngestionJob)
+        .where(IngestionJob.batch_id == batch_id)
+        .order_by(IngestionJob.created_at.asc())
+    )
+    jobs = list(res.scalars().all())
+    if not jobs:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingestion batch not found")
+
+    batch_org_id = jobs[0].organization_id
+    await _authorize_ingestion_scope(db, batch_org_id, authorization=authorization, require_write=False)
+    if organization_id is not None and organization_id != batch_org_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization batch access denied")
+
+    statuses = {j.status for j in jobs}
+    if statuses <= {IngestionJobStatus.READY.value}:
+        overall_status = IngestionJobStatus.READY.value
+    elif IngestionJobStatus.FAILED.value in statuses and statuses <= {IngestionJobStatus.READY.value, IngestionJobStatus.FAILED.value, IngestionJobStatus.QUARANTINED.value}:
+        overall_status = IngestionJobStatus.FAILED.value
+    elif statuses == {IngestionJobStatus.QUARANTINED.value}:
+        overall_status = IngestionJobStatus.QUARANTINED.value
+    elif IngestionJobStatus.EXTRACTING.value in statuses:
+        overall_status = IngestionJobStatus.EXTRACTING.value
+    elif IngestionJobStatus.PARSING.value in statuses:
+        overall_status = IngestionJobStatus.PARSING.value
+    else:
+        overall_status = jobs[0].status
+
+    avg_progress = round(sum(j.progress_percent for j in jobs) / len(jobs))
+    return {
+        "batch_id": str(batch_id),
+        "status": overall_status,
+        "progress_percent": avg_progress,
+        "total_documents": len(jobs),
+        "units_total": sum(j.units_total for j in jobs),
+        "units_completed": sum(j.units_completed for j in jobs),
+        "chunks_total": sum(j.chunks_total for j in jobs),
+        "chunks_completed": sum(j.chunks_completed for j in jobs),
+        "claims_extracted": sum(j.claims_extracted for j in jobs),
+        "claims_quarantined": sum(j.claims_quarantined for j in jobs),
+        "documents": [_serialize_ingestion_job(j) for j in jobs],
+    }
+
+
 @router.get("/{document_id}", response_model=DocumentResponse)
 async def get_document(
     document_id: uuid.UUID,
@@ -905,8 +1449,130 @@ async def get_document(
     return resp
 
 
+@router.get("/{document_id}/structured")
+async def get_document_structured(
+    document_id: uuid.UUID,
+    version: int | None = Query(None, description="Optional canonical version number"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns CanonicalDocument v2.0 JSON for format-aware preview, outline, tables, and editing."""
+    from app.ingestion.document_engine import default_processor_registry
+    import app.ingestion.document_engine.processors  # noqa: F401
+    from app.ingestion.document_engine.storage import default_canonical_store
+
+    repo = DocumentRepository(db)
+    document = await repo.get_by_id_with_versions(document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    if version is not None:
+        loaded = default_canonical_store.load(str(document_id), version=version)
+        if not loaded:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Canonical version {version} not found")
+        return loaded.model_dump()
+
+    cached = default_canonical_store.load(str(document_id))
+    if cached is not None:
+        return cached.model_dump()
+
+    # On-demand generation from stored original binary or Markdown content_uri fallback
+    doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+    pdf_fallback = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+    raw_bytes: bytes | None = None
+    filename = f"{document.title or 'document'}.md"
+
+    if doc_dir.exists():
+        for child in doc_dir.iterdir():
+            if child.is_file():
+                raw_bytes = child.read_bytes()
+                filename = child.name
+                break
+    if raw_bytes is None and pdf_fallback.exists():
+        raw_bytes = pdf_fallback.read_bytes()
+        filename = f"{document.title or 'document'}.pdf"
+
+    if raw_bytes is not None and default_processor_registry.get_processor(filename, raw_bytes) is not None:
+        canon = default_processor_registry.process(
+            raw_bytes=raw_bytes,
+            filename=filename,
+            title=document.title,
+            document_id=str(document_id),
+        )
+        default_canonical_store.save(canon, str(document_id), version=1)
+        return canon.model_dump()
+
+    full_content = document.content_uri or ""
+    if not full_content and document.versions:
+        latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
+        full_content = latest_ver.content_uri or ""
+
+    canon = default_processor_registry.process(
+        raw_bytes=full_content.encode("utf-8"),
+        filename=f"{document.title or 'document'}.md",
+        title=document.title,
+        document_id=str(document_id),
+    )
+    return canon.model_dump()
 
 
+@router.put("/{document_id}/structured")
+async def save_document_structured(
+    document_id: uuid.UUID,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Saves an edited working copy of CanonicalDocument as a new version without mutating the original upload."""
+    from app.ingestion.document_engine.schema import CanonicalDocument
+    from app.ingestion.document_engine.storage import default_canonical_store
+
+    repo = DocumentRepository(db)
+    document = await repo.get_by_id_with_versions(document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    try:
+        canon = CanonicalDocument.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid CanonicalDocument payload: {exc}")
+
+    existing_versions = default_canonical_store.list_versions(str(document_id))
+    next_version = (max(existing_versions) + 1) if existing_versions else 1
+    default_canonical_store.save(canon, str(document_id), version=next_version)
+    return {
+        "success": True,
+        "document_id": str(document_id),
+        "saved_version": next_version,
+        "available_versions": default_canonical_store.list_versions(str(document_id)),
+    }
+
+
+@router.get("/{document_id}/export")
+async def export_structured_document(
+    document_id: uuid.UUID,
+    format: str = Query("pdf", pattern="^(pdf|docx)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Exports the reconstructed CanonicalDocument to PDF or DOCX."""
+    from app.ingestion.document_engine.exporters import DocxExporter, PdfExporter
+    from app.ingestion.document_engine.schema import CanonicalDocument
+
+    raw_struct = await get_document_structured(document_id=document_id, version=None, db=db)
+    canon = CanonicalDocument.model_validate(raw_struct)
+    base_name = (canon.metadata.title or "document").replace('"', "").replace(" ", "_")
+
+    if format == "docx":
+        data = DocxExporter.export(canon)
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="{base_name}.docx"'},
+        )
+    data = PdfExporter.export(canon)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{base_name}_structured.pdf"'},
+    )
 
 
 @router.get("/{document_id}/file")
@@ -914,33 +1580,43 @@ async def get_document_original_file(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
-    """Serves the original uploaded PDF file directly (or renders the full uploaded document content as an inline PDF stream)."""
+    """Serves the original uploaded file directly from disk."""
+    import mimetypes
+
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    # 1. If the exact uploaded PDF binary exists on disk, serve it directly
-    pdf_path = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
-    if pdf_path.exists():
-        safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
-        return Response(
-            content=pdf_path.read_bytes(),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
-        )
+    # 1. If the exact uploaded binary exists on disk, serve it directly
+    for base_dir in (STORAGE_UPLOADS_DIR, Path(__file__).resolve().parents[2] / "storage" / "uploads"):
+        pdf_path = base_dir / f"{document_id}.pdf"
+        if pdf_path.exists():
+            safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
+            return Response(
+                content=pdf_path.read_bytes(),
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
+            )
 
-    doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
-    if doc_dir.exists():
-        for child in doc_dir.iterdir():
-            if child.is_file() and child.suffix.lower() == ".pdf":
+        doc_dir = base_dir / str(document_id)
+        if doc_dir.exists():
+            for child in sorted(doc_dir.iterdir()):
+                if not child.is_file():
+                    continue
+                ext = child.suffix.lower()
+                guessed_mime, _ = mimetypes.guess_type(child.name)
+                media_type = guessed_mime or "application/octet-stream"
+                safe_name = child.name.replace('"', "")
+                is_inline = ext in {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".md", ".html", ".htm"}
+                disp = "inline" if is_inline else "attachment"
                 return Response(
                     content=child.read_bytes(),
-                    media_type="application/pdf",
-                    headers={"Content-Disposition": f'inline; filename="{child.name}"'},
+                    media_type=media_type,
+                    headers={"Content-Disposition": f'{disp}; filename="{safe_name}"'},
                 )
 
-    # 2. Otherwise render the complete original document text (from document.content_uri) as an inline PDF
+    # 2. Fallback if no original binary was persisted on disk
     full_content = document.content_uri or ""
     if not full_content and document.versions:
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
@@ -951,7 +1627,8 @@ async def get_document_original_file(
         external_id=document.external_id,
         content=full_content,
     )
-    safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
+    clean_title = (document.title or "document").replace('"', "")
+    safe_filename = f"{clean_title}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

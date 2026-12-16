@@ -6,6 +6,8 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
+    Integer,
+    JSON,
     String,
     Text,
     text,
@@ -114,6 +116,21 @@ class Claim(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=text("NOW()"),
+    )
+
+    embedding: Mapped[list[float] | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    embedding_model: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+    )
+
+    embedding_dim: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
     )
 
     updated_at: Mapped[datetime] = mapped_column(

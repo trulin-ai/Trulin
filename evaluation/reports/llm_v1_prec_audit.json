@@ -1,0 +1,345 @@
+[
+  {
+    "case_id": "ms_contract_001",
+    "required_claims": [
+      "51d1217c-70ff-59ff-b4f6-dd9141d295b1"
+    ],
+    "selected_claims": [
+      "51d1217c-70ff-59ff-b4f6-dd9141d295b1",
+      "857b4a7b-2cfa-505e-9fb9-c766666fd203",
+      "e1bf5e58-8100-599c-8bec-965f84109884",
+      "efcc55c6-9519-57a9-97ed-de8ced67fbb1"
+    ],
+    "useful_supporting": [
+      "e1bf5e58-8100-599c-8bec-965f84109884",
+      "efcc55c6-9519-57a9-97ed-de8ced67fbb1"
+    ],
+    "irrelevant": [
+      "857b4a7b-2cfa-505e-9fb9-c766666fd203"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.75
+  },
+  {
+    "case_id": "ms_contract_002",
+    "required_claims": [
+      "efcc55c6-9519-57a9-97ed-de8ced67fbb1"
+    ],
+    "selected_claims": [
+      "e1bf5e58-8100-599c-8bec-965f84109884",
+      "da1d9094-f925-5abf-ba71-f8c410e169dc",
+      "efcc55c6-9519-57a9-97ed-de8ced67fbb1",
+      "4e221b6d-7e9f-5d92-876c-9efa044e38c8"
+    ],
+    "useful_supporting": [
+      "e1bf5e58-8100-599c-8bec-965f84109884"
+    ],
+    "irrelevant": [
+      "da1d9094-f925-5abf-ba71-f8c410e169dc",
+      "4e221b6d-7e9f-5d92-876c-9efa044e38c8"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.5
+  },
+  {
+    "case_id": "ms_contract_003",
+    "required_claims": [
+      "a31d5aab-b430-5d0b-80e5-58b09f556e77"
+    ],
+    "selected_claims": [
+      "a31d5aab-b430-5d0b-80e5-58b09f556e77",
+      "eaaca1b2-814c-58b0-9edf-2f9ed4697a89",
+      "5cb0139c-a7c4-5f83-838f-ff2195887400",
+      "e1bf5e58-8100-599c-8bec-965f84109884"
+    ],
+    "useful_supporting": [
+      "eaaca1b2-814c-58b0-9edf-2f9ed4697a89",
+      "e1bf5e58-8100-599c-8bec-965f84109884"
+    ],
+    "irrelevant": [
+      "5cb0139c-a7c4-5f83-838f-ff2195887400"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.75
+  },
+  {
+    "case_id": "ms_contract_mca_001",
+    "required_claims": [
+      "b266f6b8-5499-54d1-ba2c-5dac5d600b4d"
+    ],
+    "selected_claims": [
+      "b266f6b8-5499-54d1-ba2c-5dac5d600b4d",
+      "87363cd6-7b44-55e2-ab55-dcb9a7929ed5",
+      "d6394b65-367c-5b70-a1e0-bcd08461961a",
+      "7629dd81-9780-51c2-b051-a8297117556e"
+    ],
+    "useful_supporting": [
+      "87363cd6-7b44-55e2-ab55-dcb9a7929ed5",
+      "d6394b65-367c-5b70-a1e0-bcd08461961a",
+      "7629dd81-9780-51c2-b051-a8297117556e"
+    ],
+    "irrelevant": [],
+    "strict_precision": 0.25,
+    "useful_precision": 1.0
+  },
+  {
+    "case_id": "ms_dpa_001",
+    "required_claims": [
+      "87c2d401-62c9-51c4-a60a-4a6e24d674e0"
+    ],
+    "selected_claims": [
+      "87c2d401-62c9-51c4-a60a-4a6e24d674e0",
+      "4e221b6d-7e9f-5d92-876c-9efa044e38c8",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba",
+      "b65c9006-3ba5-550a-9bb2-e0c0a52c8eff"
+    ],
+    "useful_supporting": [
+      "4e221b6d-7e9f-5d92-876c-9efa044e38c8",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba"
+    ],
+    "irrelevant": [
+      "b65c9006-3ba5-550a-9bb2-e0c0a52c8eff"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.75
+  },
+  {
+    "case_id": "ms_dpa_002",
+    "required_claims": [
+      "91671398-47cb-50fd-bd16-0fb4948ff269"
+    ],
+    "selected_claims": [
+      "91671398-47cb-50fd-bd16-0fb4948ff269",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba",
+      "b65c9006-3ba5-550a-9bb2-e0c0a52c8eff",
+      "c70602c4-6383-59c3-94a1-86628c455b6a"
+    ],
+    "useful_supporting": [
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba",
+      "c70602c4-6383-59c3-94a1-86628c455b6a"
+    ],
+    "irrelevant": [
+      "b65c9006-3ba5-550a-9bb2-e0c0a52c8eff"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.75
+  },
+  {
+    "case_id": "ms_dpa_003",
+    "required_claims": [
+      "a9b3d5db-9617-5c82-9ce9-09a3c92419d9"
+    ],
+    "selected_claims": [
+      "a9b3d5db-9617-5c82-9ce9-09a3c92419d9",
+      "4e221b6d-7e9f-5d92-876c-9efa044e38c8",
+      "56964e0d-0cf6-5f5a-991e-b401b926be87",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba"
+    ],
+    "useful_supporting": [
+      "4e221b6d-7e9f-5d92-876c-9efa044e38c8",
+      "56964e0d-0cf6-5f5a-991e-b401b926be87",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba"
+    ],
+    "irrelevant": [],
+    "strict_precision": 0.25,
+    "useful_precision": 1.0
+  },
+  {
+    "case_id": "ms_dpa_004",
+    "required_claims": [
+      "f041b53a-3ca0-5742-af45-6bcf7b162559"
+    ],
+    "selected_claims": [
+      "f041b53a-3ca0-5742-af45-6bcf7b162559",
+      "18f84390-f449-5922-aaf4-e37e6034cbbe",
+      "2d371e89-68a6-567e-a026-99ef8cec88c9",
+      "064cec4d-f43a-5216-81c7-1ff6e9507fa0"
+    ],
+    "useful_supporting": [
+      "18f84390-f449-5922-aaf4-e37e6034cbbe",
+      "064cec4d-f43a-5216-81c7-1ff6e9507fa0"
+    ],
+    "irrelevant": [
+      "2d371e89-68a6-567e-a026-99ef8cec88c9"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.75
+  },
+  {
+    "case_id": "ms_dpa_005",
+    "required_claims": [
+      "c0198c03-89fa-5973-a893-99e4ca35a434"
+    ],
+    "selected_claims": [
+      "c0198c03-89fa-5973-a893-99e4ca35a434",
+      "18f84390-f449-5922-aaf4-e37e6034cbbe",
+      "064cec4d-f43a-5216-81c7-1ff6e9507fa0",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba"
+    ],
+    "useful_supporting": [
+      "18f84390-f449-5922-aaf4-e37e6034cbbe",
+      "064cec4d-f43a-5216-81c7-1ff6e9507fa0",
+      "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba"
+    ],
+    "irrelevant": [],
+    "strict_precision": 0.25,
+    "useful_precision": 1.0
+  },
+  {
+    "case_id": "ms_dpa_007",
+    "required_claims": [
+      "0e08e70f-bc71-5527-8678-0a4cee639906"
+    ],
+    "selected_claims": [
+      "0e08e70f-bc71-5527-8678-0a4cee639906",
+      "dbba85a0-1e50-5646-9573-4287681e25ce",
+      "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+    ],
+    "useful_supporting": [
+      "dbba85a0-1e50-5646-9573-4287681e25ce"
+    ],
+    "irrelevant": [
+      "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+    ],
+    "strict_precision": 0.3333,
+    "useful_precision": 0.6667
+  },
+  {
+    "case_id": "ms_dpa_008",
+    "required_claims": [
+      "dbba85a0-1e50-5646-9573-4287681e25ce"
+    ],
+    "selected_claims": [
+      "dbba85a0-1e50-5646-9573-4287681e25ce",
+      "0e08e70f-bc71-5527-8678-0a4cee639906",
+      "eaaca1b2-814c-58b0-9edf-2f9ed4697a89",
+      "a31d5aab-b430-5d0b-80e5-58b09f556e77"
+    ],
+    "useful_supporting": [
+      "0e08e70f-bc71-5527-8678-0a4cee639906"
+    ],
+    "irrelevant": [
+      "eaaca1b2-814c-58b0-9edf-2f9ed4697a89",
+      "a31d5aab-b430-5d0b-80e5-58b09f556e77"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.5
+  },
+  {
+    "case_id": "entra_ca_001",
+    "required_claims": [
+      "58dfe842-3ef6-5893-9245-8a4b61c0a220"
+    ],
+    "selected_claims": [
+      "58dfe842-3ef6-5893-9245-8a4b61c0a220"
+    ],
+    "useful_supporting": [],
+    "irrelevant": [],
+    "strict_precision": 1.0,
+    "useful_precision": 1.0
+  },
+  {
+    "case_id": "entra_priv_002",
+    "required_claims": [
+      "8ccc38d1-6e05-5619-bb19-e62ccba0e020"
+    ],
+    "selected_claims": [
+      "8ccc38d1-6e05-5619-bb19-e62ccba0e020",
+      "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+    ],
+    "useful_supporting": [],
+    "irrelevant": [
+      "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+    ],
+    "strict_precision": 0.5,
+    "useful_precision": 0.5
+  },
+  {
+    "case_id": "entra_priv_005",
+    "required_claims": [
+      "8ccc38d1-6e05-5619-bb19-e62ccba0e020"
+    ],
+    "selected_claims": [
+      "8ccc38d1-6e05-5619-bb19-e62ccba0e020",
+      "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+    ],
+    "useful_supporting": [],
+    "irrelevant": [
+      "b5e6754c-2e1e-5e6e-896c-4da6d0321e36"
+    ],
+    "strict_precision": 0.5,
+    "useful_precision": 0.5
+  },
+  {
+    "case_id": "ms_hr_scoc_001",
+    "required_claims": [
+      "86cb2bbc-4e55-5293-999f-c47c2959cc53"
+    ],
+    "selected_claims": [
+      "86cb2bbc-4e55-5293-999f-c47c2959cc53",
+      "b65c9006-3ba5-550a-9bb2-e0c0a52c8eff",
+      "06850c9b-304e-5c3c-9f62-92cd98b5a7d4"
+    ],
+    "useful_supporting": [],
+    "irrelevant": [
+      "b65c9006-3ba5-550a-9bb2-e0c0a52c8eff",
+      "06850c9b-304e-5c3c-9f62-92cd98b5a7d4"
+    ],
+    "strict_precision": 0.3333,
+    "useful_precision": 0.3333
+  },
+  {
+    "case_id": "ms_inv_001",
+    "required_claims": [
+      "4ec6539e-da87-5189-bbb7-47459a5981c9"
+    ],
+    "selected_claims": [
+      "4ec6539e-da87-5189-bbb7-47459a5981c9",
+      "da158cfc-05d0-5a02-9e72-5b935e686314",
+      "16fe0607-4838-5724-90ab-58de24d12b9a",
+      "3700e74e-93c3-5418-8528-71a2f1ffb4c6"
+    ],
+    "useful_supporting": [],
+    "irrelevant": [
+      "da158cfc-05d0-5a02-9e72-5b935e686314",
+      "16fe0607-4838-5724-90ab-58de24d12b9a",
+      "3700e74e-93c3-5418-8528-71a2f1ffb4c6"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.25
+  },
+  {
+    "case_id": "ms_inv_mosa_002",
+    "required_claims": [
+      "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36"
+    ],
+    "selected_claims": [
+      "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36"
+    ],
+    "useful_supporting": [],
+    "irrelevant": [],
+    "strict_precision": 1.0,
+    "useful_precision": 1.0
+  },
+  {
+    "case_id": "ms_refund_004",
+    "required_claims": [
+      "da158cfc-05d0-5a02-9e72-5b935e686314"
+    ],
+    "selected_claims": [
+      "da158cfc-05d0-5a02-9e72-5b935e686314",
+      "27063e57-6fb8-5385-8867-6fa666674e22",
+      "16fe0607-4838-5724-90ab-58de24d12b9a",
+      "32e3a4e3-ae0b-54f0-8ab3-c95dac2feffc"
+    ],
+    "useful_supporting": [
+      "16fe0607-4838-5724-90ab-58de24d12b9a"
+    ],
+    "irrelevant": [
+      "27063e57-6fb8-5385-8867-6fa666674e22",
+      "32e3a4e3-ae0b-54f0-8ab3-c95dac2feffc"
+    ],
+    "strict_precision": 0.25,
+    "useful_precision": 0.5
+  }
+]

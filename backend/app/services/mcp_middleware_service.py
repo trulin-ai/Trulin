@@ -3,13 +3,18 @@ import hashlib
 import hmac
 import json
 import logging
-import os
+import random
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import delete, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.db.models.mcp import McpConsumedPermit
 from app.schemas.mcp_middleware import (
     ToolCallProposal,
     ToolInterceptionResult,
@@ -21,16 +26,9 @@ from app.services.webhook_service import compute_single_incident_liability
 
 logger = logging.getLogger(__name__)
 
-def _get_permit_secret() -> bytes:
-    secret = os.environ.get("TRULIN_MCP_PERMIT_SECRET")
-    if not secret:
-        if os.environ.get("ENVIRONMENT", "").lower() == "production":
-            raise RuntimeError("TRULIN_MCP_PERMIT_SECRET must be configured in production.")
-        secret = "trulin-dev-permit-hmac-secret-v1"
-    return secret.encode("utf-8")
-
-
 DEFAULT_PERMIT_TTL_SECONDS = 120
+PERMIT_PURGE_SKEW_SECONDS = 120
+PERMIT_PURGE_PROBABILITY = 0.05
 
 
 def _canonical_args_hash(arguments: Dict[str, Any]) -> str:
@@ -46,10 +44,14 @@ def issue_permit_token(
     workspace_id: Optional[str] = None,
     policy_decision_id: Optional[str] = None,
     ttl_seconds: int = DEFAULT_PERMIT_TTL_SECONDS,
+    simulated: bool = False,
 ) -> str:
-    """Issues a short-lived HMAC-SHA256 signed permit token bound to permit_id, agent, org, workspace, tool, args, and expiry."""
+    """Issues a short-lived HMAC-SHA256 signed permit token using the active keyring kid."""
+    active_kid, keyring = settings.get_permit_keyring()
+    secret = keyring[active_kid].encode("utf-8")
     now = int(time.time())
     claims = {
+        "kid": active_kid,
         "jti": str(uuid.uuid4()),
         "agent_id": actor_id,
         "org_id": organization_id,
@@ -59,11 +61,12 @@ def issue_permit_token(
         "iat": now,
         "exp": now + ttl_seconds,
         "decision_id": policy_decision_id or f"dec_{uuid.uuid4().hex[:12]}",
+        "simulated": bool(simulated),
     }
     payload_b64 = base64.urlsafe_b64encode(
         json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).decode("ascii").rstrip("=")
-    sig = hmac.new(_get_permit_secret(), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
     return f"permit_{payload_b64}.{sig}"
 
 
@@ -73,8 +76,16 @@ def verify_permit_token(
     arguments: Dict[str, Any],
     organization_id: str,
     workspace_id: Optional[str] = None,
+    expected_agent_id: Optional[str] = None,
+    reject_simulated: bool = True,
 ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
-    """Verifies HMAC signature, expiry, tool_name, arguments_hash, organization_id, and workspace_id."""
+    """
+    Validates permit in strict order:
+    1. Format & kid keyring lookup & HMAC signature
+    2. Expiry (exp)
+    3. Simulated flag (rejected if reject_simulated=True)
+    4. Bindings (tool, org_id, ws_id, agent_id, args_hash)
+    """
     if not permit_token or not isinstance(permit_token, str) or not permit_token.startswith("permit_"):
         return False, "Missing or malformed permit token", None
 
@@ -83,26 +94,111 @@ def verify_permit_token(
         return False, "Invalid permit token format", None
 
     payload_b64, provided_sig = body.rsplit(".", 1)
-    expected_sig = hmac.new(_get_permit_secret(), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
-    if not hmac.compare_digest(provided_sig, expected_sig):
-        return False, "Permit token signature verification failed", None
-
     try:
         padded = payload_b64 + "=" * (-len(payload_b64) % 4)
         claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
     except Exception:
         return False, "Permit token payload decoding failed", None
 
+    kid = claims.get("kid")
+    _, keyring = settings.get_permit_keyring()
+    if not kid or kid not in keyring:
+        return False, "Unknown permit key id", None
+
+    expected_sig = hmac.new(
+        keyring[kid].encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256
+    ).hexdigest()[:32]
+    if not hmac.compare_digest(provided_sig, expected_sig):
+        return False, "Permit token signature verification failed", None
+
     if int(claims.get("exp", 0)) < int(time.time()):
         return False, "Permit token has expired", None
+    if reject_simulated and claims.get("simulated"):
+        return False, "Simulated permit rejected by enforcement point", None
     if claims.get("tool") != tool_name:
         return False, f"Permit token bound to tool '{claims.get('tool')}', not '{tool_name}'", None
     if claims.get("org_id") != organization_id:
         return False, "Permit token organization_id mismatch", None
     if workspace_id is not None and claims.get("ws_id") != workspace_id:
         return False, "Permit token workspace_id mismatch", None
+    if expected_agent_id is not None and claims.get("agent_id") != expected_agent_id:
+        return False, "Permit token agent_id mismatch", None
     if claims.get("args_hash") != _canonical_args_hash(arguments):
         return False, "Permit token arguments_hash mismatch", None
+
+    return True, "Valid permit token", claims
+
+
+async def consume_permit_and_verify(
+    db: AsyncSession,
+    permit_token: Optional[str],
+    tool_name: str,
+    arguments: Dict[str, Any],
+    organization_id: str,
+    workspace_id: Optional[str] = None,
+    expected_agent_id: Optional[str] = None,
+    reject_simulated: bool = True,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """
+    Validates signature, exp, simulated, and bindings BEFORE atomically consuming jti
+    in mcp_consumed_permits via INSERT ... ON CONFLICT (jti) DO NOTHING.
+    """
+    is_valid, reason, claims = verify_permit_token(
+        permit_token=permit_token,
+        tool_name=tool_name,
+        arguments=arguments,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        expected_agent_id=expected_agent_id,
+        reject_simulated=reject_simulated,
+    )
+    if not is_valid or not claims:
+        return False, reason, None
+
+    jti = str(claims.get("jti", ""))
+    exp_ts = int(claims.get("exp", 0))
+    if not jti or not exp_ts:
+        return False, "Permit missing jti or exp", None
+
+    expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+    try:
+        org_uuid = uuid.UUID(str(organization_id))
+    except Exception:
+        return False, "Invalid organization_id", None
+
+    stmt = text(
+        """
+        INSERT INTO mcp_consumed_permits (jti, organization_id, tool_name, expires_at)
+        VALUES (:jti, :org_id, :tool_name, :expires_at)
+        ON CONFLICT (jti) DO NOTHING
+        RETURNING jti
+        """
+    )
+    res = await db.execute(
+        stmt,
+        {
+            "jti": jti,
+            "org_id": org_uuid,
+            "tool_name": tool_name,
+            "expires_at": expires_at,
+        },
+    )
+    inserted = res.scalar_one_or_none()
+    await db.commit()
+
+    # Probabilistic purge of expired consumed rows past skew allowance (keeps DELETE off the hot path)
+    if random.random() < PERMIT_PURGE_PROBABILITY:
+        try:
+            purge_cutoff = datetime.now(timezone.utc) - timedelta(seconds=PERMIT_PURGE_SKEW_SECONDS)
+            await db.execute(
+                delete(McpConsumedPermit).where(McpConsumedPermit.expires_at < purge_cutoff)
+            )
+            await db.commit()
+        except Exception:
+            await db.rollback()
+
+    if not inserted:
+        return False, "Permit already consumed (replay blocked)", None
 
     return True, "Valid permit token", claims
 
@@ -174,6 +270,7 @@ def scan_arguments_for_threats(arguments: Dict[str, Any]) -> List[str]:
 
 async def intercept_tool_call(
     proposal: ToolCallProposal,
+    simulated: bool = False,
 ) -> ToolInterceptionResult:
     """Interprets and enforces safety governance policies on a planned tool invocation before execution."""
     t0 = time.perf_counter()
@@ -254,7 +351,7 @@ async def intercept_tool_call(
     if verdict == "BLOCK":
         risk_score = max(risk_score, 90.0)
 
-    # Cryptographic HMAC-signed permit token generation (bound to permit_id, agent, org, workspace, tool, args, expiry)
+    # Cryptographic HMAC-signed permit token generation (bound to kid, permit_id, agent, org, workspace, tool, args, expiry, simulated)
     permit_token = None
     if verdict in ("PERMIT", "SANITIZE_AND_PERMIT"):
         permit_token = issue_permit_token(
@@ -263,6 +360,7 @@ async def intercept_tool_call(
             organization_id=str(proposal.organization_id or ""),
             actor_id=proposal.actor_id,
             workspace_id=getattr(proposal, "workspace_id", None),
+            simulated=simulated,
         )
 
     duration_ms = int((time.perf_counter() - t0) * 1000)
@@ -270,6 +368,7 @@ async def intercept_tool_call(
     return ToolInterceptionResult(
         verdict=verdict,
         permit_token=permit_token,
+        simulated=simulated,
         risk_tier=tier,
         risk_score=risk_score,
         reasons=reasons,

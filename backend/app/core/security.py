@@ -4,8 +4,18 @@ from typing import Any, Dict, Optional
 import bcrypt
 import jwt
 
-# Secret key for signing JWT tokens (in production, loaded from environment)
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "ctl_enterprise_secret_key_super_secure_928471029481")
+from app.core.config import settings
+
+_DEV_JWT_FALLBACK = "ctl_enterprise_secret_key_super_secure_928471029481"
+_env_jwt_secret = os.getenv("JWT_SECRET_KEY")
+
+if not settings.is_dev_env():
+    if not _env_jwt_secret or _env_jwt_secret == _DEV_JWT_FALLBACK or len(_env_jwt_secret) < 32:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be set to a unique secret of at least 32 characters outside dev environments."
+        )
+
+JWT_SECRET_KEY = _env_jwt_secret or _DEV_JWT_FALLBACK
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours for active enterprise sessions
 REFRESH_TOKEN_EXPIRE_DAYS = 7

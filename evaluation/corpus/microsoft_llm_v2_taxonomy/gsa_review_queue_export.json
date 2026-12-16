@@ -1,0 +1,431 @@
+{
+  "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+  "total_gsa_claims": 24,
+  "status_counts": {
+    "REVIEW": 13,
+    "APPROVED": 4,
+    "REJECTED": 7
+  },
+  "review_count": 13,
+  "claims": [
+    {
+      "claim_id": "80db96d9-cfeb-5e12-9530-dfd5b5442a14",
+      "extraction_key": "cl_7fb398fbc8",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The data subject can enforce against the subprocessor this Clause, Clause 5(a) to (e) and (g), Clause 6, Clause 7, Clause 8(2) , and Clauses 9 to 12, in cases where both the data exporter and the data importer have factually disappeared or ceased to exist in law or have become insolvent, unless any successor entity has assumed the entire legal obligations of the data exporter by contract or by operation of law as a result of which it takes on the rights and obligations of the data exporter, in which case the data subject can enforce them against such entity.",
+      "subject": "Data",
+      "predicate": "enforce",
+      "raw_verb": null,
+      "object": "against the subprocessor this Clause, Clause 5(a) to (e) and (g), Clause 6, Clause 7, Clause 8(2) , and Clauses 9 to 12, in cases where both the data exporter and the data importer have factually disappeared or ceased to exist in law or have become insolvent, unless any successor entity has assumed the entire legal obligations of the data exporter by contract or by operation of law as a result of which it takes on the rights and obligations of the data exporter, in which case the data subject can enforce them against such entity",
+      "modality": "PERMISSION",
+      "evidence_text_span": "The data subject can enforce against the subprocessor this Clause, Clause 5(a) to (e) and (g), Clause 6, Clause 7, Clause 8(2) , and Clauses 9 to 12, in cases where both the data exporter and the data importer have factually disappeared or ceased to exist in law or have become insolvent, unless any successor entity has assumed the entire legal obligations of the data exporter by contract or by operation of law as a result of which it takes on the rights and obligations of the data exporter, in which case the data subject can enforce them against such entity.",
+      "evidence_fp_120": "the data subject can enforce against the subprocessor this clause clause 5 a to e and g clause 6 clause 7 clause 8 2 and",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "The data subject can enforce against the subprocessor this Clause, Clause 5(a) to (e) and (g), Clause 6, Clause 7, Clause 8(2) , and Clauses 9 to 12, in cases where both the data exporter and the data importer have factually disappeared or ceased to exist in law or have become insolvent, unless any successor entity has assumed the entire legal obligations of the data exporter by contract or by operation of law as a result of which it takes on the rights and obligations of the data exporter, in which case the data subject can enforce them against such entity.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 1"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "9372c80e-7ec3-5457-a858-6d2aa8901b6d",
+      "extraction_key": "cl_e05a562d17",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities.",
+      "subject": "Data",
+      "predicate": "rely_on",
+      "raw_verb": null,
+      "object": "a breach by a subprocessor of its obligations in order to avoid its own liabilities",
+      "modality": "PERMISSION",
+      "evidence_text_span": "The data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities.",
+      "evidence_fp_120": "the data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "The data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 3"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "c5b6d93b-ce90-589d-a72f-2852a85e5a49",
+      "extraction_key": "cl_da22450838",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The data importer shall promptly inform the data exporter about the existence of legislation applicable to it or any subprocessor preventing the conduct of an audit of the data importer, or any subprocessor, pursuant to paragraph 2.",
+      "subject": "Data",
+      "predicate": "promptly_inform",
+      "raw_verb": null,
+      "object": "the data exporter about the existence of legislation applicable to it or any subprocessor preventing the conduct of an audit of the data importer, or any subprocessor, pursuant to paragraph 2",
+      "modality": "PERMISSION",
+      "evidence_text_span": "The data importer shall promptly inform the data exporter about the existence of legislation applicable to it or any subprocessor preventing the conduct of an audit of the data importer, or any subprocessor, pursuant to paragraph 2.",
+      "evidence_fp_120": "the data importer shall promptly inform the data exporter about the existence of legislation applicable to it or any sub",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "The data importer shall promptly inform the data exporter about the existence of legislation applicable to it or any subprocessor preventing the conduct of an audit of the data importer, or any subprocessor, pursuant to paragraph 2.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 3"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "bbb5ecdd-ffdf-50fc-a34a-5c50c659bc82",
+      "extraction_key": "cl_705abedf39",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "In such a case the data exporter shall be entitled to take the measures foreseen in Clause 5 (b).",
+      "subject": "Data",
+      "predicate": "requires",
+      "raw_verb": "requires",
+      "object": "be entitled to take the measures foreseen in Clause 5 (b)",
+      "modality": "OBLIGATION",
+      "evidence_text_span": "In such a case the data exporter shall be entitled to take the measures foreseen in Clause 5 (b).",
+      "evidence_fp_120": "in such a case the data exporter shall be entitled to take the measures foreseen in clause 5 b",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [
+        {
+          "field": "predicate",
+          "from": "requires",
+          "to": "requires",
+          "rule": "verb_normalization_v2"
+        }
+      ],
+      "structured_values": {
+        "raw_sentence": "In such a case the data exporter shall be entitled to take the measures foreseen in Clause 5 (b).",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 3"
+        ],
+        "raw_verb": "requires"
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "8e1ba668-2639-508c-9680-03308a27e109",
+      "extraction_key": "cl_977c35effb",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The Clauses shall be governed by the law of the Member State in which the data exporter is established.",
+      "subject": "The Clauses",
+      "predicate": "specifies",
+      "raw_verb": null,
+      "object": "be governed by the law of the Member State in which the data exporter is established",
+      "modality": "POLICY_FACT",
+      "evidence_text_span": "The Clauses shall be governed by the law of the Member State in which the data exporter is established.",
+      "evidence_fp_120": "the clauses shall be governed by the law of the member state in which the data exporter is established",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": "entitlement_or_governing_term",
+      "is_ambiguous": true,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "The Clauses shall be governed by the law of the Member State in which the data exporter is established.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 3"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "12ffc42f-eb83-5d2d-a7d1-96b6f71099df",
+      "extraction_key": "cl_4b0760c986",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The data exporter shall keep a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year.",
+      "subject": "Data",
+      "predicate": "keep",
+      "raw_verb": null,
+      "object": "a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year",
+      "modality": "OBLIGATION",
+      "evidence_text_span": "The data exporter shall keep a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year.",
+      "evidence_fp_120": "the data exporter shall keep a list of subprocessing agreements concluded under the clauses and notified by the data imp",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "The data exporter shall keep a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 4"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "2b050ab1-7755-58e3-b933-9c3894d0aceb",
+      "extraction_key": "cl_a66d1ea8c9",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The list shall be available to the data exporter's data protection supervisory authority.",
+      "subject": "The list",
+      "predicate": "specifies",
+      "raw_verb": null,
+      "object": "be available to the data exporter's data protection supervisory authority",
+      "modality": "POLICY_FACT",
+      "evidence_text_span": "The list shall be available to the data exporter's data protection supervisory authority.",
+      "evidence_fp_120": "the list shall be available to the data exporter s data protection supervisory authority",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": "policy_constraint_or_compliance_requirement",
+      "is_ambiguous": true,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "The list shall be available to the data exporter's data protection supervisory authority.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 4"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "fd502d4a-7d67-579b-9938-7ea5847e6340",
+      "extraction_key": "cl_75b9602053",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "The duration of data processing shall be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\").",
+      "subject": "Data",
+      "predicate": "requires",
+      "raw_verb": "requires",
+      "object": "be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\")",
+      "modality": "OBLIGATION",
+      "evidence_text_span": "The duration of data processing shall be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\").",
+      "evidence_fp_120": "the duration of data processing shall be for the term designated under the applicable volume licensing agreement between",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [
+        {
+          "field": "predicate",
+          "from": "requires",
+          "to": "requires",
+          "rule": "verb_normalization_v2"
+        }
+      ],
+      "structured_values": {
+        "raw_sentence": "The duration of data processing shall be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\").",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 5"
+        ],
+        "raw_verb": "requires"
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "8b062dda-f095-56d5-b27f-dca1b2e097fa",
+      "extraction_key": "cl_0edf76ed21",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "Processing by Microsoft shall be governed by these GDPR Terms under European Union (hereafter \"Union\") or Member State law and are binding on Microsoft with regard to Customer.",
+      "subject": "Microsoft",
+      "predicate": "specifies",
+      "raw_verb": null,
+      "object": "be governed by these GDPR Terms under European Union (hereafter \"Union\") or Member State law and are binding on Microsoft with regard to Customer",
+      "modality": "PERMISSION",
+      "evidence_text_span": "Processing by Microsoft shall be governed by these GDPR Terms under European Union (hereafter \"Union\") or Member State law and are binding on Microsoft with regard to Customer.",
+      "evidence_fp_120": "processing by microsoft shall be governed by these gdpr terms under european union hereafter union or member state law a",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": "entitlement_or_governing_term",
+      "is_ambiguous": true,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "Processing by Microsoft shall be governed by these GDPR Terms under European Union (hereafter \"Union\") or Member State law and are binding on Microsoft with regard to Customer.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 8"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "13b42fd8-fb04-5c5b-a2c8-460b6188a178",
+      "extraction_key": "cl_40e4f5ab93",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "Microsoft shall immediately inform Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions.",
+      "subject": "Microsoft",
+      "predicate": "immediately_inform",
+      "raw_verb": null,
+      "object": "Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions",
+      "modality": "PERMISSION",
+      "evidence_text_span": "Microsoft shall immediately inform Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions.",
+      "evidence_fp_120": "microsoft shall immediately inform customer if in its opinion an instruction infringes the gdpr or other union or member",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "Microsoft shall immediately inform Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 8"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "0be5e57c-c8ce-574e-9753-3868bee423ae",
+      "extraction_key": "cl_042d4b9e02",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "Where that other processor fails to fulfil its data protection oblig ations, Microsoft shall remain fully liable to the Customer for the performance of that other processor's obligations.",
+      "subject": "Microsoft",
+      "predicate": "remain",
+      "raw_verb": null,
+      "object": "fully liable to the Customer for the performance of that other processor's obligations",
+      "modality": "PERMISSION",
+      "evidence_text_span": "Where that other processor fails to fulfil its data protection oblig ations, Microsoft shall remain fully liable to the Customer for the performance of that other processor's obligations.",
+      "evidence_fp_120": "where that other processor fails to fulfil its data protection oblig ations microsoft shall remain fully liable to the c",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "Where that other processor fails to fulfil its data protection oblig ations, Microsoft shall remain fully liable to the Customer for the performance of that other processor's obligations.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 8"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "4095fbdd-e9a3-5bff-8d51-c2b60022a975",
+      "extraction_key": "cl_e0345af206",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "In assessing the appropriate level of security, account shall be taken of the risks that are presented by processing, in particular from accidental or unlawful destruction, loss, alteration, unauthorised disclosure of, or access to Personal Data transmitted, stored or otherwise processed.",
+      "subject": "Account",
+      "predicate": "specifies",
+      "raw_verb": null,
+      "object": "be taken of the risks that are presented by processing, in particular from accidental or unlawful destruction, loss, alteration, unauthorised disclosure of, or access to Personal Data transmitted, stored or otherwise processed",
+      "modality": "PERMISSION",
+      "evidence_text_span": "In assessing the appropriate level of security, account shall be taken of the risks that are presented by processing, in particular from accidental or unlawful destruction, loss, alteration, unauthorised disclosure of, or access to Personal Data transmitted, stored or otherwise processed.",
+      "evidence_fp_120": "in assessing the appropriate level of security account shall be taken of the risks that are presented by processing in p",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": "policy_constraint_or_compliance_requirement",
+      "is_ambiguous": true,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "In assessing the appropriate level of security, account shall be taken of the risks that are presented by processing, in particular from accidental or unlawful destruction, loss, alteration, unauthorised disclosure of, or access to Personal Data transmitted, stored or otherwise processed.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 9"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    },
+    {
+      "claim_id": "d0c02042-98d2-511f-b47d-af466536baaa",
+      "extraction_key": "cl_bb4044492c",
+      "document_id": "doc_mcaps_msft_gsa_commercial_supplier_agreeme_375b05",
+      "document_version_id": "a15680a6-f0d4-5ec9-b28a-2c1ac7e75adc",
+      "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+      "category": "Contracts",
+      "claim_text": "Customer and Microsoft shall take steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law.",
+      "subject": "Customers",
+      "predicate": "take",
+      "raw_verb": null,
+      "object": "steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law",
+      "modality": "OBLIGATION",
+      "evidence_text_span": "Customer and Microsoft shall take steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law.",
+      "evidence_fp_120": "customer and microsoft shall take steps to ensure that any natural person acting under the authority of customer or micr",
+      "status": "REVIEW",
+      "db_status": "candidate",
+      "synthesis_eligible": false,
+      "review_required": true,
+      "review_reason": null,
+      "is_ambiguous": false,
+      "normalization_history": [],
+      "structured_values": {
+        "raw_sentence": "Customer and Microsoft shall take steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law.",
+        "hierarchical_context": [
+          "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+          "Page 9"
+        ]
+      },
+      "document_version": "microsoft_llm_v2_taxonomy"
+    }
+  ]
+}

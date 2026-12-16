@@ -111,6 +111,20 @@ class UnifiedExtractionPipeline:
     validation, deduplication, and conflict rules across all workflows.
     """
 
+    enable_conflict_bucketing: bool = True
+
+    @staticmethod
+    def _conflict_bucket_key(cand: CandidateClaim) -> Tuple[str, str]:
+        """Group candidates by (claim_type/domain, normalized subject/action) to avoid O(N^2) unrelated comparisons."""
+        ctype = str(getattr(cand, "claim_type", None) or "general").lower().strip()
+        subj = re.sub(r"[^a-z0-9]+", " ", (getattr(cand, "subject", None) or "").lower()).strip()
+        subj_tokens = [t for t in subj.split() if len(t) >= 3 and t not in {"the", "and", "for", "microsoft", "customer"}]
+        if subj_tokens:
+            return (ctype, subj_tokens[0])
+        obj = re.sub(r"[^a-z0-9]+", " ", (getattr(cand, "object", None) or cand.claim_text or "").lower()).strip()
+        obj_tokens = [t for t in obj.split() if len(t) >= 4 and t not in {"must", "shall", "will", "with", "from", "that", "this"}]
+        return (ctype, obj_tokens[0] if obj_tokens else "general")
+
     @classmethod
     async def execute(
         cls,
@@ -119,6 +133,9 @@ class UnifiedExtractionPipeline:
         options: Optional[UnifiedPipelineOptions] = None,
         db_session: Optional[AsyncSession] = None,
         parsed_content: Optional[str] = None,
+        on_stage=None,
+        on_chunk_progress=None,
+        resume_checkpoint: Optional[Dict[str, Any]] = None,
     ) -> UnifiedPipelineResult:
         start_time = time.time()
         opts = options or UnifiedPipelineOptions()
@@ -158,6 +175,8 @@ class UnifiedExtractionPipeline:
         )
 
         # Step 3: Structured Parsing (Layer 4)
+        if on_stage is not None:
+            await on_stage("PARSING", {})
         fmt_lower = (filename.rsplit(".", 1)[-1] if "." in filename else "txt").lower()
         if fmt_lower in ("docx", "doc"):
             from app.ingestion.parsers.docx_parser import DocxAdapter
@@ -192,9 +211,13 @@ class UnifiedExtractionPipeline:
                 )
 
         # Step 4: Candidate Discovery & Extraction (Layer 5)
+        if on_stage is not None:
+            await on_stage("EXTRACTING", {"units_total": len(evidence_result.units)})
         l5_result: Layer5ExtractionResult = await global_extraction_pipeline.process_envelope(
             envelope=canonical_env,
             evidence_result=evidence_result,
+            resume_checkpoint=resume_checkpoint,
+            on_chunk_progress=on_chunk_progress,
         )
         raw_candidates = l5_result.candidates
 
@@ -207,9 +230,24 @@ class UnifiedExtractionPipeline:
             normalized_candidates.append(norm_c if norm_c is not None else c)
 
         # Step 5: Deduplication (preserve highest confidence, merge conditions, eliminate sentence-level duplicate branches)
+        from app.core.config import settings as _cfg_dedup
+        use_v2_dedup = getattr(_cfg_dedup, "enable_extraction_taxonomy_v2", False)
         seen_keys: Dict[Tuple[str, str, str, str], CandidateClaim] = {}
         seen_span_keys: Dict[Tuple[str, str, str], Tuple[Tuple[str, str, str, str], CandidateClaim]] = {}
+        seen_v2_norm_keys: set[Tuple[str, str, str, str, str]] = set()
         for c in normalized_candidates:
+            if use_v2_dedup:
+                span_fp = re.sub(r"[^a-z0-9]+", " ", (c.evidence_text_span or c.claim_text or "").lower()).strip()
+                v2_key = (
+                    span_fp,
+                    re.sub(r"[^a-z0-9]+", " ", (c.subject or "").lower()).strip(),
+                    (c.predicate or "").strip().lower(),
+                    str(c.modality or "").strip().upper(),
+                    re.sub(r"[^a-z0-9]+", " ", str(c.object or "").lower()).strip(),
+                )
+                if v2_key in seen_v2_norm_keys:
+                    continue
+                seen_v2_norm_keys.add(v2_key)
             key = (
                 (c.subject or "").strip().lower(),
                 (c.predicate or "").strip().lower(),
@@ -252,6 +290,8 @@ class UnifiedExtractionPipeline:
         deduped_candidates = list(seen_keys.values())
 
         # Step 6: 8 Universal Gate Contract Families & Certification Gate (Layer 6)
+        if on_stage is not None:
+            await on_stage("VALIDATING", {"claims_extracted": len(deduped_candidates)})
         evaluations: List[CandidateGateEvaluation] = []
         candidates_map: Dict[str, CandidateClaim] = {}
         seen_signatures: Set[str] = set()
@@ -386,6 +426,8 @@ class UnifiedExtractionPipeline:
                         "table_grid": cand.locator.get("table_grid"),
                         "in_table": bool(cand.locator.get("table_grid") or getattr(cand, "table_binding", None)),
                         "content_role": role_str,
+                        "modality": getattr(cand, "modality", None),
+                        "review_reason": getattr(cand, "review_reason", None),
                         "is_list": bool(cand.locator.get("is_list") or cand.claim_text.strip().startswith(("- ", "* ", "1. ", "2. ", "3. ", "• "))),
                     },
                 )
@@ -572,27 +614,49 @@ class UnifiedExtractionPipeline:
             )
             evaluations.append(candidate_eval)
 
-        # Step 7: Deterministic In-Memory Conflict Detection
+        # Step 7: Deterministic In-Memory Conflict Detection (bucketed by domain/subject when enabled)
         conflicts: List[Dict[str, Any]] = []
-        for i in range(len(deduped_candidates)):
-            for j in range(i + 1, len(deduped_candidates)):
-                claim_a = deduped_candidates[i]
-                claim_b = deduped_candidates[j]
-                try:
-                    outcome = CompatibilityGate.evaluate_decision_compatibility(claim_a, claim_b)
-                    if outcome.is_comparable:
-                        conflicts.append({
-                            "claim_a_id": claim_a.candidate_id,
-                            "claim_b_id": claim_b.candidate_id,
-                            "claim_a_subject": claim_a.subject,
-                            "claim_b_subject": claim_b.subject,
-                            "reason": outcome.reason,
-                            "relationship": outcome.relationship,
-                        })
-                except Exception as exc:
-                    logger.debug("Conflict check skipped between %s and %s: %s", claim_a.candidate_id, claim_b.candidate_id, exc)
+        conflict_checks_executed = 0
+        if cls.enable_conflict_bucketing:
+            buckets: Dict[Tuple[str, str], List[CandidateClaim]] = {}
+            for cand in deduped_candidates:
+                buckets.setdefault(cls._conflict_bucket_key(cand), []).append(cand)
+            candidate_pairs = [
+                (b[i], b[j])
+                for b in buckets.values()
+                if len(b) > 1
+                for i in range(len(b))
+                for j in range(i + 1, len(b))
+            ]
+        else:
+            candidate_pairs = [
+                (deduped_candidates[i], deduped_candidates[j])
+                for i in range(len(deduped_candidates))
+                for j in range(i + 1, len(deduped_candidates))
+            ]
+
+        for claim_a, claim_b in candidate_pairs:
+            conflict_checks_executed += 1
+            try:
+                outcome = CompatibilityGate.evaluate_decision_compatibility(claim_a, claim_b)
+                if outcome.is_comparable:
+                    conflicts.append({
+                        "claim_a_id": claim_a.candidate_id,
+                        "claim_b_id": claim_b.candidate_id,
+                        "claim_a_subject": claim_a.subject,
+                        "claim_b_subject": claim_b.subject,
+                        "reason": outcome.reason,
+                        "relationship": outcome.relationship,
+                    })
+            except Exception as exc:
+                logger.debug("Conflict check skipped between %s and %s: %s", claim_a.candidate_id, claim_b.candidate_id, exc)
 
         # Step 8: Optional DB Persistence
+        if on_stage is not None:
+            await on_stage("PERSISTING", {
+                "claims_extracted": len(deduped_candidates),
+                "claims_quarantined": sum(1 for e in evaluations if e.lifecycle_decision == ClaimLifecycleDecision.REJECT),
+            })
         persisted_ids: List[uuid.UUID] = []
         if opts.persist_to_db and db_session and opts.document_version_id:
             persisted_ids = await EnterpriseClaimStore.persist_evaluations(
@@ -609,6 +673,7 @@ class UnifiedExtractionPipeline:
             "total_units": len(evidence_result.units),
             "candidates_discovered": len(raw_candidates),
             "unique_claims": len(deduped_candidates),
+            "conflict_checks_executed": conflict_checks_executed,
             "approved": sum(1 for e in evaluations if e.lifecycle_decision == ClaimLifecycleDecision.APPROVE),
             "review": sum(1 for e in evaluations if e.lifecycle_decision == ClaimLifecycleDecision.REVIEW),
             "rejected": sum(1 for e in evaluations if e.lifecycle_decision == ClaimLifecycleDecision.REJECT),

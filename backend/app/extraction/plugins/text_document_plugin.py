@@ -46,22 +46,21 @@ class TextDocumentVerificationPlugin(EvidenceVerificationPlugin):
         if not source_text:
             return False, "Evidence unit contains empty source text.", {"error": "empty_source"}
 
-        # 1. Direct or Normalized Substring Verification
-        norm_source = " ".join(source_text.lower().split())
-        norm_quote = " ".join(evidence_quote.lower().split())
+        # 1. Controlled Evidence Verification (exact, normalized+alias, bounded semantic overlap)
+        from app.services.evidence_locator_service import EvidenceLocatorService
 
-        quote_found = norm_quote in norm_source or norm_source in norm_quote
-
-        if not quote_found:
-            # Check overlap threshold for paraphrased LLM output
-            source_words = set(norm_source.split())
-            quote_words = set(norm_quote.split())
-            overlap = len(source_words.intersection(quote_words)) / max(len(quote_words), 1)
-            if overlap < 0.60:
-                return False, f"Evidence quote does not match source text (Word overlap: {overlap*100:.1f}%).", {
-                    "word_overlap": overlap,
-                    "expected_in_source": evidence_quote[:100],
-                }
+        matched, evidence_match, match_score, _, _ = EvidenceLocatorService.match_evidence_in_text(
+            quote=evidence_quote,
+            source_content=source_text,
+            fuzzy_threshold=0.60,
+        )
+        if not matched:
+            return False, f"Evidence quote does not match source text (Overlap: {match_score*100:.1f}%).", {
+                "word_overlap": match_score,
+                "evidence_match": evidence_match,
+                "raw_evidence": evidence_quote,
+                "expected_in_source": evidence_quote[:100],
+            }
 
         # 2. Numerical / Quantitative Fidelity Check (with word number support)
         quote_numbers = set(re.findall(r"\b\d+(?:\.\d+)?\b", candidate.object))
@@ -81,6 +80,9 @@ class TextDocumentVerificationPlugin(EvidenceVerificationPlugin):
         loc = unit.locator or {}
         details = {
             "quote_grounded": True,
+            "evidence_match": evidence_match,
+            "match_score": match_score,
+            "raw_evidence": evidence_quote,
             "line_start": loc.get("line_start"),
             "line_end": loc.get("line_end"),
             "start_char": loc.get("start_char"),

@@ -1,0 +1,1 @@
+case_id,category,source_file,question,expected_status,actual_status,failure_reasons,cited_claim_ids,root_cause_category

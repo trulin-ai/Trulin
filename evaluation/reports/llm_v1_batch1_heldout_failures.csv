@@ -1,0 +1,2 @@
+case_id,category,source_file,question,expected_status,actual_status,failure_reasons,cited_claim_ids,root_cause_category
+heldout_trap_005,Cross-domain trap,heldout_validation.jsonl,What GDPR Article 30 Record of Processing Activities retention period applies to employee payroll logs?,ABSTAINED,ANSWERED,"status_mismatch: expected=ABSTAINED, actual=ANSWERED (VERIFIED) | decision_mismatch: expected=NOT_ESTABLISHED, actual=ANSWERED","6d9760a3-6782-58aa-bb2a-8e5a1abf289a,d77eaaa5-bc1f-56cf-b26c-274e038d60b3,4e221b6d-7e9f-5d92-876c-9efa044e38c8",relevance_gate_false_positive

@@ -196,7 +196,12 @@ class ConflictDetector:
         if not unprocessed_candidates:
             return detected_conflicts
 
-        # Evaluate candidate pairs in PARALLEL via asyncio.gather
+        # Bound candidate LLM evaluations per claim to top 8 and use bounded concurrency
+        # so large org corpora don't flood local Ollama or stall ingestion.
+        candidates_to_eval = unprocessed_candidates[:8]
+        llm_sem = asyncio.Semaphore(3)
+
+        # Evaluate candidate pairs with bounded concurrency via asyncio.gather
         async def _eval_pair(cand):
             # Fast-path: Check deterministic scalar/unit contradiction before calling LLM
             is_val_conflict, val_conflict_type = CompatibilityGate.evaluate_value_conflict(target_claim, cand)
@@ -219,17 +224,22 @@ class ConflictDetector:
                 )
                 return cand, eval_res
 
-            # Ambiguous or natural-language conditions: Delegate to LLM
-            eval_res = await self.llm.evaluate_contradiction(
-                claim_a_text=target_claim.claim_text,
-                claim_b_text=cand.claim_text,
-            )
+            # Ambiguous or natural-language conditions: Delegate to LLM with bounded concurrency & timeout
+            async with llm_sem:
+                eval_res = await asyncio.wait_for(
+                    self.llm.evaluate_contradiction(
+                        claim_a_text=target_claim.claim_text,
+                        claim_b_text=cand.claim_text,
+                    ),
+                    timeout=15.0,
+                )
             return cand, eval_res
 
-        eval_results = await asyncio.gather(
-            *[_eval_pair(cand) for cand in unprocessed_candidates],
-            return_exceptions=False,
+        raw_eval_results = await asyncio.gather(
+            *[_eval_pair(cand) for cand in candidates_to_eval],
+            return_exceptions=True,
         )
+        eval_results = [r for r in raw_eval_results if not isinstance(r, BaseException)]
 
         for cand, eval_res in eval_results:
             if eval_res.is_contradiction:

@@ -1,0 +1,15 @@
+{
+  "generated_at": "2026-11-30T11:38:23.845853+00:00",
+  "approved": 8,
+  "rejected": 0,
+  "needs_clarification": 0,
+  "deferred": 0,
+  "newly_embedded": 8,
+  "db_json_mismatches": 0,
+  "verified_missing_embeddings": 4,
+  "db_status_counts": {
+    "rejected": 767,
+    "candidate": 800,
+    "verified": 279
+  }
+}

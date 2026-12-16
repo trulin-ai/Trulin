@@ -13,6 +13,7 @@ from app.db.models.decision_evaluation import DecisionEvaluation
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
+from app.db.models.ingestion_job import IngestionJob
 from app.db.models.human_review import HumanReview
 from app.db.models.organization import Organization
 from app.db.models.organization_invite import OrganizationInvite
@@ -20,6 +21,7 @@ from app.db.models.user import User
 from app.db.models.user_activity import UserActivityLog
 from app.db.models.webhook import WebhookSubscription, WebhookDispatchLog
 from app.db.models.hitl_escalation import HitlEscalation
+from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpRateLimitWindow, McpTelemetryEventRow
 
 __all__ = [
     "Base",
@@ -31,6 +33,7 @@ __all__ = [
     "Document",
     "DocumentVersion",
     "Folder",
+    "IngestionJob",
     "Claim",
     "ClaimEvidence",
     "ClaimValidity",
@@ -46,5 +49,9 @@ __all__ = [
     "WebhookSubscription",
     "WebhookDispatchLog",
     "HitlEscalation",
+    "McpAgentToken",
+    "McpConsumedPermit",
+    "McpRateLimitWindow",
+    "McpTelemetryEventRow",
 ]
 

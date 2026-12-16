@@ -17,6 +17,7 @@ pytest-asyncio
 httpx
 python-multipart
 pypdf
+pdfplumber
 python-docx
 motor
 openai

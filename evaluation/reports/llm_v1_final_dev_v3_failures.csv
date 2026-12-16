@@ -1,0 +1,2 @@
+case_id,category,source_file,question,expected_status,actual_status,failure_reasons,cited_claim_ids,root_cause_category
+ms_refund_005,Direct lookup,refunds_returns.jsonl,Where can a customer request a return or exchange on devices bought from Microsoft?,ANSWERED,ANSWERED,missing_required_facts: ['Order history'],"5cc2d863-9443-578e-b75f-8a8f4c57e3f3,d5365e93-eaca-5d1e-a7bf-d99492cad9eb,d0a16672-75db-5553-b40a-afeae282acf3",synthesis_miss

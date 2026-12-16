@@ -1,0 +1,785 @@
+[
+  {
+    "claim_id": "dbba85a0-1e50-5646-9573-4287681e25ce",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "All enrolled suppliers must complete an annual self-attestation of DPR compliance.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0e08e70f-bc71-5527-8678-0a4cee639906",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "Suppliers that are on a published Microsoft subprocessor list must also provide independent verification of compliance.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "80756d12-34b8-5c82-8a36-f250bba094be",
+    "document_title": "Supplier Security and Privacy Assurance Program - Microsoft Service Assurance _ Microsoft Learn",
+    "claim_text": "Newly enrolled suppliers must complete issued requirements to secure an SSPA status of Green (compliant) before engagements can begin.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d0cf4c5e-62a9-5ce5-b576-bd7fa54b7fba",
+    "document_title": "MicrosoftProductandServicesDPA(WW)(English)(May2026)(CR)",
+    "claim_text": "If Customer does not approve of a new Subprocessor for Software, and Customer cannot reasonably avoid use of the Subprocessor by restricting Microsoft from processing data as set forth in the documentation or this DPA, then Customer may terminate any license for the affected software product without penalty by providing, before the end of the relevant notice period, written notice of termination.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "660b2779-2a71-53b6-8170-25be7b1fcd1e",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Enrolled Affiliate may make as many copies of Products as it needs to distribute them within the Enterprise.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3e971566-07d8-554e-b360-d525bdbd6157",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Copies must be true and complete (including copyright and trademark notices) from master copies obtained from a Microsoft approved fulfillment source.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "e1a7c75b-1444-5c47-b7e6-f0be029d2986",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Separate Licenses must be acquired from the separate source for each Product that is re-imaged.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3174808c-0859-55d9-a869-e69d9ba6690e",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Enrolled Affiliate must adhere to any Product-specific processes or requirements for re-imaging identified in the Product Terms.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "59d2280e-56b4-54ce-9e19-188f2191abc4",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Upon such transfer, Customer or Enrolled Affiliate must uninstall and discontinue using the licensed Product and render any copies unusable.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "ffeabf64-cc2f-5239-87c8-ed0fb98efdd1",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Customer or Enrolled Affiliate must notify Microsoft of a License transfer by completing a License transfer form, which can be obtained from http://www.microsoft.com/licensing/contracts, and sending the completed form to Microsoft before the License transfer.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3ff55071-112d-5b54-bc4f-597b5dc0053c",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Licenses and Software Assurance must be assigned to a single user or device within the Enterprise.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "6f13a12c-cf66-510f-9c33-228d30bd0390",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Notices, authorizations, and requests in connection with this agreement must be sent by regular or overnight mail or express courier to the addresses and numbers listed on the signature form.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "ad5fa9e1-4144-51a0-8bae-564c006ffebe",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Enrolled Affiliate must provide and manage account details (e.g., contacts, orders, Licenses, software downloads) at https://www.microsoft.com/licensing/servicecenter (or a successor site).",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0e5c3abb-df74-5db5-94ff-8af3b13596c3",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Customer shall also be responsible for any applicable stamp taxes and for all other taxes that it is legally obligated to pay, including any taxes that arise on the distribution or provision of Products or Professional Services by Customer to its Affiliates.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "5747ec9e-3c13-544d-be2e-dc82496d5e78",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "Microsoft shall be responsible for payment of all taxes based on its net income, gross receipts taxes imposed in lieu of taxes on income or profits, or taxes on property ownership.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "24c621bc-aa61-558b-b150-f90ef6b19338",
+    "document_title": "Enterprise Agreement",
+    "claim_text": "If any taxes are required to be withheld on payments made to Microsoft, Customer may deduct such taxes from the amount owed and pay them to the appropriate taxing authority; provided, however, that Customer shall promptly secure and deliver an official receipt for those withholdings and other documents reasonably requested by Microsoft to claim a foreign tax credit or refund.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "8a5bb575-1bdd-5742-9af5-8d2ec712bfc4",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Customer and Microsoft each may develop products independently without using the other's Confidential Information.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "e7a7893e-eff8-5976-a287-0523aa039b3b",
+    "document_title": "Microsoft Customer Agreement",
+    "claim_text": "Failure to enforce any provision of this Agreement will not constitute a waiver.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "86cb2bbc-4e55-5293-999f-c47c2959cc53",
+    "document_title": "SupplierComm Refresh July 2024 WebVersion",
+    "claim_text": "Non-Compliance with these requirements may affect your ability to do business with Microsoft.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "334375cc-ef21-5b3e-81c3-34c5f95cea48",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "Before you begin You must be at least a Billing Administrator to do the steps described in this article.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b142c0a7-759a-56e7-b5cc-c5e6d7c92e36",
+    "document_title": "Understand your invoice for your Microsoft MOSA billing account _ Microsoft Learn",
+    "claim_text": "You can't add a PO number to an existing invoice.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "4d4196c9-1b44-54bf-8eb4-0eaaab514344",
+    "document_title": "Microsoft Entra deployment plans - Microsoft Entra _ Microsoft Learn",
+    "claim_text": "Users can participate in a pilot program.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "c1d76476-fc5a-577b-b927-0979bbd1d6e2",
+    "document_title": "Microsoft Entra deployment plans - Microsoft Entra _ Microsoft Learn",
+    "claim_text": "There is at least one Responsible role, although you can delegate others to help deliver the work.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "25b8e71e-fc82-5848-9d59-55bb083f1527",
+    "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+    "claim_text": "Developers can manage APIs and their configurations from both internal and external environments.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "7954d522-e0e1-59f1-b4ac-306dc8351796",
+    "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+    "claim_text": "Alternatively, you can block the developer portal completely.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "26f48085-58ea-511d-9ae6-1c0d51f23b92",
+    "document_title": "Protect APIs by using Azure Application Gateway and Azure API Management - Azure Architecture Center _ Microsoft Learn",
+    "claim_text": "To reduce the impact of a zone malfunction, you can configure the application gateway to span multiple availability zones.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "d2fccaae-f14c-580f-939f-77bdbd3bc004",
+    "document_title": "Security Copilot in Microsoft Entra _ Microsoft Learn",
+    "claim_text": "Once you're all set up in Security Copilot, you can start using natural language prompts to help remediate identity-based incidents.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0d603efe-6a81-5c94-84f9-53ac64ee91a1",
+    "document_title": "What is Microsoft Entra_ - Microsoft Entra _ Microsoft Learn",
+    "claim_text": "Remote users can connect to internal resources from any device and network without a VPN.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "ea426027-655a-53ab-9e26-fdf43b448a76",
+    "document_title": "What is Microsoft Entra_ - Microsoft Entra _ Microsoft Learn",
+    "claim_text": "Administrators can investigate and automatically remediate risks using tools like risk-based Conditional Access policies.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b1d4706a-68cf-5f4a-99fa-8b7a3aa3ef70",
+    "document_title": "Cancel a Microsoft 365 subscription _ Microsoft Support",
+    "claim_text": "If you cancel a Microsoft 365 Family or Microsoft 365 Premium subscription, all the people you shared your subscription with will also have their storage allowances reduced.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "928ee0f1-8114-5258-8ca1-9c3abed7e3b9",
+    "document_title": "Check the status of your Microsoft Store return or refund _ Microsoft Support",
+    "claim_text": "Depending on the bank, it can take a few days to process the refund.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "f53754df-ebed-5343-9f5e-25550f778dea",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "You can request a return or exchange on your Microsoft account apps and Order history page.",
+    "tested": true,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "77ecb28d-65d0-53a7-95d4-b443cf5c360e",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "If you don't see Request a return, or cannot request a return online, please contact Sales support.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "eca519da-2003-5f96-a51c-d2165baa9df8",
+    "document_title": "Get an exchange or refund on devices bought from Microsoft _ Microsoft Support",
+    "claim_text": "Single items from within a bundle cannot be returned.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "cc1fc4b5-58fb-567c-89a0-c456af962acd",
+    "document_title": "How to get a refund on a Microsoft subscription _ Microsoft Support",
+    "claim_text": "Portugal or Turkey, you may be entitled to a prorated refund.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "77b9c605-7bdc-5676-94b3-d3db05faf426",
+    "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "If you're a Reader, you can't change the email invoice preference.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "68331fa3-3869-5932-880f-37118e7fd781",
+    "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "You must be a billing profile Owner, Contributor, Reader, or Invoice manager to download invoices from the Azure portal.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "89b49c59-9519-5fdc-9791-4626e733fd83",
+    "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "If you have a Microsoft Customer Agreement, you must be the billing profile Owner, Contributor, Reader, or Invoice manager.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "66163670-48f4-5fe5-97c0-c8a95747564f",
+    "document_title": "Download Azure billing invoice - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Access must be granted explicitly under the Billing profile.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "c4ef4b72-abab-51fa-8f44-6cb0420e95d1",
+    "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+    "claim_text": "The VL Administrator can view the invoices or assign the Invoice Reader role to any user.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "82822765-94fd-5d20-bddc-5c980943b02f",
+    "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+    "claim_text": "If you're an EA or EAS customer, you must be a VL Administrator or an Invoice Reader for the corresponding contracts.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "cd5717bf-41e0-55c7-b67a-c7e812da3668",
+    "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+    "claim_text": "The PO number can't be updated on an invoice that is already paid.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "2278906b-ce8d-557a-9118-efe9268eb417",
+    "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+    "claim_text": "The Invoice created date must be November 18, 2022, or later.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "07eb9b3a-2992-510c-bd22-c5dd03104c98",
+    "document_title": "Microsoft volume licensing invoices _ Microsoft Learn",
+    "claim_text": "The Invoice Reader role can't be assigned or removed by another VL Administrator.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "d2504baa-0d00-5a81-bc43-f2ab82b35ce1",
+    "document_title": "Understand IRS tax forms issued by Microsoft - Marketplace publisher _ Microsoft Learn",
+    "claim_text": "You can visit Partner Center at any time to submit an updated W8 form.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "2a392bee-144b-5620-8f25-e3e43e5a5db4",
+    "document_title": "Understand IRS tax forms issued by Microsoft - Marketplace publisher _ Microsoft Learn",
+    "claim_text": "Microsoft can't answer questions related to your specific tax circumstances.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "a2786d19-078e-5dda-a53d-f55ef824af6d",
+    "document_title": "View or download your invoice in the Microsoft 365 admin center _ Microsoft Learn",
+    "claim_text": "You must be able to sign in to the Microsoft 365 admin center .",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0c25d34b-7d94-571d-bf0d-9dfb13e8765a",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "The Leased PCs must have Microsoft Software Products preinstalled and each Leased PC can be leased only to a single Lessee.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "216b224b-b061-5942-adf8-0ecd0b662a06",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "COMPANY shall instruct each Lessee to use each Microsoft Software Product in accordance with the applicable License Terms.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "42e98906-69a6-5bfc-9130-bf92baf3e1ff",
+    "document_title": "Agreement_for_leasing_or_renting_certain_Microsoft_Software_Products",
+    "claim_text": "COMPANY may re-lease Leased PCs at the end of a Lease provided COMPANY first properly acquires the right to do so.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "623376dc-2656-5fb0-bf77-c1a71730e270",
+    "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Subscriptions that are associated with Marketplace Private Offers may be blocked from transfer during a country/region change.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "9d705586-9dc9-5ed6-b3c8-3c5fef039b86",
+    "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Private Offer at the time of offer publishing, and it can't be modified after the offer is accepted.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "7dea90aa-c967-5111-a2e4-d90d36aa4a67",
+    "document_title": "Checklist Microsoft Customer Agreement Billing Migration - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Pay-as-you-go \u2192 MCA: Subscription owners must download all historical invoices and usage data before the transfer, as this information is no longer accessible once the subscription is migrated.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "e01d5a8f-f571-510c-9fc2-45dbc29e9a4f",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "This Enrollment may only be entered into under a 2011 or later Enterprise Agreement.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "aaa99a31-f9d5-5cd4-b4ce-1c1c449cb5ee",
+    "document_title": "Enterprise Subscription Enrollment (Indirect)",
+    "claim_text": "Enterprise Products must be licensed for all Qualified Devices and Qualified Users on an Enterprise -wide basis under this program.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "3a88fc0c-1d8c-5f54-800d-21b27926729b",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Microsoft will engage an independent auditor and Customer must provide the independent auditor with any information the auditor reasonably requests in furtherance of the verification, including visible access to systems running the Products and evidence of licenses for Products the Customer hosts, sublicenses, or distributes to third parties.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "245edeaa-8980-5a38-ba87-510ff2825b9d",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "If verification reveals any use of Products without applicable license rights, then within 30 days Customer must order sufficient licenses to cover its use.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "f99ddd5f-f969-5424-8313-79048eab218e",
+    "document_title": "Microsoft Business and Services Agreement",
+    "claim_text": "Microsoft, at its sole discretion, may require Customer to conduct a self-audit, subject to the non-compliance remedies as set forth herein.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "5b2dab6a-34e4-5596-8cf7-adeef1707625",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Company must provide Customers support for Products on a continuous basis.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "f6d04a23-ed5a-5b78-961a-d376226d23d4",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "If Microsoft has credible and reliable evidence that counterfeiting, piracy or corruption may have occurred, Company must promptly cooperate with Microsoft or its Auditor to carry out an investigation of the suspected activities.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "0815ac97-d386-5e29-86a6-b372023aa4b9",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "Microsoft will pay the cost of audit expenses for verifying Company\u2019s compliance with the Agreement; provided, however, that if the audit reveals a Material Discrepancy, then Company must promptly reimburse Microsoft for the reasonable costs of the audit.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "0f4c6fcd-095a-522c-9e2c-6729d9e084ed",
+    "document_title": "Microsoft Partner Agreement (Direct)",
+    "claim_text": "If the audit reveals any discrepancy, Company must promptly pay Microsoft for any unlicensed distribution and use and correct any errors or omissions disclosed by the audit.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "ab4e5956-1245-5a5d-93f3-fbcd7e44aeae",
+    "document_title": "Microsoft Partner Agreement (Indirect)",
+    "claim_text": "Each Customer must accept the Customer Agreement before Company may place an order for that Customer.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "aeb9a6e7-3cee-561d-8cb2-fa2c3f02a6cf",
+    "document_title": "Migrate EA to Microsoft Customer Agreement APIs - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Reservation Instance Charge API replaced You can get billing transactions for reservation purchases with the Reserved Instance Charge API.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "4fcec7a0-7473-501c-b551-41e469a87925",
+    "document_title": "Migrate EA to Microsoft Customer Agreement APIs - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "You can get reservation usage in an enrollment with the Reserved Instance Usage API.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "758d6dfe-0dca-5d3a-a243-609d7dffb52e",
+    "document_title": "Modern-Work-Plan-Comparison-SMB",
+    "claim_text": "Maximum of up to 300 seats total may be provisioned across all Microsoft 365 Business plans.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "39f68994-a24a-595c-b51b-ff1ed7ea2948",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Currently, expiring indirect Enterprise Agreements can't get renewed with a Microsoft Customer Agreement.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "c632af2f-d0b9-52f4-9ad7-7f8dfd0a1474",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "To set up the billing account, you must transition the billing of Azure subscriptions from your Enterprise Agreement enrollment to the new account.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f20adb2c-e166-5e64-8ce6-448ba17c5c06",
+    "document_title": "Set up billing for Microsoft Customer Agreement - Azure - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Global Administrators in a Microsoft Entra ID tenant can add or remove themselves as Billing Account Administrators at any time to the Microsoft Customer Agreement.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "870ac2e3-c08c-553a-b6d0-db5a8451e1ad",
+    "document_title": "Software Licensing Terms - English _ Microsoft Learn",
+    "claim_text": "You may install and use any number of copies of the software.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "f047f1c0-13a0-5edf-97ca-253beb62cdac",
+    "document_title": "Software Licensing Terms - English _ Microsoft Learn",
+    "claim_text": "If you acquired this software in Canada, you may stop receiving updates by turning off the automatic update feature, disconnecting your device from the Internet (if and when you re-connect to the Internet, however, the software will resume checking for and installing updates), or uninstalling the software.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "d4431e6c-4a8c-5bbe-a49f-a0b5b112bc21",
+    "document_title": "Transfer Azure product billing ownership to a Microsoft Customer Agreement - Microsoft Cost Management _ Microsoft Learn",
+    "claim_text": "Instead, the user can also choose to go back to the selection page and unselect this Azure subscription.",
+    "tested": false,
+    "cited": false,
+    "used_in_answer": false,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "19ec0853-c46d-5dcd-8ca0-8f2e7aa9ab5b",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "You may copy and use this document for your internal, reference purposes.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "85019176-34e7-56ea-ab96-07ac5347d629",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "It is disclosed and can be used only pursuant to a non-disclosure agreement.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "255cda95-2568-56fd-b555-e01185a44b45",
+    "document_title": "Privacy in Microsoft Cloud Services",
+    "claim_text": "To demonstrate that these controls deliver compliance you can rely on, Microsoft enterprise cloud services are independently validated through certifications and attestations, as well as third-party audits.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "56eb81cd-189a-5d47-9404-6b1a6fc4fce6",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "Such third-party liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "c8f781f1-f03e-52a5-bd6c-a1cc867e737a",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "The data importer may not rely on a breach by a subprocessor of its obligations in order to avoid its own liabilities.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "48162b15-26fe-565c-bc7b-704c8e779d71",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "The liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "961f4ded-1a63-582a-a6be-f88c48e090bc",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "The Clauses shall be governed by the law of the Member State in which the data exporter is established.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "9b4e20c4-56c5-5d90-b980-4e054ab1c633",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "Such th ird-party liability of the subprocessor shall be limited to its own processing operations under the Clauses.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "b88590c2-3b58-5b9b-b745-647f1b4b35f5",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "The data exporter shall keep a list of subprocessing agreements concluded under the Clauses and notified by the data importer pursuant to Clause 5 (j), which shall be updated at least once a year.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "33f20c31-b5bf-535d-8174-6d77900bb183",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "The list shall be available to the data exporter's data protection supervisory authority.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "00bfac76-7431-5441-893b-9da8a438be20",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "The duration of data processing shall be for the term designated under the applicable volume licensing agreement between data exporter and the Microsoft entity to which these Standard Contractual Clauses are annexed (\"Microsoft\").",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "b3d56777-a915-55da-a48b-dc130159a852",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "Microsoft Online Services Data Protection Addendum (Worldwide English, Last updatedDecember 9 , 2020) 27 Attachment 3 \u2013 European Union General Data Protection Regulation Terms Microsoft makes the commitments in these GDPR Terms, to all customers effective May 25, 2018.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  },
+  {
+    "claim_id": "86c4090a-d404-5d55-b7ea-0de57dbb31f1",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "Microsoft shall immediately inform Customer if, in its opinion, an instruction infringes the GDPR or other Union or Member State data protection provisions.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "f5ce9f5e-1c63-5560-97a8-4dede9f498a7",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "Where that other processor fails to fulfil its data protection oblig ations, Microsoft shall remain fully liable to the Customer for the performance of that other processor's obligations.",
+    "tested": true,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": true
+  },
+  {
+    "claim_id": "9ee481a7-3777-51ad-880b-e4598b3990dd",
+    "document_title": "mcaps-MSFT-GSA-Commercial-Supplier-Agreement-Terms",
+    "claim_text": "Customer and Microsoft shall take steps to ensure that any natural person acting under the authority of Customer or Microsoft who has access to Personal Data does not process them except on instructions from Customer, unless he or she is required to do so by Union or Member State law.",
+    "tested": false,
+    "cited": true,
+    "used_in_answer": true,
+    "answer_correct": false
+  }
+]
