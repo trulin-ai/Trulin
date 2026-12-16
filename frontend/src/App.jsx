@@ -61,6 +61,7 @@ import SignInModal from './components/SignInModal';
 import OrganizationSettingsModal from './components/OrganizationSettingsModal';
 import OrganizationSetupWizardModal from './components/OrganizationSetupWizardModal';
 import HomeOverview from './components/HomeOverview';
+import LiveConnectorsHub from './components/LiveConnectorsHub';
 import WorkspaceSettingsStudio from './components/WorkspaceSettingsStudio';
 import RbacMatrixModal from './components/RbacMatrixModal';
 import ExecutiveRoiModal from './components/ExecutiveRoiModal';
