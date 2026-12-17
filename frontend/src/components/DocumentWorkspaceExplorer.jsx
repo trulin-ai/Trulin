@@ -200,6 +200,7 @@ const renderFormattedMarkdown = (text) => {
 
 export default function DocumentWorkspaceExplorer({
   activeOrg,
+  activeWorkspace,
   token,
   user,
   showToast,
@@ -412,6 +413,7 @@ export default function DocumentWorkspaceExplorer({
     }
     try {
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -579,6 +581,7 @@ export default function DocumentWorkspaceExplorer({
     setIsAutoOrganizing(true);
     try {
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -696,6 +699,7 @@ export default function DocumentWorkspaceExplorer({
       setLoadingPreview(true);
       try {
         const headers = {};
+        if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
         if (token) headers['Authorization'] = `Bearer ${token}`;
         headers['X-Organization-Id'] = orgId;
 
@@ -764,6 +768,7 @@ export default function DocumentWorkspaceExplorer({
       }
 
       const headers = { 'Content-Type': 'application/json' };
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       if (orgId) headers['X-Organization-Id'] = orgId;
 
@@ -819,6 +824,7 @@ export default function DocumentWorkspaceExplorer({
     if (!folderId) return;
     try {
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -863,6 +869,7 @@ export default function DocumentWorkspaceExplorer({
 
     try {
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -954,6 +961,7 @@ export default function DocumentWorkspaceExplorer({
     setIsSavingNewFolder(true);
     try {
       const headers = { 'Content-Type': 'application/json' };
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -1006,6 +1014,7 @@ export default function DocumentWorkspaceExplorer({
     setIsSavingRename(true);
     try {
       const headers = { 'Content-Type': 'application/json' };
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -1049,6 +1058,7 @@ export default function DocumentWorkspaceExplorer({
 
     try {
       const headers = { 'Content-Type': 'application/json' };
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -1085,6 +1095,7 @@ export default function DocumentWorkspaceExplorer({
 
     try {
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -1118,6 +1129,7 @@ export default function DocumentWorkspaceExplorer({
 
     try {
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -1156,6 +1168,7 @@ export default function DocumentWorkspaceExplorer({
 
     try {
       const headers = { 'Content-Type': 'application/json' };
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
@@ -1196,6 +1209,7 @@ export default function DocumentWorkspaceExplorer({
       formData.append('document_type', uploadDocType);
 
       const headers = {};
+      if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
       const res = await fetch(`/v1/documents/upload-and-extract`, {
@@ -1966,6 +1980,7 @@ export default function DocumentWorkspaceExplorer({
                 structuredDoc={selectedDocStructured}
                 onSaveStructured={async (payload) => {
                   const headers = { 'Content-Type': 'application/json', 'X-Organization-Id': orgId };
+                  if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
                   if (token) headers['Authorization'] = `Bearer ${token}`;
                   const res = await fetch(`/v1/documents/${selectedDocDetails.id}/structured`, {
                     method: 'PUT',

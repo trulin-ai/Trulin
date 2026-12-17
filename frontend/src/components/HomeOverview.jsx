@@ -152,7 +152,7 @@ export default function HomeOverview({
     let cancelled = false;
 
     async function loadHomeData() {
-      if (!authToken || !activeOrg?.id) {
+      if (!authToken || !activeOrg?.id || !activeWorkspace?.id || activeWorkspace.id === "all") {
         if (!cancelled) {
           setStats((prev) => ({ ...prev, loading: false }));
         }
@@ -190,7 +190,7 @@ export default function HomeOverview({
         qualityMetrics,
       ] = await Promise.all([
         safeFetchJson(`/v1/claims/lifecycle-summary?organization_id=${orgQuery}`),
-        safeFetchJson('/v1/documents'),
+        safeFetchJson(`/v1/documents?organization_id=${orgQuery}`),
         safeFetchJson('/v1/mcp/tokens'),
         safeFetchJson('/v1/conflicts/pending'),
         safeFetchJson('/v1/hitl/escalations?status=pending'),

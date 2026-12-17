@@ -681,6 +681,13 @@ export function AuthProvider({ children }) {
   };
 
   const logout = (broadcast = true) => {
+    const activeToken = token || localStorage.getItem('ctl_token');
+    if (activeToken) {
+      void fetch('/v1/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+      }).catch(() => {});
+    }
     setToken(null);
     setUser(null);
     setOrganization(null);

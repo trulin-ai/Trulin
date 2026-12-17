@@ -1089,6 +1089,11 @@ export default function App() {
   // -------------------------------------------------------------
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspace, setActiveWorkspace] = useState(null);
+  React.useLayoutEffect(() => {
+    // Tab-local selection for shared document clients. The server validates every request.
+    window.trulinWorkspaceId = activeWorkspace?.id === 'all' ? null : activeWorkspace?.id;
+    return () => { delete window.trulinWorkspaceId; };
+  }, [activeWorkspace?.id]);
   const [showNewWorkspaceModal, setShowNewWorkspaceModal] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [newWorkspaceDomain, setNewWorkspaceDomain] = useState('governance');
@@ -1097,7 +1102,7 @@ export default function App() {
   const [docExplorerView, setDocExplorerView] = useState(getInitialDocViewFromUrl); // 'connectors' | 'ingest' | 'documents' | 'claims'
   const [docSourceFilter, setDocSourceFilter] = useState('all'); // 'all' | source_id
 
-  // Load organization-specific workspaces from backend database (with local/config cache fallback)
+  // Load workspaces for the current authenticated membership.
   useEffect(() => {
     if (!activeOrg?.id) {
       setWorkspaces([]);
@@ -1107,28 +1112,10 @@ export default function App() {
 
     let isMounted = true;
 
-    // 1. Initial cache check for instant paint
-    try {
-      const saved = localStorage.getItem(`ctl_workspaces_${activeOrg.id}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setWorkspaces(parsed);
-          if (!activeWorkspace || !parsed.some(w => w.id === activeWorkspace.id)) {
-            setActiveWorkspace(parsed[0]);
-          }
-        }
-      } else if (activeOrg.governance_config?.workspaces && Array.isArray(activeOrg.governance_config.workspaces) && activeOrg.governance_config.workspaces.length > 0) {
-        const orgWs = activeOrg.governance_config.workspaces;
-        setWorkspaces(orgWs);
-        setActiveWorkspace(orgWs[0]);
-        localStorage.setItem(`ctl_workspaces_${activeOrg.id}`, JSON.stringify(orgWs));
-      }
-    } catch (e) {
-      console.warn('Error reading workspace cache:', e);
-    }
-
-    // 2. Fetch live source-of-truth from backend
+    // Only the authenticated list can establish current membership.
+    setWorkspaces([]);
+    setActiveWorkspace(null);
+    localStorage.removeItem(`ctl_workspaces_${activeOrg.id}`);
     async function fetchOrgWorkspaces() {
       try {
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -1137,7 +1124,6 @@ export default function App() {
           const remoteWs = await res.json();
           if (Array.isArray(remoteWs) && remoteWs.length > 0) {
             setWorkspaces(remoteWs);
-            localStorage.setItem(`ctl_workspaces_${activeOrg.id}`, JSON.stringify(remoteWs));
             setActiveWorkspace(prev => {
               if (prev && remoteWs.some(w => w.id === prev.id)) {
                 return prev;
@@ -1167,14 +1153,14 @@ export default function App() {
         channel.onmessage = (event) => {
           const { type, payload } = event.data || {};
           if (type === 'WORKSPACE_CHANGED' && payload?.orgId === activeOrg?.id) {
-            if (payload.activeWorkspace) {
-              setActiveWorkspace(payload.activeWorkspace);
-            }
             if (activeOrg?.id) {
               fetch(`/v1/organizations/${activeOrg.id}/workspaces`)
                 .then(r => r.json())
                 .then(data => {
-                  if (Array.isArray(data)) setWorkspaces(data);
+                  if (Array.isArray(data)) {
+                    setWorkspaces(data);
+                    setActiveWorkspace(data.find(w => w.id === payload.activeWorkspace?.id) || data[0] || null);
+                  }
                 })
                 .catch(() => {});
             }
@@ -1453,29 +1439,6 @@ export default function App() {
     const desc = newWorkspaceDescription.trim() || 'Custom department workspace';
     const icon = domain === 'secops' ? '🛡️' : domain === 'hr' ? '👥' : domain === 'finance' ? '💳' : domain === 'staging' ? '🧪' : domain === 'governance' ? '⚖️' : '📁';
 
-    const tempId = `ws_${Date.now()}`;
-    const newWs = {
-      id: tempId,
-      name,
-      icon,
-      domain,
-      description: desc
-    };
-
-    // Optimistic local update
-    setWorkspaces(prev => {
-      const updated = [...prev, newWs];
-      const targetOrgId = activeOrg?.id || 'demo';
-      localStorage.setItem(`ctl_workspaces_${targetOrgId}`, JSON.stringify(updated));
-      return updated;
-    });
-    setActiveWorkspace(newWs);
-    setShowNewWorkspaceModal(false);
-    setNewWorkspaceName('');
-    setNewWorkspaceDescription('');
-    closeDropdowns();
-    showToast(`Created and switched to workspace '${newWs.name}'!`);
-
     // Persist to backend database!
     if (activeOrg?.id) {
       try {
@@ -1493,11 +1456,11 @@ export default function App() {
         });
         if (res.ok) {
           const persistedWs = await res.json();
-          setWorkspaces(prev => {
-            const updated = prev.map(w => w.id === tempId ? persistedWs : w);
-            localStorage.setItem(`ctl_workspaces_${activeOrg.id}`, JSON.stringify(updated));
-            return updated;
-          });
+          setWorkspaces(prev => [...prev, persistedWs]);
+          setShowNewWorkspaceModal(false);
+          setNewWorkspaceName('');
+          setNewWorkspaceDescription('');
+          closeDropdowns();
           setActiveWorkspace(persistedWs);
           broadcastSyncEvent?.('WORKSPACE_CHANGED', {
             orgId: activeOrg.id,
@@ -1571,7 +1534,8 @@ export default function App() {
   }, [isAuthenticated, myOrganizations, authUser]);
 
   const fetchLiveDatabaseRecords = async (orgId = activeOrg?.id) => {
-    if (!orgId) return;
+    const selectedId = window.trulinWorkspaceId;
+    if (!orgId || !selectedId || orgId !== activeOrg?.id) return;
     try {
       setDbLoading(true);
       const [resDocs, resClaims, resSources, resCatalog] = await Promise.all([
@@ -1587,6 +1551,7 @@ export default function App() {
         setCatalogCategories(catData.categories || []);
       }
 
+      if (window.trulinWorkspaceId !== selectedId) return;
       if (resDocs.ok) {
         const docsData = await resDocs.json();
         setDbDocuments(docsData);
@@ -2138,11 +2103,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (activeOrg?.id) {
+    setDbDocuments([]);
+    setDbClaims([]);
+    if (activeOrg?.id && activeWorkspace?.id) {
       fetchHealthAndConflicts(activeOrg.id);
       fetchAuditLogs(activeOrg.id);
     }
-  }, [activeOrg?.id]);
+  }, [activeOrg?.id, activeWorkspace?.id]);
 
   useEffect(() => {
     if (activeTab === 'audit' && activeOrg?.id) {
@@ -5061,6 +5028,8 @@ export default function App() {
             {(docExplorerView === 'folders' || docExplorerView === 'documents') && (
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%', height: '100%', maxHeight: '100%', overflow: 'hidden', boxSizing: 'border-box' }}>
                 <DocumentWorkspaceExplorer
+                  key={JSON.stringify([activeOrg?.id, activeWorkspace?.id])}
+                  activeWorkspace={activeWorkspace}
                   activeOrg={activeOrg}
                   token={authToken}
                   user={authUser}

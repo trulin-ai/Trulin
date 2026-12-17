@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.security import decode_token
+from app.api.resource_access import folder_scope
 from app.db.database import get_db
 from app.db.enums import ClaimStatus, ConflictStatus, IngestionJobStatus, RecordStatus, SourceFamily, SourceIntent
 from app.db.models.claim import Claim
@@ -99,12 +100,16 @@ async def _find_idempotent_job(
         .order_by(IngestionJob.created_at.desc())
     )
     if workspace_id is not None:
-        stmt = stmt.where(IngestionJob.workspace_id == workspace_id)
+        stmt = stmt.join(Document, IngestionJob.document_id == Document.id).where(
+            IngestionJob.workspace_id == workspace_id, Document.folder_id == workspace_id,
+            Document.organization_id == organization_id,
+        )
     res = await db.execute(stmt.limit(1))
     return res.scalar_one_or_none()
 
 
 async def _enqueue_ingestion_job(
+    scope: tuple[uuid.UUID, str],
     db: AsyncSession,
     *,
     raw_bytes: bytes,
@@ -131,6 +136,7 @@ async def _enqueue_ingestion_job(
     doc_external_id = (external_id or f"file://{base_file_id}").replace("\x00", "").strip()
 
     resolved_folder_id = await _resolve_folder_path(
+        scope,
         db,
         organization_id,
         relative_path=relative_path,
@@ -245,9 +251,10 @@ async def _ensure_source_exists(db: AsyncSession, organization_id: uuid.UUID, so
 
     # If source_id passed and exists, return it
     if source_id:
-        res_src = await db.execute(select(DataSource).where(DataSource.id == source_id))
+        res_src = await db.execute(select(DataSource).where(DataSource.id == source_id, DataSource.organization_id == organization_id))
         if res_src.scalar_one_or_none():
             return source_id
+        raise HTTPException(404, "Source not found.")
 
     # Find existing 'file' upload source for this specific organization
     res_file_src = await db.execute(
@@ -281,6 +288,7 @@ async def _ensure_source_exists(db: AsyncSession, organization_id: uuid.UUID, so
 
 
 async def _ensure_folder_exists(
+    scope: tuple[uuid.UUID, str],
     db: AsyncSession,
     organization_id: uuid.UUID,
     folder_id: uuid.UUID | None,
@@ -293,19 +301,20 @@ async def _ensure_folder_exists(
     For direct uploads with no folder selected, routes directly to the organization's system Inbox.
     """
     from app.services.folder_service import FolderService
-    folder_service = FolderService(db)
+    folder_service = FolderService(db, scope[1])
 
     # 1. If explicit folder passed and exists in tenant, respect it
     if folder_id:
         res = await db.execute(
             select(Folder.id).where(
                 Folder.id == folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == scope[1],
             )
         )
         existing = res.scalar_one_or_none()
         if existing:
             return existing
+        raise HTTPException(404, "Folder not found.")
 
     # 2. Smart domain routing based on doc_type, title, or semantic context if no explicit folder was selected
     title_lower = (title or "").lower()
@@ -324,7 +333,7 @@ async def _ensure_folder_exists(
     if target_patterns:
         for pat in target_patterns:
             f_stmt = select(Folder.id).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == scope[1],
                 Folder.name.ilike(pat),
             ).limit(1)
             f_res = await db.execute(f_stmt)
@@ -338,6 +347,7 @@ async def _ensure_folder_exists(
 
 
 async def _resolve_folder_path(
+    scope: tuple[uuid.UUID, str],
     db: AsyncSession,
     organization_id: uuid.UUID,
     relative_path: str | None,
@@ -352,7 +362,7 @@ async def _resolve_folder_path(
     If relative_path has no directories (e.g. 'nda.pdf' or None), delegates to _ensure_folder_exists.
     """
     if not relative_path or not relative_path.strip():
-        return await _ensure_folder_exists(db, organization_id, base_folder_id, title=default_title, doc_type=doc_type)
+        return await _ensure_folder_exists(scope, db, organization_id, base_folder_id, title=default_title, doc_type=doc_type)
 
     normalized_path = relative_path.replace("\\", "/").strip().strip("/")
     parts = [p.strip() for p in normalized_path.split("/") if p.strip()]
@@ -361,7 +371,7 @@ async def _resolve_folder_path(
     if len(parts) > 1:
         folder_names = parts[:-1]
     else:
-        return await _ensure_folder_exists(db, organization_id, base_folder_id, title=default_title, doc_type=doc_type)
+        return await _ensure_folder_exists(scope, db, organization_id, base_folder_id, title=default_title, doc_type=doc_type)
 
     current_parent_id = None
     current_depth = 0
@@ -369,17 +379,19 @@ async def _resolve_folder_path(
         res = await db.execute(
             select(Folder).where(
                 Folder.id == base_folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == scope[1],
             )
         )
         base_f = res.scalar_one_or_none()
+        if not base_f:
+            raise HTTPException(404, "Folder not found.")
         if base_f:
             current_parent_id = base_f.id
             current_depth = min(base_f.depth + 1, 6)
 
     for f_name in folder_names:
         stmt = select(Folder).where(
-            Folder.organization_id == organization_id,
+            Folder.organization_id == organization_id, Folder.workspace_id == scope[1],
             func.lower(Folder.name) == f_name.lower(),
         )
         if current_parent_id is None:
@@ -396,6 +408,7 @@ async def _resolve_folder_path(
             new_id = uuid.uuid4()
             depth_to_set = min(current_depth, 6)
             new_f = Folder(
+                workspace_id=scope[1],
                 id=new_id,
                 organization_id=organization_id,
                 parent_id=current_parent_id,
@@ -710,9 +723,12 @@ def _build_pdf_bytes_from_document(title: str, external_id: str | None, content:
 )
 async def create_document(
     doc_in: DocumentCreate,
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Receive raw document -> Normalize & Validate -> Persist Document & Version."""
+    if doc_in.organization_id != scope[0]:
+        raise HTTPException(403, "Organization scope mismatch.")
     if doc_in.title:
         doc_in.title = doc_in.title.replace("\x00", "")
     if doc_in.content:
@@ -723,7 +739,7 @@ async def create_document(
         doc_in.document_type = doc_in.document_type.replace("\x00", "")
 
     doc_in.source_id = await _ensure_source_exists(db, doc_in.organization_id, doc_in.source_id)
-    doc_in.folder_id = await _ensure_folder_exists(db, doc_in.organization_id, doc_in.folder_id)
+    doc_in.folder_id = await _ensure_folder_exists(scope, db, doc_in.organization_id, doc_in.folder_id)
 
     ingestion_service = DocumentIngestionService(db)
 
@@ -771,7 +787,7 @@ async def upload_document_file(
     file: UploadFile = File(...),
     relative_path: str | None = Form(None),
     organization_id: uuid.UUID = Form(uuid.UUID("11111111-1111-1111-1111-111111111111")),
-    source_id: uuid.UUID = Form(uuid.UUID("44444444-4444-4444-4444-444444444444")),
+    source_id: uuid.UUID | None = Form(None),
     folder_id: uuid.UUID | None = Form(None),
     title: str | None = Form(None),
     document_type: str = Form("policy"),
@@ -779,9 +795,12 @@ async def upload_document_file(
     sync: bool = Form(False),
     authorization: str | None = Header(None),
     x_user_role: str | None = Header(None),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Upload a file (.pdf, .docx, .txt, .md, .json, .csv). Returns 202 Accepted in async mode or 201 in sync mode."""
+    if organization_id != scope[0]:
+        raise HTTPException(403, "Organization scope mismatch.")
     current_user = await _authorize_ingestion_scope(
         db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
     )
@@ -790,6 +809,7 @@ async def upload_document_file(
 
     if settings.enable_async_ingestion and not sync:
         job, document, _, _, deduplicated = await _enqueue_ingestion_job(
+            scope,
             db,
             raw_bytes=raw_bytes,
             filename=filename,
@@ -824,6 +844,7 @@ async def upload_document_file(
     doc_external_id = (external_id or f"file://{base_file_id}").replace("\x00", "").strip()
 
     resolved_folder_id = await _resolve_folder_path(
+        scope,
         db,
         organization_id,
         relative_path=relative_path,
@@ -913,7 +934,7 @@ async def upload_and_extract_document(
     file: UploadFile = File(...),
     relative_path: str | None = Form(None),
     organization_id: uuid.UUID = Form(uuid.UUID("11111111-1111-1111-1111-111111111111")),
-    source_id: uuid.UUID = Form(uuid.UUID("44444444-4444-4444-4444-444444444444")),
+    source_id: uuid.UUID | None = Form(None),
     folder_id: uuid.UUID | None = Form(None),
     title: str | None = Form(None),
     document_type: str = Form("policy"),
@@ -925,9 +946,12 @@ async def upload_and_extract_document(
     sync: bool = Form(False),
     authorization: str | None = Header(None),
     x_user_role: str | None = Header(None),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Upload a file and enqueue durable background extraction (202 Accepted), or run synchronously if sync=True / async disabled."""
+    if organization_id != scope[0]:
+        raise HTTPException(403, "Organization scope mismatch.")
     current_user = await _authorize_ingestion_scope(
         db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
     )
@@ -936,6 +960,7 @@ async def upload_and_extract_document(
 
     if settings.enable_async_ingestion and not sync:
         job, document, version, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
+            scope,
             db,
             raw_bytes=raw_bytes,
             filename=filename,
@@ -995,6 +1020,7 @@ async def upload_and_extract_document(
     doc_external_id = (external_id or f"file://{base_file_id}").replace("\x00", "").strip()
 
     resolved_folder_id = await _resolve_folder_path(
+        scope,
         db,
         organization_id,
         relative_path=relative_path,
@@ -1200,7 +1226,7 @@ async def upload_folder_batch(
     files: list[UploadFile] = File(...),
     relative_paths_json: str | None = Form(None),
     organization_id: uuid.UUID = Form(uuid.UUID("11111111-1111-1111-1111-111111111111")),
-    source_id: uuid.UUID = Form(uuid.UUID("44444444-4444-4444-4444-444444444444")),
+    source_id: uuid.UUID | None = Form(None),
     folder_id: uuid.UUID | None = Form(None),
     document_type: str = Form("policy"),
     use_mock: bool = Form(False),
@@ -1210,9 +1236,12 @@ async def upload_folder_batch(
     sync: bool = Form(False),
     authorization: str | None = Header(None),
     x_user_role: str | None = Header(None),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Batch upload an entire folder preserving subfolder structure; returns 202 Accepted with batch_id & job IDs."""
+    if organization_id != scope[0]:
+        raise HTTPException(403, "Organization scope mismatch.")
     current_user = await _authorize_ingestion_scope(
         db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
     )
@@ -1233,6 +1262,7 @@ async def upload_folder_batch(
             raw_bytes = await file.read()
             filename = file.filename or "uploaded_doc.txt"
             job, document, _, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
+                scope,
                 db,
                 raw_bytes=raw_bytes,
                 filename=filename,
@@ -1284,6 +1314,7 @@ async def upload_folder_batch(
         doc_title = filename.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
 
         resolved_folder_id = await _resolve_folder_path(
+            scope,
             db,
             organization_id,
             relative_path=rel_path,
@@ -1336,16 +1367,14 @@ async def upload_folder_batch(
 async def move_document_to_folder(
     document_id: uuid.UUID,
     req: DocumentMoveRequest,
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Moves a document to another folder within the same organization."""
     repo = DocumentRepository(db)
-    doc = await repo.get_by_id_with_versions(document_id)
-    if not doc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     from app.services.folder_service import FolderService
-    folder_service = FolderService(db)
-    updated = await folder_service.move_document(doc.organization_id, document_id, req.destination_folder_id)
+    folder_service = FolderService(db, scope[1])
+    updated = await folder_service.move_document(scope[0], document_id, req.destination_folder_id)
     await db.commit()
     reloaded = await repo.get_by_id_with_versions(document_id)
     return DocumentResponse.model_validate(reloaded)
@@ -1354,7 +1383,20 @@ async def move_document_to_folder(
 
 
 
-@router.get("/{document_id}/ingestion-status")
+async def _require_workspace_document(
+    document_id: uuid.UUID,
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(Document.id).join(Folder, Document.folder_id == Folder.id).where(
+        Document.id == document_id, Document.organization_id == scope[0],
+        Folder.organization_id == scope[0], Folder.workspace_id == scope[1],
+    )
+    if not await db.scalar(stmt):
+        raise HTTPException(404, "Document not found.")
+
+
+@router.get("/{document_id}/ingestion-status", dependencies=[Depends(_require_workspace_document)])
 async def get_document_ingestion_status(
     document_id: uuid.UUID,
     organization_id: uuid.UUID | None = Query(None),
@@ -1382,6 +1424,7 @@ async def get_document_ingestion_status(
 @batch_router.get("/{batch_id}/ingestion-status")
 async def get_batch_ingestion_status(
     batch_id: uuid.UUID,
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     organization_id: uuid.UUID | None = Query(None),
     authorization: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
@@ -1389,7 +1432,11 @@ async def get_batch_ingestion_status(
     """Return aggregated durable ingestion status for a folder batch."""
     res = await db.execute(
         select(IngestionJob)
-        .where(IngestionJob.batch_id == batch_id)
+        .join(Document, Document.id == IngestionJob.document_id)
+        .join(Folder, Folder.id == Document.folder_id)
+        .where(IngestionJob.batch_id == batch_id, IngestionJob.organization_id == scope[0],
+               Document.organization_id == scope[0], Folder.organization_id == scope[0],
+               Folder.workspace_id == scope[1])
         .order_by(IngestionJob.created_at.asc())
     )
     jobs = list(res.scalars().all())
@@ -1431,7 +1478,7 @@ async def get_batch_ingestion_status(
     }
 
 
-@router.get("/{document_id}", response_model=DocumentResponse)
+@router.get("/{document_id}", response_model=DocumentResponse, dependencies=[Depends(_require_workspace_document)])
 async def get_document(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -1449,7 +1496,7 @@ async def get_document(
     return resp
 
 
-@router.get("/{document_id}/structured")
+@router.get("/{document_id}/structured", dependencies=[Depends(_require_workspace_document)])
 async def get_document_structured(
     document_id: uuid.UUID,
     version: int | None = Query(None, description="Optional canonical version number"),
@@ -1515,7 +1562,7 @@ async def get_document_structured(
     return canon.model_dump()
 
 
-@router.put("/{document_id}/structured")
+@router.put("/{document_id}/structured", dependencies=[Depends(_require_workspace_document)])
 async def save_document_structured(
     document_id: uuid.UUID,
     payload: dict,
@@ -1546,7 +1593,7 @@ async def save_document_structured(
     }
 
 
-@router.get("/{document_id}/export")
+@router.get("/{document_id}/export", dependencies=[Depends(_require_workspace_document)])
 async def export_structured_document(
     document_id: uuid.UUID,
     format: str = Query("pdf", pattern="^(pdf|docx)$"),
@@ -1575,7 +1622,7 @@ async def export_structured_document(
     )
 
 
-@router.get("/{document_id}/file")
+@router.get("/{document_id}/file", dependencies=[Depends(_require_workspace_document)])
 async def get_document_original_file(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -1756,7 +1803,7 @@ def _extract_document_lines_summary(document, claims, conflicts) -> list[dict]:
     return extracted[:25]
 
 
-@router.get("/{document_id}/extracted-lines")
+@router.get("/{document_id}/extracted-lines", dependencies=[Depends(_require_workspace_document)])
 async def get_document_extracted_lines(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -1800,7 +1847,7 @@ async def get_document_extracted_lines(
     }
 
 
-@router.get("/{document_id}/extracted-pdf")
+@router.get("/{document_id}/extracted-pdf", dependencies=[Depends(_require_workspace_document)])
 async def get_document_extracted_pdf(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -1902,7 +1949,7 @@ async def get_document_extracted_pdf(
 
 
 
-@router.get("/{document_id}/artifacts")
+@router.get("/{document_id}/artifacts", dependencies=[Depends(_require_workspace_document)])
 async def get_document_artifacts(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -2113,11 +2160,13 @@ async def list_documents(
     limit: int = Query(500, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     include_archived: bool = Query(False, description="Whether to include decommissioned/archived documents"),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     repo = DocumentRepository(db)
     eff_source_id = source_id if isinstance(source_id, uuid.UUID) else None
     documents = await repo.list_by_organization(
+        workspace_id=scope[1],
         organization_id=organization_id,
         source_id=eff_source_id,
         limit=limit,
@@ -2138,7 +2187,7 @@ async def list_documents(
     return results
 
 
-@router.get("/{document_id}/blast-radius")
+@router.get("/{document_id}/blast-radius", dependencies=[Depends(_require_workspace_document)])
 async def get_document_blast_radius(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -2183,7 +2232,7 @@ async def get_document_blast_radius(
     }
 
 
-@router.delete("/{document_id}")
+@router.delete("/{document_id}", dependencies=[Depends(_require_workspace_document)])
 async def delete_or_decommission_document(
     document_id: uuid.UUID,
     mode: str = Query("archive", description="'archive' (soft decommission) or 'permanent' (hard purge)"),
@@ -2310,7 +2359,7 @@ async def delete_or_decommission_document(
         }
 
 
-@router.post("/{document_id}/reprocess", status_code=status.HTTP_200_OK)
+@router.post("/{document_id}/reprocess", status_code=status.HTTP_200_OK, dependencies=[Depends(_require_workspace_document)])
 async def reprocess_document_claims(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),

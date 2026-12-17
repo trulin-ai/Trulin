@@ -47,6 +47,8 @@ async def test_setup_wizard_requires_strict_admin_and_own_org():
     org_b_id = uuid.uuid4()
     viewer_id = uuid.uuid4()
     admin_id = uuid.uuid4()
+    viewer_session_id = str(uuid.uuid4())
+    admin_session_id = str(uuid.uuid4())
     try:
         async with AsyncSessionLocal() as db:
             db.add(Organization(id=org_a_id, name="Wizard Org A", slug=f"wiza-{org_a_id.hex[:6]}"))
@@ -59,6 +61,7 @@ async def test_setup_wizard_requires_strict_admin_and_own_org():
                 name="Viewer",
                 role=UserRole.VIEWER,
                 status=RecordStatus.ACTIVE,
+                active_session_id=viewer_session_id,
             ))
             db.add(User(
                 id=admin_id,
@@ -67,6 +70,7 @@ async def test_setup_wizard_requires_strict_admin_and_own_org():
                 name="Admin",
                 role=UserRole.ADMIN,
                 status=RecordStatus.ACTIVE,
+                active_session_id=admin_session_id,
             ))
             await db.commit()
 
@@ -77,7 +81,7 @@ async def test_setup_wizard_requires_strict_admin_and_own_org():
             assert (await client.post("/v1/organizations/setup-wizard", json=payload)).status_code == 401
 
             # 2. Viewer in own org -> 403
-            v_jwt = create_access_token(subject=str(viewer_id))
+            v_jwt = create_access_token(subject=str(viewer_id), claims={"session_id": viewer_session_id})
             assert (
                 await client.post(
                     "/v1/organizations/setup-wizard",
@@ -87,7 +91,7 @@ async def test_setup_wizard_requires_strict_admin_and_own_org():
             ).status_code == 403
 
             # 3. Admin targeting another org -> 403
-            a_jwt = create_access_token(subject=str(admin_id))
+            a_jwt = create_access_token(subject=str(admin_id), claims={"session_id": admin_session_id})
             assert (
                 await client.post(
                     "/v1/organizations/setup-wizard",

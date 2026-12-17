@@ -19,6 +19,7 @@ class ChatRepository(BaseRepository[ChatSession]):
         user_id: uuid.UUID | None = None,
         workspace_id: str | None = None,
         limit: int = 50,
+        visible_workspaces: set[str] | None = None,
     ) -> Sequence[ChatSession]:
         stmt = (
             select(ChatSession)
@@ -26,17 +27,16 @@ class ChatRepository(BaseRepository[ChatSession]):
             .where(ChatSession.organization_id == organization_id)
         )
         if user_id:
-            from sqlalchemy import or_
-            stmt = stmt.where(or_(ChatSession.user_id == user_id, ChatSession.user_id.is_(None)))
+            stmt = stmt.where(ChatSession.user_id == user_id)
         
+        if visible_workspaces is not None:
+            stmt = stmt.where(ChatSession.workspace_id.in_(visible_workspaces | {"all"}))
         if workspace_id and workspace_id != "all":
             from sqlalchemy import or_
             stmt = stmt.where(
                 or_(
                     ChatSession.workspace_id == workspace_id,
-                    ChatSession.domain == workspace_id,
                     ChatSession.workspace_id == "all",
-                    ChatSession.workspace_id.is_(None),
                 )
             )
 

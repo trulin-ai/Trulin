@@ -35,6 +35,15 @@ window.fetch = async (input, init = {}) => {
     }
   }
 
+  if (window.trulinWorkspaceId && typeof input === 'string' &&
+      /^\/v1\/(?:documents|folders|document-batches|claims)(?:[/?]|$)/.test(input)) {
+    const headers = new Headers(init.headers);
+    if (!headers.has('X-Workspace-Id') && !new URL(input, window.location.origin).searchParams.has('workspace_id')) {
+      headers.set('X-Workspace-Id', window.trulinWorkspaceId);
+    }
+    init = { ...init, headers };
+  }
+
   const response = await originalFetch(input, init);
   if (response.status === 401) {
     try {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -8,6 +8,8 @@ import {
   Search,
   Filter,
   FileText,
+  Folder,
+  FolderOpen,
   ExternalLink,
   RefreshCw,
   Sparkles,
@@ -41,7 +43,12 @@ export default function CandidateApprovalsStudio({
   const [candidates, setCandidates] = useState([]);
   const [summary, setSummary] = useState(null);
   const [documents, setDocuments] = useState([]);
+  const [folders, setFolders] = useState([]);
   const [selectedDocFilter, setSelectedDocFilter] = useState(initialDocId || 'all');
+  const [docPickerOpen, setDocPickerOpen] = useState(false);
+  const [docPickerSearch, setDocPickerSearch] = useState('');
+  const [collapsedFolders, setCollapsedFolders] = useState(() => new Set());
+  const docPickerRef = useRef(null);
   const [selectedClaimId, setSelectedClaimId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -49,6 +56,8 @@ export default function CandidateApprovalsStudio({
 
   // View Mode: 'patterns' (10-minute batch adjudication) vs 'stream' (individual HITL)
   const [viewMode, setViewMode] = useState('patterns');
+  const [activeBatchSection, setActiveBatchSection] = useState('ready'); // 'ready' | 'held' | 'certified'
+  const [batchCounts, setBatchCounts] = useState({ ready: 0, held: 0, certified: 0 });
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,15 +84,16 @@ export default function CandidateApprovalsStudio({
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      let queueUrl = `/v1/review/queue?organization_id=${orgId}&limit=200`;
+      let queueUrl = `/v1/review/queue?organization_id=${orgId}&limit=1000`;
       if (selectedDocFilter && selectedDocFilter !== 'all') {
         queueUrl += `&document_id=${selectedDocFilter}`;
       }
 
-      const [queueRes, sumRes, docsRes] = await Promise.all([
+      const [queueRes, sumRes, docsRes, foldersRes] = await Promise.all([
         fetch(queueUrl, { headers }),
         fetch(`/v1/review/summary?organization_id=${orgId}`, { headers }),
-        fetch(`/v1/documents?organization_id=${orgId}&limit=500`, { headers })
+        fetch(`/v1/documents?organization_id=${orgId}&limit=500`, { headers }),
+        fetch(`/v1/folders?organization_id=${orgId}&tree=false`, { headers }).catch(() => null)
       ]);
 
       if (queueRes.ok) {
@@ -102,6 +112,11 @@ export default function CandidateApprovalsStudio({
       if (docsRes.ok) {
         const docsData = await docsRes.json();
         setDocuments(Array.isArray(docsData) ? docsData : []);
+      }
+
+      if (foldersRes && foldersRes.ok) {
+        const foldersData = await foldersRes.json();
+        setFolders(Array.isArray(foldersData) ? foldersData : []);
       }
     } catch (err) {
       console.error('Failed to fetch candidate review queue:', err);
@@ -122,6 +137,25 @@ export default function CandidateApprovalsStudio({
     }
   }, [initialDocId]);
 
+  // Close folder/file picker on outside click or Escape
+  useEffect(() => {
+    if (!docPickerOpen) return;
+    const onMouseDown = (e) => {
+      if (docPickerRef.current && !docPickerRef.current.contains(e.target)) {
+        setDocPickerOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setDocPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [docPickerOpen]);
+
   // Document title lookup map
   const docMap = useMemo(() => {
     const map = {};
@@ -130,6 +164,33 @@ export default function CandidateApprovalsStudio({
     }
     return map;
   }, [documents]);
+
+  // Group documents by folder for the folder-tree picker
+  const groupedFolderDocs = useMemo(() => {
+    const q = docPickerSearch.trim().toLowerCase();
+    const folderNameById = {};
+    folders.forEach(f => {
+      folderNameById[f.id] = f.name || 'Folder';
+    });
+
+    const buckets = new Map();
+    documents.forEach(d => {
+      const fid = d.folder_id || '__unassigned__';
+      const fname = d.folder_id ? (folderNameById[d.folder_id] || d.folder_name || 'Folder') : 'General / Unassigned';
+      const title = (d.title || d.file_name || 'Document').toLowerCase();
+      if (q && !title.includes(q) && !fname.toLowerCase().includes(q)) return;
+      if (!buckets.has(fid)) {
+        buckets.set(fid, { folderId: fid, folderName: fname, docs: [] });
+      }
+      buckets.get(fid).docs.push(d);
+    });
+
+    return Array.from(buckets.values()).sort((a, b) => {
+      if (a.folderId === '__unassigned__') return 1;
+      if (b.folderId === '__unassigned__') return -1;
+      return a.folderName.localeCompare(b.folderName);
+    });
+  }, [documents, folders, docPickerSearch]);
 
   // Dynamic list of unique predicates
   const uniquePredicates = useMemo(() => {
@@ -303,32 +364,320 @@ export default function CandidateApprovalsStudio({
   const throughputRate = summary?.review_throughput_rate ?? (totalMetricsCount > 0 ? (approvedCount + rejectedCount) / totalMetricsCount : 0.0);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%', minHeight: '620px' }}>
-      
-      {/* ── TOP HEADER CONTROLS ── */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '16px', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%', minHeight: '620px' }}>
+
+      {/* ── COMPACT TOP FILTER & ACTION BAR ── */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: 1 }}>
+          <div style={{ position: 'relative', width: '240px' }}>
+            <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
+            <input
+              type="text"
+              placeholder="Filter by keyword, actor, or predicate..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              style={{
+                width: '100%',
+                height: '34px',
+                padding: '0 26px 0 30px',
+                fontSize: '0.76rem',
+                border: '1px solid #E8E3DC',
+                borderRadius: '9px',
+                background: '#FFFFFF',
+                outline: 'none',
+                boxSizing: 'border-box',
+                color: '#0F172A'
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: '#94A3B8',
+                  padding: 0
+                }}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          {/* Folder-Grouped Searchable Document Picker */}
+          <div ref={docPickerRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setDocPickerOpen(prev => !prev)}
+              style={{
+                height: '34px',
+                padding: '0 10px',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                color: selectedDocFilter !== 'all' ? '#EA580C' : '#0F172A',
+                background: selectedDocFilter !== 'all' ? '#FFF7ED' : '#FFFFFF',
+                border: selectedDocFilter !== 'all' ? '1px solid #F5982C' : '1px solid #E8E3DC',
+                borderRadius: '9px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                maxWidth: '250px',
+                transition: 'all 0.15s ease'
+              }}
+              title="Browse folders and pick a document"
+            >
+              <FolderOpen size={14} style={{ color: '#EA580C', flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {selectedDocFilter === 'all'
+                  ? `All Documents (${documents.length})`
+                  : (docMap[selectedDocFilter] || 'Selected Document')}
+              </span>
+              {selectedDocFilter !== 'all' && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedDocFilter('all');
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#EA580C',
+                    padding: '1px',
+                    borderRadius: '4px'
+                  }}
+                  title="Clear document filter"
+                >
+                  <X size={12} />
+                </span>
+              )}
+              <ChevronDown size={13} style={{ color: '#94A3B8', flexShrink: 0 }} />
+            </button>
+
+            {docPickerOpen && (
+              <div style={{
+                position: 'absolute',
+                top: '39px',
+                left: 0,
+                width: '340px',
+                maxHeight: '420px',
+                background: '#FFFFFF',
+                border: '1px solid #E8E3DC',
+                borderRadius: '12px',
+                boxShadow: '0 12px 32px rgba(15, 23, 42, 0.12)',
+                zIndex: 60,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden'
+              }}>
+                {/* Search inside folders/files */}
+                <div style={{ padding: '8px', borderBottom: '1px solid #EFECE6', background: '#FAF8F5' }}>
+                  <div style={{ position: 'relative' }}>
+                    <Search size={13} style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="Search folders or files..."
+                      value={docPickerSearch}
+                      onChange={e => setDocPickerSearch(e.target.value)}
+                      style={{
+                        width: '100%',
+                        height: '30px',
+                        padding: '0 24px 0 28px',
+                        fontSize: '0.74rem',
+                        border: '1px solid #E8E3DC',
+                        borderRadius: '7px',
+                        background: '#FFFFFF',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                        color: '#0F172A'
+                      }}
+                    />
+                    {docPickerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setDocPickerSearch('')}
+                        style={{ position: 'absolute', right: '7px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', padding: 0 }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Scrollable Folder & File Tree */}
+                <div style={{ overflowY: 'auto', flex: 1, padding: '6px' }}>
+                  {/* All Documents Option */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDocFilter('all');
+                      setDocPickerOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '7px 8px',
+                      borderRadius: '7px',
+                      border: 'none',
+                      background: selectedDocFilter === 'all' ? '#FFF7ED' : 'transparent',
+                      color: selectedDocFilter === 'all' ? '#EA580C' : '#0F172A',
+                      fontSize: '0.74rem',
+                      fontWeight: selectedDocFilter === 'all' ? 700 : 600,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      marginBottom: '4px'
+                    }}
+                  >
+                    <Layers size={13} style={{ color: '#EA580C', flexShrink: 0 }} />
+                    <span style={{ flex: 1 }}>All Documents</span>
+                    <span style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: 700 }}>{documents.length}</span>
+                  </button>
+
+                  <div style={{ height: '1px', background: '#EFECE6', margin: '4px 4px 6px 4px' }} />
+
+                  {groupedFolderDocs.length === 0 ? (
+                    <div style={{ padding: '18px 10px', textAlign: 'center', fontSize: '0.74rem', color: '#94A3B8' }}>
+                      No folders or files match "{docPickerSearch}"
+                    </div>
+                  ) : (
+                    groupedFolderDocs.map(group => {
+                      const isCollapsed = !docPickerSearch.trim() && collapsedFolders.has(group.folderId);
+                      return (
+                        <div key={group.folderId} style={{ marginBottom: '4px' }}>
+                          {/* Folder Row */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCollapsedFolders(prev => {
+                                const next = new Set(prev);
+                                if (next.has(group.folderId)) next.delete(group.folderId);
+                                else next.add(group.folderId);
+                                return next;
+                              });
+                            }}
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '5px 6px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#334155',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              textAlign: 'left'
+                            }}
+                            onMouseEnter={e => { e.currentTarget.style.background = '#FAF8F5'; }}
+                            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight size={13} style={{ color: '#94A3B8', flexShrink: 0 }} />
+                            ) : (
+                              <ChevronDown size={13} style={{ color: '#94A3B8', flexShrink: 0 }} />
+                            )}
+                            {isCollapsed ? (
+                              <Folder size={13} style={{ color: '#EA580C', flexShrink: 0 }} />
+                            ) : (
+                              <FolderOpen size={13} style={{ color: '#EA580C', flexShrink: 0 }} />
+                            )}
+                            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {group.folderName}
+                            </span>
+                            <span style={{ fontSize: '0.66rem', color: '#94A3B8', fontWeight: 700 }}>
+                              {group.docs.length}
+                            </span>
+                          </button>
+
+                          {/* Files inside Folder */}
+                          {!isCollapsed && (
+                            <div style={{ paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '1px', marginTop: '2px' }}>
+                              {group.docs.map(d => {
+                                const isDocSelected = selectedDocFilter === d.id;
+                                return (
+                                  <button
+                                    key={d.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedDocFilter(d.id);
+                                      setDocPickerOpen(false);
+                                    }}
+                                    style={{
+                                      width: '100%',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '7px',
+                                      padding: '5px 8px',
+                                      borderRadius: '6px',
+                                      border: 'none',
+                                      background: isDocSelected ? '#FFF7ED' : 'transparent',
+                                      color: isDocSelected ? '#EA580C' : '#334155',
+                                      fontSize: '0.72rem',
+                                      fontWeight: isDocSelected ? 700 : 500,
+                                      cursor: 'pointer',
+                                      textAlign: 'left'
+                                    }}
+                                    onMouseEnter={e => { if (!isDocSelected) e.currentTarget.style.background = '#FAF8F5'; }}
+                                    onMouseLeave={e => { if (!isDocSelected) e.currentTarget.style.background = 'transparent'; }}
+                                  >
+                                    <FileText size={12} style={{ color: isDocSelected ? '#EA580C' : '#94A3B8', flexShrink: 0 }} />
+                                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {d.title || d.file_name}
+                                    </span>
+                                    {isDocSelected && <Check size={12} style={{ color: '#EA580C', flexShrink: 0 }} />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <select
-            value={selectedDocFilter}
-            onChange={e => setSelectedDocFilter(e.target.value)}
+            value={categoryFilter}
+            onChange={e => setCategoryFilter(e.target.value)}
             style={{
               height: '34px',
               padding: '0 10px',
-              fontSize: '0.78rem',
+              fontSize: '0.76rem',
               fontWeight: 600,
-              color: '#0F172A',
+              border: '1px solid #E8E3DC',
+              borderRadius: '9px',
               background: '#FFFFFF',
-              border: '1px solid #E2E8F0',
-              borderRadius: '8px',
               outline: 'none',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              color: '#334155',
+              minWidth: '170px'
             }}
           >
-            <option value="all">All Documents ({documents.length})</option>
-            {documents.map(d => (
-              <option key={d.id} value={d.id}>{d.title || d.file_name}</option>
+            <option value="all">All Categories</option>
+            {availableCategories.map(cat => (
+              <option key={cat} value={cat}>{cat}</option>
             ))}
           </select>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
             type="button"
             onClick={fetchData}
@@ -336,8 +685,8 @@ export default function CandidateApprovalsStudio({
             style={{
               width: '34px',
               height: '34px',
-              borderRadius: '8px',
-              border: '1px solid #E2E8F0',
+              borderRadius: '9px',
+              border: '1px solid #E8E3DC',
               background: '#FFFFFF',
               display: 'flex',
               alignItems: 'center',
@@ -350,194 +699,86 @@ export default function CandidateApprovalsStudio({
           >
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
           </button>
+
+          <button
+            type="button"
+            onClick={handleBatchApproveHighTrust}
+            disabled={batchActionLoading || loading}
+            style={{
+              height: '34px',
+              padding: '0 13px',
+              borderRadius: '9px',
+              border: 'none',
+              background: 'linear-gradient(135deg, #FFAB4A 0%, #EA580C 100%)',
+              color: '#FFFFFF',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: (batchActionLoading || loading) ? 'not-allowed' : 'pointer',
+              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.24)',
+              opacity: (batchActionLoading || loading) ? 0.65 : 1,
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <Sparkles size={13} />
+            <span>{batchActionLoading ? 'Certifying...' : 'Auto-Certify ≥95%'}</span>
+          </button>
         </div>
       </div>
 
-      {/* ── TWO-COLUMN MAIN WORKBENCH ── */}
+      {/* ── MAIN APPROVAL QUEUE WHITE CARD ── */}
       <div style={{
+        background: '#FFFFFF',
+        border: '1px solid #E8E3DC',
+        borderRadius: '12px',
+        padding: 0,
+        overflow: 'hidden',
         display: 'flex',
-        alignItems: 'flex-start',
-        gap: '16px',
-        width: '100%'
+        flexDirection: 'column',
+        gap: 0,
+        boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)',
+        width: '100%',
+        boxSizing: 'border-box'
       }}>
-        
-        {/* ── LEFT COLUMN: METRICS & SCOPE SIDEBAR (~250px) ── */}
+        {/* Card Header: Title + View Mode Toggle (at top) + Category Filter */}
         <div style={{
-          width: '250px',
-          flexShrink: 0,
-          background: '#FFFFFF',
-          border: '1px solid #E8E3DC',
-          borderRadius: '10px',
-          padding: '16px',
           display: 'flex',
-          flexDirection: 'column',
-          gap: '16px',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+          flexWrap: 'wrap',
+          padding: '10px 14px',
+          borderBottom: '1px solid #E8E3DC'
         }}>
-          {/* Document Scope */}
-          <div>
-            <div style={{ fontSize: '0.80rem', fontWeight: 700, color: '#1E293B', marginBottom: '8px' }}>
-              Document Scope
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <select
-                value={selectedDocFilter}
-                onChange={e => setSelectedDocFilter(e.target.value)}
-                style={{
-                  flex: 1,
-                  height: '32px',
-                  padding: '0 8px',
-                  fontSize: '0.74rem',
-                  fontWeight: 500,
-                  color: '#0F172A',
-                  background: '#F8FAFC',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: '6px',
-                  outline: 'none',
-                  cursor: 'pointer',
-                  minWidth: 0
-                }}
-              >
-                <option value="all">All Documents ({documents.length})</option>
-                {documents.map(d => (
-                  <option key={d.id} value={d.id}>{d.title || d.file_name}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={fetchData}
-                disabled={loading}
-                style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '6px',
-                  border: '1px solid #E2E8F0',
-                  background: '#FFFFFF',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                  color: '#64748B',
-                  flexShrink: 0
-                }}
-                title="Refresh"
-              >
-                <RefreshCw size={12} className={loading ? 'spin' : ''} />
-              </button>
-            </div>
-          </div>
-
-          {/* Review Throughput */}
-          <div>
-            <div style={{ fontSize: '0.80rem', fontWeight: 700, color: '#1E293B', marginBottom: '6px' }}>
-              Review Throughput
-            </div>
-            <div style={{ position: 'relative', width: '116px', height: '116px', margin: '4px auto 0 auto' }}>
-              <svg width="116" height="116" viewBox="0 0 116 116">
-                <circle cx="58" cy="58" r="46" stroke="#EFECE6" strokeWidth="9" fill="none" />
-                <circle
-                  cx="58"
-                  cy="58"
-                  r="46"
-                  stroke={throughputRate >= 0.95 ? '#10B981' : throughputRate > 0 ? '#CBD5E1' : '#E2E8F0'}
-                  strokeWidth="9"
-                  fill="none"
-                  strokeDasharray={289.02}
-                  strokeDashoffset={289.02 * (1 - Math.min(Math.max(throughputRate, 0), 1))}
-                  strokeLinecap="round"
-                  transform="rotate(-90 58 58)"
-                  style={{ transition: 'stroke-dashoffset 0.5s ease' }}
-                />
-              </svg>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <div style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
+                width: '26px',
+                height: '26px',
+                borderRadius: '7px',
+                background: '#FFF7ED',
+                border: '1px solid #FED7AA',
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
-                justifyContent: 'center'
+                justifyContent: 'center',
+                color: '#EA580C'
               }}>
-                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#1E293B', lineHeight: 1.1 }}>
-                  {(throughputRate * 100).toFixed(1)}%
-                </div>
-                <div style={{ fontSize: '0.66rem', fontWeight: 600, color: '#64748B', marginTop: '3px' }}>
-                  Target ≥95%
-                </div>
+                <Layers size={14} />
               </div>
-            </div>
-          </div>
-
-          <div style={{ borderTop: '1px solid #F1F5F9' }} />
-
-          {/* 3 Metric Rows */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {/* Pending Triage */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#F59E0B' }} />
-                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#334155' }}>Pending Triage</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '4px 0 6px 0' }}>
-                <span style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0F172A' }}>{queuedCount}</span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748B' }}>{queuedPct}%</span>
-              </div>
-              <div style={{ width: '100%', height: '4px', background: '#F1F5F9', borderRadius: '2px', overflow: 'hidden' }}>
-                <div style={{ width: `${queuedPct}%`, height: '100%', background: '#F59E0B', borderRadius: '2px', transition: 'width 0.3s ease' }} />
-              </div>
+              <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0F172A' }}>
+                Approval Queue
+              </span>
             </div>
 
-            {/* Certified Rules */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10B981' }} />
-                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#334155' }}>Certified Rules</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '4px 0 6px 0' }}>
-                <span style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0F172A' }}>{approvedCount}</span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748B' }}>{approvedPct}%</span>
-              </div>
-              <div style={{ width: '100%', height: '4px', background: '#F1F5F9', borderRadius: '2px', overflow: 'hidden' }}>
-                <div style={{ width: `${approvedPct}%`, height: '100%', background: '#10B981', borderRadius: '2px', transition: 'width 0.3s ease' }} />
-              </div>
-            </div>
-
-            {/* Rejected / Filtered Noise */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#EF4444' }} />
-                <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#334155' }}>Rejected / Filtered Noise</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', margin: '4px 0 6px 0' }}>
-                <span style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0F172A' }}>{rejectedCount}</span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748B' }}>{rejectedPct}%</span>
-              </div>
-              <div style={{ width: '100%', height: '4px', background: '#F1F5F9', borderRadius: '2px', overflow: 'hidden' }}>
-                <div style={{ width: `${rejectedPct}%`, height: '100%', background: '#EF4444', borderRadius: '2px', transition: 'width 0.3s ease' }} />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ── RIGHT MAIN AREA (FLEX: 1) ── */}
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          
-          {/* Top Toolbar */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-            flexWrap: 'wrap'
-          }}>
-            {/* Segmented Toggle: Batch Patterns | Individual Stream */}
+            {/* Segmented Toggle at Top: Batch Patterns | Individual Stream */}
             <div style={{
               display: 'inline-flex',
               alignItems: 'center',
-              background: '#EFECE6',
-              padding: '3px',
+              background: '#FAF8F5',
+              border: '1px solid #E8E3DC',
+              padding: '2px',
               borderRadius: '8px',
               gap: '2px'
             }}>
@@ -545,15 +786,14 @@ export default function CandidateApprovalsStudio({
                 type="button"
                 onClick={() => setViewMode('patterns')}
                 style={{
-                  padding: '6px 14px',
-                  fontSize: '0.78rem',
-                  fontWeight: viewMode === 'patterns' ? 700 : 500,
-                  color: viewMode === 'patterns' ? '#0F172A' : '#64748B',
-                  background: viewMode === 'patterns' ? '#FFFFFF' : 'transparent',
+                  padding: '4px 11px',
+                  fontSize: '0.72rem',
+                  fontWeight: viewMode === 'patterns' ? 700 : 600,
+                  color: viewMode === 'patterns' ? '#FFFFFF' : '#64748B',
+                  background: viewMode === 'patterns' ? 'linear-gradient(135deg, #FFAB4A 0%, #EA580C 100%)' : 'transparent',
                   border: 'none',
                   borderRadius: '6px',
                   cursor: 'pointer',
-                  boxShadow: viewMode === 'patterns' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   transition: 'all 0.15s ease'
                 }}
               >
@@ -563,88 +803,95 @@ export default function CandidateApprovalsStudio({
                 type="button"
                 onClick={() => setViewMode('stream')}
                 style={{
-                  padding: '6px 14px',
-                  fontSize: '0.78rem',
-                  fontWeight: viewMode === 'stream' ? 700 : 500,
-                  color: viewMode === 'stream' ? '#0F172A' : '#64748B',
-                  background: viewMode === 'stream' ? '#FFFFFF' : 'transparent',
+                  padding: '4px 11px',
+                  fontSize: '0.72rem',
+                  fontWeight: viewMode === 'stream' ? 700 : 600,
+                  color: viewMode === 'stream' ? '#FFFFFF' : '#64748B',
+                  background: viewMode === 'stream' ? 'linear-gradient(135deg, #FFAB4A 0%, #EA580C 100%)' : 'transparent',
                   border: 'none',
                   borderRadius: '6px',
                   cursor: 'pointer',
-                  boxShadow: viewMode === 'stream' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   transition: 'all 0.15s ease'
                 }}
               >
-                Individual Stream
+                Individual Stream ({filteredCandidates.length})
               </button>
             </div>
+          </div>
+        </div>
 
-            {/* Search & Category Filter */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end' }}>
-              <div style={{ position: 'relative', width: '100%', maxWidth: '300px' }}>
-                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8' }} />
-                <input
-                  type="text"
-                  placeholder="Filter by keyword, actor, or predicate..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  style={{
-                    width: '100%',
-                    height: '32px',
-                    padding: '0 10px 0 32px',
-                    fontSize: '0.76rem',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: '6px',
-                    background: '#FFFFFF',
-                    outline: 'none',
-                    boxSizing: 'border-box',
-                    color: '#0F172A'
-                  }}
-                />
-                {searchQuery && (
+        {/* 2-Column Body: Flush Line-Separated Left Sub-Menu + Right Queue Content */}
+        <div style={{ display: 'flex', alignItems: 'stretch', gap: 0, width: '100%' }}>
+
+          {/* ── COMPACT LINE-SEPARATED LEFT SUB-MENU (Lines meet flush with borderRight) ── */}
+          {viewMode === 'patterns' && (
+            <aside style={{
+              width: '205px',
+              flexShrink: 0,
+              borderRight: '1px solid #E8E3DC',
+              padding: 0,
+              display: 'flex',
+              flexDirection: 'column'
+            }}>
+              {[
+                { id: 'ready', label: 'Ready for Batch Approval', count: batchCounts.ready, icon: CheckCircle2 },
+                { id: 'held', label: 'Held for Safety Review', count: batchCounts.held, icon: AlertTriangle },
+                { id: 'certified', label: 'Certified Rules', count: (searchQuery.trim() || selectedDocFilter !== 'all') ? batchCounts.certified : (approvedCount || batchCounts.certified), icon: ShieldCheck },
+              ].map((item) => {
+                const Icon = item.icon;
+                const isActive = activeBatchSection === item.id;
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    onClick={() => setSearchQuery('')}
+                    onClick={() => setActiveBatchSection(item.id)}
                     style={{
-                      position: 'absolute',
-                      right: '8px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'none',
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      padding: '9px 12px',
+                      background: 'transparent',
                       border: 'none',
+                      borderLeft: isActive ? '3px solid #EA580C' : '3px solid transparent',
+                      borderBottom: '1px solid #E8E3DC',
+                      color: isActive ? '#EA580C' : '#334155',
                       cursor: 'pointer',
-                      color: '#94A3B8',
-                      padding: 0
+                      textAlign: 'left',
+                      transition: 'color 0.15s ease, border-color 0.15s ease'
+                    }}
+                    onMouseEnter={e => {
+                      if (!isActive) e.currentTarget.style.color = '#EA580C';
+                    }}
+                    onMouseLeave={e => {
+                      if (!isActive) e.currentTarget.style.color = '#334155';
                     }}
                   >
-                    <X size={12} />
+                    <Icon size={13} style={{ color: isActive ? '#EA580C' : '#94A3B8', flexShrink: 0 }} />
+                    <span style={{
+                      flex: 1,
+                      fontSize: '0.72rem',
+                      fontWeight: isActive ? 700 : 500,
+                      lineHeight: 1.25
+                    }}>
+                      {item.label}
+                    </span>
+                    <span style={{
+                      fontSize: '0.66rem',
+                      fontWeight: 700,
+                      color: isActive ? '#EA580C' : '#64748B',
+                      flexShrink: 0
+                    }}>
+                      {item.count}
+                    </span>
                   </button>
-                )}
-              </div>
+                );
+              })}
+            </aside>
+          )}
 
-              <select
-                value={categoryFilter}
-                onChange={e => setCategoryFilter(e.target.value)}
-                style={{
-                  height: '32px',
-                  padding: '0 10px',
-                  fontSize: '0.76rem',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: '6px',
-                  background: '#FFFFFF',
-                  outline: 'none',
-                  cursor: 'pointer',
-                  color: '#475569',
-                  minWidth: '170px'
-                }}
-              >
-                <option value="all">Category or quick filter</option>
-                {availableCategories.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </div>
-          </div>
+          {/* Main Content Area */}
+          <div style={{ flex: 1, minWidth: 0, padding: viewMode === 'patterns' ? 0 : '12px 14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
           {/* View Mode 1: 3-Column Kanban Board */}
           {viewMode === 'patterns' ? (
@@ -657,7 +904,9 @@ export default function CandidateApprovalsStudio({
               documents={documents}
               searchQuery={searchQuery}
               categoryFilter={categoryFilter}
+              activeSection={activeBatchSection}
               onCategoriesLoaded={setPatternCategories}
+              onCountsChange={setBatchCounts}
               onReviewSuccess={fetchData}
             />
           ) : (
@@ -772,12 +1021,15 @@ export default function CandidateApprovalsStudio({
                 </div>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {filteredCandidates.map(claim => {
                   const isSelected = activeClaim?.id === claim.id;
                   const trust = claim.effective_trust_score ?? claim.confidence ?? 0.85;
-                  const trustPercent = Math.round(trust * 100);
+                  const trustPercent = Math.max(0, Math.min(100, Math.round(trust <= 1 ? trust * 100 : trust)));
                   const docTitle = docMap[claim.document_id] || 'Document';
+                  const isDisputed = String(claim.status || '').toLowerCase() === 'conflicted';
+                  const statusLabel = isDisputed ? 'Disputed' : 'Candidate';
+                  const accentColor = isDisputed ? '#EF4444' : '#EA580C';
 
                   return (
                     <div
@@ -787,85 +1039,92 @@ export default function CandidateApprovalsStudio({
                         setEditingClaimId(null);
                       }}
                       style={{
-                        padding: '10px 12px',
-                        borderRadius: '8px',
-                        border: isSelected ? '1.5px solid #2563EB' : '1px solid #E2E8F0',
-                        background: isSelected ? '#EFF6FF' : '#FFFFFF',
+                        padding: '12px 14px',
+                        borderBottom: '1px solid #EFECE6',
+                        background: isSelected ? '#FFF7ED' : '#FFFFFF',
                         cursor: 'pointer',
-                        transition: 'all 0.15s ease',
-                        boxShadow: isSelected ? '0 2px 6px rgba(37,99,235,0.08)' : '0 1px 2px rgba(0,0,0,0.02)'
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        transition: 'background 0.15s ease'
                       }}
                       onMouseEnter={e => {
-                        if (!isSelected) e.currentTarget.style.background = '#F8FAFC';
+                        if (!isSelected) e.currentTarget.style.background = '#FAF8F5';
                       }}
                       onMouseLeave={e => {
                         if (!isSelected) e.currentTarget.style.background = '#FFFFFF';
                       }}
                     >
-                      {/* Top Row: Subject & Trust Score */}
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '5px' }}>
-                        <span style={{
-                          fontSize: '0.68rem',
-                          fontWeight: 800,
-                          textTransform: 'uppercase',
-                          color: '#1D4ED8',
-                          background: 'rgba(37, 99, 235, 0.08)',
-                          padding: '1px 6px',
-                          borderRadius: '4px',
-                          letterSpacing: '0.03em'
+                      {/* Left: Claim Statement + Outlined Document Pill */}
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
+                        <div style={{
+                          fontSize: '0.78rem',
+                          fontWeight: isSelected ? 600 : 500,
+                          color: '#0F172A',
+                          lineHeight: 1.4,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden'
                         }}>
-                          {claim.subject || 'ACTOR'}
-                        </span>
-
+                          {formatReadableClaim({
+                            claimText: claim.claim_text,
+                            subject: claim.subject,
+                            predicate: claim.predicate,
+                            object: claim.object,
+                          })}
+                        </div>
                         <span style={{
-                          fontSize: '0.68rem',
-                          fontWeight: 800,
-                          color: trust >= 0.90 ? '#166534' : trust >= 0.80 ? '#B45309' : '#DC2626',
-                          background: trust >= 0.90 ? '#DCFCE7' : trust >= 0.80 ? '#FEF3C7' : '#FEE2E2',
-                          padding: '1px 6px',
-                          borderRadius: '10px'
-                        }}>
-                          {trustPercent}% Trust
-                        </span>
-                      </div>
-
-                      {/* Statement Text Snippet */}
-                      <div style={{
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        color: isSelected ? '#1E3A8A' : '#1E293B',
-                        lineHeight: 1.4,
-                        marginBottom: '6px',
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden'
-                      }}>
-                        {formatReadableClaim({
-                          claimText: claim.claim_text,
-                          subject: claim.subject,
-                          predicate: claim.predicate,
-                          object: claim.object,
-                        })}
-                      </div>
-
-                      {/* Bottom Row: Predicate & Document Title Badge */}
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', fontSize: '0.68rem', color: '#64748B' }}>
-                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          border: '1px solid #E2E8F0',
+                          background: '#FAF8F5',
+                          fontSize: '0.66rem',
                           color: '#475569',
-                          background: '#F1F5F9',
-                          padding: '1px 6px',
-                          borderRadius: '3px',
-                          fontWeight: 500,
-                        }} title={claim.predicate || 'asserts'}>
-                          {humanizePredicate(claim.predicate)}
+                          maxWidth: '100%',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }} title={docTitle}>
+                          <FileText size={10} style={{ color: '#64748B', flexShrink: 0 }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {docTitle}{claim.page_number ? ` · p.${claim.page_number}` : ''}
+                          </span>
                         </span>
-                        <span
-                          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '140px', color: '#94A3B8' }}
-                          title={docTitle}
-                        >
-                          {docTitle}
+                      </div>
+
+                      {/* Right: Status Pill + Progress Bar & % */}
+                      <div style={{
+                        width: '104px',
+                        flexShrink: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-end',
+                        gap: '7px'
+                      }}>
+                        <span style={{
+                          fontSize: '0.64rem',
+                          fontWeight: 700,
+                          color: '#FFFFFF',
+                          background: accentColor,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          lineHeight: 1.25
+                        }}>
+                          {statusLabel}
                         </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+                          <div style={{ flex: 1, height: '4px', background: '#EDE8E0', borderRadius: '999px', overflow: 'hidden' }}>
+                            <div style={{ width: `${trustPercent}%`, height: '100%', background: accentColor, borderRadius: '999px' }} />
+                          </div>
+                          <span style={{ fontSize: '0.66rem', fontWeight: 600, color: '#475569' }}>
+                            {trustPercent}%
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1279,6 +1538,7 @@ export default function CandidateApprovalsStudio({
       </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

@@ -27,6 +27,7 @@ import {
   HelpCircle,
   Ban
 } from 'lucide-react';
+import { formatReadableClaim } from '../utils/claimDisplay';
 
 export default function PatternApprovalBoard({
   activeOrg,
@@ -37,7 +38,9 @@ export default function PatternApprovalBoard({
   documents = [],
   searchQuery = '',
   categoryFilter = 'all',
+  activeSection = 'all',
   onCategoriesLoaded,
+  onCountsChange,
   onReviewSuccess
 }) {
   const [data, setData] = useState({ patterns: [], summary: null });
@@ -94,7 +97,7 @@ export default function PatternApprovalBoard({
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      let url = `/v1/claims?organization_id=${orgId}&status=verified&limit=50`;
+      let url = `/v1/claims?organization_id=${orgId}&status=verified&limit=100`;
       const res = await fetch(url, { headers });
       if (res.ok) {
         const claims = await res.json();
@@ -167,6 +170,14 @@ export default function PatternApprovalBoard({
       return true;
     });
   }, [certifiedRules, selectedDocFilter, searchQuery]);
+
+  useEffect(() => {
+    onCountsChange?.({
+      ready: safePatterns.length,
+      held: heldPatterns.length,
+      certified: filteredCertifiedRules.length,
+    });
+  }, [safePatterns.length, heldPatterns.length, filteredCertifiedRules.length, onCountsChange]);
 
   // Execute Batch Action on a Pattern
   const handleBatchPatternAction = async (pattern, action, explicitClaimIds = null) => {
@@ -373,10 +384,10 @@ export default function PatternApprovalBoard({
         </div>
       )}
 
-      {/* ── 3-COLUMN KANBAN BOARD ── */}
+      {/* ── 3-COLUMN KANBAN BOARD (or focused single-section view) ── */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+        gridTemplateColumns: activeSection === 'all' ? 'repeat(3, minmax(0, 1fr))' : 'minmax(0, 1fr)',
         gap: '14px',
         alignItems: 'stretch'
       }}>
@@ -384,16 +395,18 @@ export default function PatternApprovalBoard({
         {/* ========================================================= */}
         {/* COLUMN 1: Ready for Batch Approval                        */}
         {/* ========================================================= */}
+        {(activeSection === 'all' || activeSection === 'ready') && (
         <div style={{
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: '8px',
+          borderRadius: activeSection === 'all' ? '8px' : 0,
           overflow: 'hidden',
-          border: '1px solid #E8E3DC',
+          border: activeSection === 'all' ? '1px solid #E8E3DC' : 'none',
           background: '#FFFFFF',
-          minHeight: '520px'
+          minHeight: '420px'
         }}>
-          {/* Column Header */}
+          {/* Column Header (only shown in multi-column view) */}
+          {activeSection === 'all' && (
           <div style={{
             background: '#EFECE6',
             padding: '10px 14px',
@@ -408,14 +421,15 @@ export default function PatternApprovalBoard({
             <span>Ready for Batch Approval ({safePatterns.length})</span>
             {loading && <RefreshCw size={12} className="spin" style={{ color: '#78716C' }} />}
           </div>
+          )}
 
           {/* Column Body */}
           <div style={{
             flex: 1,
-            padding: '12px',
+            padding: activeSection === 'all' ? '12px' : 0,
             display: 'flex',
             flexDirection: 'column',
-            gap: '10px',
+            gap: activeSection === 'all' ? '10px' : 0,
             justifyContent: safePatterns.length === 0 ? 'center' : 'flex-start',
             alignItems: safePatterns.length === 0 ? 'center' : 'stretch'
           }}>
@@ -445,14 +459,13 @@ export default function PatternApprovalBoard({
                     key={pat.pattern_id}
                     style={{
                       background: '#FFFFFF',
-                      borderRadius: '8px',
-                      border: '1px solid #E2E8F0',
-                      borderLeft: '4px solid #10B981',
-                      padding: '12px 14px',
+                      borderRadius: 0,
+                      border: 'none',
+                      borderBottom: '1px solid #EFECE6',
+                      padding: '12px 16px',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '8px',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
+                      gap: '7px'
                     }}
                   >
                     {/* Header Badges */}
@@ -558,20 +571,23 @@ export default function PatternApprovalBoard({
             )}
           </div>
         </div>
+        )}
 
         {/* ========================================================= */}
         {/* COLUMN 2: Held for Safety Review                          */}
         {/* ========================================================= */}
+        {(activeSection === 'all' || activeSection === 'held') && (
         <div style={{
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: '8px',
+          borderRadius: activeSection === 'all' ? '8px' : 0,
           overflow: 'hidden',
-          border: '1px solid #E8E3DC',
+          border: activeSection === 'all' ? '1px solid #E8E3DC' : 'none',
           background: '#FFFFFF',
-          minHeight: '520px'
+          minHeight: '420px'
         }}>
-          {/* Column Header */}
+          {/* Column Header (only shown in multi-column view) */}
+          {activeSection === 'all' && (
           <div style={{
             background: '#EFECE6',
             padding: '10px 14px',
@@ -586,14 +602,15 @@ export default function PatternApprovalBoard({
             <span>Held for Safety Review ({heldPatterns.length})</span>
             {loading && <RefreshCw size={12} className="spin" style={{ color: '#78716C' }} />}
           </div>
+          )}
 
           {/* Column Body */}
           <div style={{
             flex: 1,
-            padding: '12px',
+            padding: activeSection === 'all' ? '12px' : 0,
             display: 'flex',
             flexDirection: 'column',
-            gap: '10px',
+            gap: activeSection === 'all' ? '10px' : 0,
             justifyContent: heldPatterns.length === 0 ? 'center' : 'flex-start',
             alignItems: heldPatterns.length === 0 ? 'center' : 'stretch'
           }}>
@@ -623,14 +640,13 @@ export default function PatternApprovalBoard({
                     key={pat.pattern_id}
                     style={{
                       background: '#FFFFFF',
-                      borderRadius: '8px',
-                      border: '1px solid #FED7AA',
-                      borderLeft: '4px solid #F59E0B',
-                      padding: '12px 14px',
+                      borderRadius: 0,
+                      border: 'none',
+                      borderBottom: '1px solid #EFECE6',
+                      padding: '12px 16px',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '8px',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
+                      gap: '7px'
                     }}
                   >
                     {/* Header Badges */}
@@ -715,20 +731,23 @@ export default function PatternApprovalBoard({
             )}
           </div>
         </div>
+        )}
 
         {/* ========================================================= */}
         {/* COLUMN 3: Certified Rules                                 */}
         {/* ========================================================= */}
+        {(activeSection === 'all' || activeSection === 'certified') && (
         <div style={{
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: '8px',
+          borderRadius: activeSection === 'all' ? '8px' : 0,
           overflow: 'hidden',
-          border: '1px solid #E8E3DC',
+          border: activeSection === 'all' ? '1px solid #E8E3DC' : 'none',
           background: '#FFFFFF',
-          minHeight: '520px'
+          minHeight: '420px'
         }}>
-          {/* Column Header */}
+          {/* Column Header (only shown in multi-column view) */}
+          {activeSection === 'all' && (
           <div style={{
             background: '#EFECE6',
             padding: '10px 14px',
@@ -743,14 +762,15 @@ export default function PatternApprovalBoard({
             <span>Certified Rules ({filteredCertifiedRules.length})</span>
             {certifiedLoading && <RefreshCw size={12} className="spin" style={{ color: '#78716C' }} />}
           </div>
+          )}
 
           {/* Column Body */}
           <div style={{
             flex: 1,
-            padding: '12px',
+            padding: activeSection === 'all' ? '12px' : 0,
             display: 'flex',
             flexDirection: 'column',
-            gap: '10px',
+            gap: activeSection === 'all' ? '10px' : 0,
             justifyContent: filteredCertifiedRules.length === 0 ? 'center' : 'flex-start',
             alignItems: filteredCertifiedRules.length === 0 ? 'center' : 'stretch'
           }}>
@@ -774,64 +794,89 @@ export default function PatternApprovalBoard({
                 </div>
               </div>
             ) : (
-              filteredCertifiedRules.map(rule => (
-                <div
-                  key={rule.id}
-                  style={{
-                    background: '#FFFFFF',
-                    borderRadius: '8px',
-                    border: '1px solid #DCFCE7',
-                    borderLeft: '4px solid #16A34A',
-                    padding: '12px 14px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '6px',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                    <span style={{
-                      fontSize: '0.64rem',
-                      fontWeight: 700,
-                      color: '#166534',
-                      background: '#DCFCE7',
-                      padding: '1px 6px',
-                      borderRadius: '4px',
-                      display: 'inline-flex',
+              filteredCertifiedRules.map(rule => {
+                const rawScore = rule.effective_trust_score ?? rule.trust_score ?? rule.confidence ?? 0.95;
+                const scorePct = Math.max(0, Math.min(100, Math.round((rawScore <= 1 ? rawScore * 100 : rawScore))));
+                const pageLabel = rule.page_number ? ` · p.${rule.page_number}` : '';
+                const readableText = formatReadableClaim({
+                  claimText: rule.claim_text,
+                  subject: rule.subject,
+                  predicate: rule.predicate,
+                  object: rule.object,
+                });
+
+                return (
+                  <div
+                    key={rule.id}
+                    style={{
+                      background: '#FFFFFF',
+                      borderBottom: '1px solid #EFECE6',
+                      padding: '13px 16px',
+                      display: 'flex',
                       alignItems: 'center',
-                      gap: '3px'
-                    }}>
-                      <CheckCircle2 size={10} /> Certified Rule
-                    </span>
-                    <span style={{ fontSize: '0.68rem', color: '#64748B' }}>
-                      {docMap[rule.document_id] || 'Policy Document'}
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: '0.80rem', fontWeight: 600, color: '#0F172A', lineHeight: 1.4 }}>
-                    {rule.subject ? (
-                      <div>
-                        <strong>{rule.subject}</strong>{' '}
-                        <code style={{ fontSize: '0.70rem', background: '#F8FAFC', padding: '1px 4px', borderRadius: '3px', color: '#0284C7', border: '1px solid #E2E8F0' }}>
-                          {rule.predicate}
-                        </code>{' '}
-                        <span>{rule.object}</span>
+                      justifyContent: 'space-between',
+                      gap: '18px'
+                    }}
+                  >
+                    {/* Left: Statement + Outlined Document Pill */}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '7px' }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 500, color: '#0F172A', lineHeight: 1.45 }}>
+                        {readableText}
                       </div>
-                    ) : (
-                      rule.claim_text
-                    )}
-                  </div>
-
-                  {rule.created_at && (
-                    <div style={{ fontSize: '0.66rem', color: '#94A3B8', marginTop: '2px' }}>
-                      Verified {new Date(rule.created_at).toLocaleDateString()}
+                      <span style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '2px 9px',
+                        borderRadius: '999px',
+                        border: '1px solid #E2E8F0',
+                        background: '#FAF8F5',
+                        fontSize: '0.68rem',
+                        fontWeight: 500,
+                        color: '#475569'
+                      }}>
+                        <FileText size={11} style={{ color: '#64748B', flexShrink: 0 }} />
+                        <span>{(docMap[rule.document_id] || 'Policy Document') + pageLabel}</span>
+                      </span>
                     </div>
-                  )}
-                </div>
-              ))
+
+                    {/* Right: Status Pill + Progress Bar & % */}
+                    <div style={{
+                      width: '156px',
+                      flexShrink: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-end',
+                      gap: '8px'
+                    }}>
+                      <span style={{
+                        fontSize: '0.66rem',
+                        fontWeight: 700,
+                        color: '#FFFFFF',
+                        background: '#1F7A5A',
+                        padding: '2px 10px',
+                        borderRadius: '999px',
+                        lineHeight: 1.3
+                      }}>
+                        Verified
+                      </span>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', justifyContent: 'flex-end' }}>
+                        <div style={{ flex: 1, maxWidth: '104px', height: '4px', background: '#EDE8E0', borderRadius: '999px', overflow: 'hidden' }}>
+                          <div style={{ width: `${scorePct}%`, height: '100%', background: '#1F7A5A', borderRadius: '999px' }} />
+                        </div>
+                        <span style={{ fontSize: '0.70rem', fontWeight: 600, color: '#475569', minWidth: '28px', textAlign: 'right' }}>
+                          {scorePct}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
+        )}
 
       </div>
 
@@ -950,7 +995,7 @@ export default function PatternApprovalBoard({
             </div>
 
             {/* Claims Checklist Scroll View */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ flex: 1, overflowY: 'auto', padding: 0, display: 'flex', flexDirection: 'column' }}>
               {drawerLoading ? (
                 <div style={{ padding: '40px', textAlign: 'center', color: '#64748B' }}>
                   <RefreshCw size={20} className="spin" style={{ margin: '0 auto 8px auto' }} />
@@ -963,36 +1008,84 @@ export default function PatternApprovalBoard({
               ) : (
                 drawerClaims.map((claim) => {
                   const isChecked = drawerSelectedIds.has(claim.id);
+                  const rawScore = claim.effective_trust_score ?? claim.trust_score ?? claim.confidence ?? 0.85;
+                  const scorePct = Math.max(0, Math.min(100, Math.round(rawScore <= 1 ? rawScore * 100 : rawScore)));
+                  const docLabel = (claim.document_title || docMap[claim.document_id] || 'Document') + (claim.page_number ? ` · p.${claim.page_number}` : '');
+                  const readableText = formatReadableClaim({
+                    claimText: claim.claim_text,
+                    subject: claim.subject,
+                    predicate: claim.predicate,
+                    object: claim.object,
+                  });
                   return (
                     <div
                       key={claim.id}
                       onClick={() => toggleDrawerClaim(claim.id)}
                       style={{
-                        padding: '10px 12px',
-                        borderRadius: '6px',
-                        border: isChecked ? '1px solid #93C5FD' : '1px solid #E2E8F0',
-                        background: isChecked ? '#EFF6FF' : '#FFFFFF',
+                        padding: '12px 18px',
+                        borderBottom: '1px solid #EFECE6',
+                        background: isChecked ? '#FFF9F2' : '#FFFFFF',
                         cursor: 'pointer',
                         display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: '10px',
-                        transition: 'all 0.12s ease'
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '14px',
+                        transition: 'background 0.12s ease'
                       }}
                     >
-                      <div style={{ marginTop: '2px', color: isChecked ? '#2563EB' : '#94A3B8' }}>
-                        {isChecked ? <CheckSquare size={16} /> : <Square size={16} />}
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', flex: 1, minWidth: 0 }}>
+                        <div style={{ marginTop: '2px', color: isChecked ? '#EA580C' : '#94A3B8', flexShrink: 0 }}>
+                          {isChecked ? <CheckSquare size={16} /> : <Square size={16} />}
+                        </div>
+
+                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
+                          <div style={{ fontSize: '0.80rem', fontWeight: 500, color: '#0F172A', lineHeight: 1.45 }}>
+                            {readableText}
+                          </div>
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            border: '1px solid #E2E8F0',
+                            background: '#FAF8F5',
+                            fontSize: '0.67rem',
+                            color: '#475569'
+                          }}>
+                            <FileText size={10} style={{ color: '#64748B', flexShrink: 0 }} />
+                            <span>{docLabel}</span>
+                          </span>
+                        </div>
                       </div>
 
-                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div style={{ fontSize: '0.76rem', color: '#1E293B', lineHeight: 1.45 }}>
-                          "{claim.claim_text}"
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.68rem', color: '#64748B' }}>
-                          <span style={{ fontWeight: 600, color: '#0284C7' }}>{claim.document_title || docMap[claim.document_id] || 'Document'}</span>
-                          <span>•</span>
-                          <span>Subj: <strong>{claim.subject || 'unspecified'}</strong></span>
-                          <span>•</span>
-                          <span>Pred: <code>{claim.predicate}</code></span>
+                      {/* Right: Candidate Status Pill + Confidence Bar */}
+                      <div style={{
+                        width: '118px',
+                        flexShrink: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-end',
+                        gap: '7px'
+                      }}>
+                        <span style={{
+                          fontSize: '0.64rem',
+                          fontWeight: 700,
+                          color: '#FFFFFF',
+                          background: '#EA580C',
+                          padding: '2px 9px',
+                          borderRadius: '999px',
+                          lineHeight: 1.25
+                        }}>
+                          Candidate
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+                          <div style={{ flex: 1, height: '4px', background: '#EDE8E0', borderRadius: '999px', overflow: 'hidden' }}>
+                            <div style={{ width: `${scorePct}%`, height: '100%', background: '#EA580C', borderRadius: '999px' }} />
+                          </div>
+                          <span style={{ fontSize: '0.68rem', fontWeight: 600, color: '#475569' }}>
+                            {scorePct}%
+                          </span>
                         </div>
                       </div>
                     </div>

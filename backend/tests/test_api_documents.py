@@ -5,6 +5,25 @@ import pytest
 import httpx
 
 from app.main import app
+from app.core.security import create_access_token
+from app.db.database import AsyncSessionLocal
+from app.db.models.data_source import DataSource
+from tests.unit.test_auth_tenant_isolation_runtime import _seed_two_tenants, _delete_two_tenants
+
+
+@pytest.fixture
+async def document_scope():
+    ids = await _seed_two_tenants()
+    try:
+        async with AsyncSessionLocal() as db:
+            source = DataSource(organization_id=ids[0], name="Test", source_type="file")
+            db.add(source)
+            await db.commit()
+            token = create_access_token(subject=str(ids[2]), claims={"session_id": ids[5]})
+            yield ids[0], source.id, {"Authorization": f"Bearer {token}", "X-Workspace-Id": ids[7]}
+    finally:
+        await _delete_two_tenants(ids)
+
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.enums import RecordStatus
@@ -12,12 +31,11 @@ from app.normalization.normalizer import NormalizedDocument
 
 
 @pytest.mark.anyio
-async def test_api_create_document_normalization():
+async def test_api_create_document_normalization(document_scope):
     transport = httpx.ASGITransport(app=app)
     doc_id = uuid.uuid4()
     version_id = uuid.uuid4()
-    org_id = uuid.uuid4()
-    source_id = uuid.uuid4()
+    org_id, source_id, headers = document_scope
     now = datetime.now(timezone.utc)
 
     mock_doc = Document(
@@ -60,7 +78,7 @@ async def test_api_create_document_normalization():
         new_callable=AsyncMock,
         return_value=(mock_doc, mock_version, mock_normalized),
     ):
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
             payload = {
                 "organization_id": str(org_id),
                 "source_id": str(source_id),
@@ -82,12 +100,13 @@ async def test_api_create_document_normalization():
 
 
 @pytest.mark.anyio
-async def test_api_create_document_validation_error():
+async def test_api_create_document_validation_error(document_scope):
+    org_id, source_id, headers = document_scope
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         payload = {
-            "organization_id": str(uuid.uuid4()),
-            "source_id": str(uuid.uuid4()),
+            "organization_id": str(org_id),
+            "source_id": str(source_id),
             "title": "   ",
             "content": "Sample content",
             "document_type": "policy",

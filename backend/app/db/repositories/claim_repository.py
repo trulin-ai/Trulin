@@ -13,11 +13,27 @@ from app.db.models.claim_validity import ClaimValidity
 from app.db.repositories.base import BaseRepository
 
 
+def claim_folder_scope(organization_id, folder_ids):
+    """Scope both the primary version and every linked evidence document."""
+    from app.db.models.document import Document
+    from app.db.models.document_version import DocumentVersion
+
+    documents = select(Document.id).where(
+        Document.organization_id == organization_id, Document.folder_id.in_(folder_ids)
+    )
+    versions = select(DocumentVersion.id).where(DocumentVersion.document_id.in_(documents))
+    return (
+        (Claim.organization_id == organization_id)
+        & Claim.document_version_id.in_(versions)
+        & ~Claim.evidence.any(~ClaimEvidence.document_id.in_(documents))
+    )
+
+
 class ClaimRepository(BaseRepository[Claim]):
     def __init__(self, session: AsyncSession):
         super().__init__(Claim, session)
 
-    async def get_with_details(self, claim_id: uuid.UUID) -> Claim | None:
+    async def get_with_details(self, claim_id: uuid.UUID, *, scope_filter=None) -> Claim | None:
         stmt = (
             select(Claim)
             .where(Claim.id == claim_id)
@@ -27,6 +43,8 @@ class ClaimRepository(BaseRepository[Claim]):
                 selectinload(Claim.trust_scores),
             )
         )
+        if scope_filter is not None:
+            stmt = stmt.where(scope_filter)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -53,8 +71,11 @@ class ClaimRepository(BaseRepository[Claim]):
         canonical_only: bool = False,
         limit: int = 50,
         offset: int = 0,
+        scope_filter=None,
     ) -> Sequence[Claim]:
         stmt = select(Claim).where(Claim.organization_id == organization_id)
+        if scope_filter is not None:
+            stmt = stmt.where(scope_filter)
         if status:
             stmt = stmt.where(Claim.status == status)
         if canonical_only:

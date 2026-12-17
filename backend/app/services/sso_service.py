@@ -464,7 +464,7 @@ class SSOService:
                 "session_id": session_id,
             },
         )
-        refresh_token = create_refresh_token(subject=str(active_user.id))
+        refresh_token = create_refresh_token(subject=str(active_user.id), session_id=session_id)
 
         # 4. Build multi-organization memberships list
         org_list = []
@@ -476,7 +476,7 @@ class SSOService:
                     "slug": mem.organization.slug,
                     "role": mem.role.value if hasattr(mem.role, "value") else str(mem.role),
                     "setup_completed": bool(getattr(mem.organization, "setup_completed", False)),
-                    "governance_config": mem.organization.governance_config or {},
+                    "governance_config": {k: v for k, v in (mem.organization.governance_config or {}).items() if k != "workspaces"},
                     "domain_whitelist": mem.organization.domain_whitelist or [],
                 })
 

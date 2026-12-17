@@ -28,14 +28,25 @@ from app.schemas.folder import (
 
 
 class FolderService:
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, workspace_id: str | None = None):
+        self.workspace_id = workspace_id
         self.db = db
+
+    def folder_ids(self, organization_id: uuid.UUID):
+        return select(Folder.id).where(
+            Folder.organization_id == organization_id,
+            Folder.workspace_id == self.workspace_id,
+        )
+
+    async def require_folder(self, organization_id: uuid.UUID, folder_id: uuid.UUID):
+        if not await self.db.scalar(self.folder_ids(organization_id).where(Folder.id == folder_id)):
+            raise HTTPException(404, "Folder not found.")
 
     async def ensure_system_inbox(self, organization_id: uuid.UUID) -> Folder:
         """Idempotently finds or provisions the single system Inbox for an organization."""
         res = await self.db.execute(
             select(Folder).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.is_system.is_(True),
                 Folder.folder_type == "inbox",
             )
@@ -46,6 +57,7 @@ class FolderService:
 
         # Create system inbox
         inbox = Folder(
+            workspace_id=self.workspace_id,
             id=uuid.uuid4(),
             organization_id=organization_id,
             parent_id=None,
@@ -65,7 +77,7 @@ class FolderService:
             await self.db.rollback()
             res2 = await self.db.execute(
                 select(Folder).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.is_system.is_(True),
                     Folder.folder_type == "inbox",
                 )
@@ -88,7 +100,7 @@ class FolderService:
 
         safe_parent_id = parent_id if isinstance(parent_id, uuid.UUID) else None
         stmt = select(Folder).where(
-            Folder.organization_id == organization_id,
+            Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
             Folder.name == name,
         )
         if safe_parent_id is not None:
@@ -108,6 +120,7 @@ class FolderService:
             return folder
 
         folder = Folder(
+            workspace_id=self.workspace_id,
             id=uuid.uuid4(),
             organization_id=organization_id,
             parent_id=safe_parent_id,
@@ -237,7 +250,7 @@ class FolderService:
         # 2. Enterprise Policies & Standards (Governance Root)
         res_gov = await self.db.execute(
             select(Folder).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.parent_id.is_(None),
                 Folder.name == "Enterprise Policies & Standards",
             )
@@ -245,6 +258,7 @@ class FolderService:
         gov = res_gov.scalar_one_or_none()
         if not gov:
             gov = Folder(
+                workspace_id=self.workspace_id,
                 id=uuid.uuid4(),
                 organization_id=organization_id,
                 parent_id=None,
@@ -269,7 +283,7 @@ class FolderService:
         for sub_name, icon, color in gov_subs:
             res_sub = await self.db.execute(
                 select(Folder).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id == gov.id,
                     Folder.name == sub_name,
                 )
@@ -277,6 +291,7 @@ class FolderService:
             sub = res_sub.scalar_one_or_none()
             if not sub:
                 sub = Folder(
+                    workspace_id=self.workspace_id,
                     id=uuid.uuid4(),
                     organization_id=organization_id,
                     parent_id=gov.id,
@@ -294,7 +309,7 @@ class FolderService:
         # 3. Connected Integrations Root
         res_conn = await self.db.execute(
             select(Folder).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.parent_id.is_(None),
                 Folder.name == "Connected Integrations",
             )
@@ -302,6 +317,7 @@ class FolderService:
         conn = res_conn.scalar_one_or_none()
         if not conn:
             conn = Folder(
+                workspace_id=self.workspace_id,
                 id=uuid.uuid4(),
                 organization_id=organization_id,
                 parent_id=None,
@@ -319,7 +335,7 @@ class FolderService:
         # Slack Provider Service Root (Level 1 under Connected Integrations)
         res_slack = await self.db.execute(
             select(Folder).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.parent_id == conn.id,
                 Folder.name == "Slack",
             )
@@ -327,6 +343,7 @@ class FolderService:
         slack_svc = res_slack.scalar_one_or_none()
         if not slack_svc:
             slack_svc = Folder(
+                workspace_id=self.workspace_id,
                 id=uuid.uuid4(),
                 organization_id=organization_id,
                 parent_id=conn.id,
@@ -344,7 +361,7 @@ class FolderService:
         # Slack Channels Container under Slack (Level 2)
         res_slack_ch = await self.db.execute(
             select(Folder).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.name == "Slack Channels",
             )
         )
@@ -352,6 +369,7 @@ class FolderService:
         slack_ch_folder = None
         if not slack_ch_candidates:
             slack_ch_folder = Folder(
+                workspace_id=self.workspace_id,
                 id=uuid.uuid4(),
                 organization_id=organization_id,
                 parent_id=slack_svc.id,
@@ -394,7 +412,7 @@ class FolderService:
         for sub_name, icon, color in conn_subs:
             res_sub = await self.db.execute(
                 select(Folder).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id == conn.id,
                     Folder.name == sub_name,
                 )
@@ -402,6 +420,7 @@ class FolderService:
             sub = res_sub.scalar_one_or_none()
             if not sub:
                 sub = Folder(
+                    workspace_id=self.workspace_id,
                     id=uuid.uuid4(),
                     organization_id=organization_id,
                     parent_id=conn.id,
@@ -419,7 +438,7 @@ class FolderService:
         # 4. Custom Workspaces Root
         res_cust = await self.db.execute(
             select(Folder).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.parent_id.is_(None),
                 Folder.name == "Custom Workspaces",
             )
@@ -427,6 +446,7 @@ class FolderService:
         cust = res_cust.scalar_one_or_none()
         if not cust:
             cust = Folder(
+                workspace_id=self.workspace_id,
                 id=uuid.uuid4(),
                 organization_id=organization_id,
                 parent_id=None,
@@ -453,7 +473,8 @@ class FolderService:
         stmt = (
             select(Document, DataSource.source_type)
             .outerjoin(DataSource, Document.source_id == DataSource.id)
-            .where(Document.organization_id == organization_id)
+            .where(Document.organization_id == organization_id,
+                   Document.folder_id.in_(self.folder_ids(organization_id)))
         )
         res_docs = await self.db.execute(stmt)
         rows = res_docs.all()
@@ -557,7 +578,8 @@ class FolderService:
         stmt = (
             select(Document, DataSource.source_type)
             .outerjoin(DataSource, Document.source_id == DataSource.id)
-            .where(Document.organization_id == organization_id)
+            .where(Document.organization_id == organization_id,
+                   Document.folder_id.in_(self.folder_ids(organization_id)))
         )
         res_docs = await self.db.execute(stmt)
         rows = res_docs.all()
@@ -648,12 +670,11 @@ class FolderService:
         as_tree: bool = False,
     ) -> List[FolderResponse] | List[FolderTreeNode]:
         """Lists folders for an organization with direct document and subfolder counts."""
-        # Ensure system Inbox and standard enterprise hierarchy exist
-        await self.ensure_system_inbox(organization_id)
-        await self.ensure_enterprise_hierarchy(organization_id)
+        if parent_id is not None:
+            await self.require_folder(organization_id, parent_id)
 
         # Base query
-        stmt = select(Folder).where(Folder.organization_id == organization_id)
+        stmt = select(Folder).where(Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id)
         if parent_id is not None and not as_tree:
             stmt = stmt.where(Folder.parent_id == parent_id)
 
@@ -663,7 +684,9 @@ class FolderService:
 
         # Aggregate counts - exclude inactive/deleted documents
         doc_counts_res = await self.db.execute(
-            select(Document.folder_id, func.count(Document.id))
+            select(Document.folder_id, func.count(Document.id)).where(
+                Document.folder_id.in_(self.folder_ids(organization_id))
+            )
             .where(
                 Document.organization_id == organization_id,
                 Document.status.notin_([RecordStatus.INACTIVE, RecordStatus.DELETED]),
@@ -674,7 +697,7 @@ class FolderService:
 
         subfolder_counts_res = await self.db.execute(
             select(Folder.parent_id, func.count(Folder.id))
-            .where(Folder.organization_id == organization_id, Folder.parent_id.is_not(None))
+            .where(Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id, Folder.parent_id.is_not(None))
             .group_by(Folder.parent_id)
         )
         sub_counts: Dict[uuid.UUID, int] = {r[0]: r[1] for r in subfolder_counts_res.fetchall() if r[0] is not None}
@@ -754,7 +777,7 @@ class FolderService:
             parent_res = await self.db.execute(
                 select(Folder).where(
                     Folder.id == folder_in.parent_id,
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 )
             )
             parent = parent_res.scalar_one_or_none()
@@ -771,7 +794,7 @@ class FolderService:
             # Sibling name collision check
             sibling_check = await self.db.execute(
                 select(Folder.id).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id == folder_in.parent_id,
                     func.lower(func.trim(Folder.name)) == clean_name.lower(),
                 )
@@ -785,7 +808,7 @@ class FolderService:
             # Root name collision check
             root_check = await self.db.execute(
                 select(Folder.id).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id.is_(None),
                     func.lower(func.trim(Folder.name)) == clean_name.lower(),
                 )
@@ -797,6 +820,7 @@ class FolderService:
                 )
 
         new_folder = Folder(
+            workspace_id=self.workspace_id,
             id=uuid.uuid4(),
             organization_id=organization_id,
             parent_id=folder_in.parent_id,
@@ -838,7 +862,7 @@ class FolderService:
         res = await self.db.execute(
             select(Folder).where(
                 Folder.id == folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
             )
         )
         folder = res.scalar_one_or_none()
@@ -858,7 +882,7 @@ class FolderService:
 
             # Sibling name collision check
             stmt = select(Folder.id).where(
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 Folder.id != folder_id,
                 func.lower(func.trim(Folder.name)) == clean_name.lower(),
             )
@@ -895,7 +919,7 @@ class FolderService:
         sub_count = (
             await self.db.execute(
                 select(func.count(Folder.id)).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id == folder_id,
                 )
             )
@@ -926,7 +950,7 @@ class FolderService:
         while current_level_ids:
             res = await self.db.execute(
                 select(Folder).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id.in_(current_level_ids),
                 )
             )
@@ -955,7 +979,7 @@ class FolderService:
         res = await self.db.execute(
             select(Folder).where(
                 Folder.id == folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
             )
         )
         folder = res.scalar_one_or_none()
@@ -978,7 +1002,7 @@ class FolderService:
             root_collision = (
                 await self.db.execute(
                     select(Folder.id).where(
-                        Folder.organization_id == organization_id,
+                        Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                         Folder.parent_id.is_(None),
                         Folder.id != folder_id,
                         func.lower(func.trim(Folder.name)) == folder.name.strip().lower(),
@@ -1001,7 +1025,7 @@ class FolderService:
             parent_res = await self.db.execute(
                 select(Folder).where(
                     Folder.id == new_parent_id,
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                 )
             )
             target_parent = parent_res.scalar_one_or_none()
@@ -1021,7 +1045,7 @@ class FolderService:
                 parent_lookup = await self.db.execute(
                     select(Folder.parent_id).where(
                         Folder.id == curr,
-                        Folder.organization_id == organization_id,
+                        Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     )
                 )
                 curr = parent_lookup.scalar_one_or_none()
@@ -1032,7 +1056,7 @@ class FolderService:
             sib_collision = (
                 await self.db.execute(
                     select(Folder.id).where(
-                        Folder.organization_id == organization_id,
+                        Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                         Folder.parent_id == new_parent_id,
                         Folder.id != folder_id,
                         func.lower(func.trim(Folder.name)) == folder.name.strip().lower(),
@@ -1084,7 +1108,7 @@ class FolderService:
         sub_count = (
             await self.db.execute(
                 select(func.count(Folder.id)).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id == folder_id,
                 )
             )
@@ -1112,7 +1136,7 @@ class FolderService:
         res = await self.db.execute(
             select(Folder).where(
                 Folder.id == folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
             )
         )
         folder = res.scalar_one_or_none()
@@ -1129,7 +1153,7 @@ class FolderService:
         sub_count = (
             await self.db.execute(
                 select(func.count(Folder.id)).where(
-                    Folder.organization_id == organization_id,
+                    Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
                     Folder.parent_id == folder_id,
                 )
             )
@@ -1165,7 +1189,7 @@ class FolderService:
         res = await self.db.execute(
             select(Folder).where(
                 Folder.id == folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
             )
         )
         folder = res.scalar_one_or_none()
@@ -1319,7 +1343,7 @@ class FolderService:
         res_f = await self.db.execute(
             select(Folder).where(
                 Folder.id == destination_folder_id,
-                Folder.organization_id == organization_id,
+                Folder.organization_id == organization_id, Folder.workspace_id == self.workspace_id,
             )
         )
         target_folder = res_f.scalar_one_or_none()
@@ -1330,6 +1354,7 @@ class FolderService:
         res_d = await self.db.execute(
             select(Document).where(
                 Document.id == document_id,
+                Document.folder_id.in_(self.folder_ids(organization_id)),
                 Document.organization_id == organization_id,
             )
         )

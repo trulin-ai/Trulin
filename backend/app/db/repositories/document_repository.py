@@ -48,8 +48,14 @@ class DocumentRepository(BaseRepository[Document]):
         limit: int = 50,
         offset: int = 0,
         include_archived: bool = False,
+        workspace_id: str | None = None,
     ) -> Sequence[Document]:
         stmt = select(Document).where(Document.organization_id == organization_id)
+        if workspace_id is not None:
+            from app.db.models.folder import Folder
+            stmt = stmt.where(Document.folder_id.in_(select(Folder.id).where(
+                Folder.organization_id == organization_id, Folder.workspace_id == workspace_id
+            )))
         if not include_archived:
             stmt = stmt.where(
                 Document.status.notin_([RecordStatus.INACTIVE, RecordStatus.DELETED])
@@ -164,6 +170,19 @@ class DocumentRepository(BaseRepository[Document]):
             )
             res = await self.session.execute(stmt)
             document = res.scalar_one_or_none()
+
+        if document and document.folder_id != folder_id:
+            from app.db.models.folder import Folder
+            from fastapi import HTTPException
+
+            # A matching hash or external ID does not authorize a workspace transfer.
+            scopes = dict((await self.session.execute(select(Folder.id, Folder.workspace_id).where(
+                Folder.organization_id == organization_id, Folder.id.in_([document.folder_id, folder_id])
+            ).with_for_update())).all())
+            if ((folder_id and folder_id not in scopes)
+                    or (document.folder_id and document.folder_id not in scopes)
+                    or scopes.get(folder_id) != scopes.get(document.folder_id)):
+                raise HTTPException(409, "Document association conflicts with the selected scope.")
 
         if not document:
             # Brand new document

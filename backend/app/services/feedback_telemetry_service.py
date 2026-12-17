@@ -167,11 +167,18 @@ class FeedbackTelemetryService:
         return record
 
     @classmethod
-    def list_pilot_feedback(cls, session_id: str | None = None) -> list[dict[str, Any]]:
-        """Returns recorded pilot evaluations, optionally filtered by session."""
+    def list_pilot_feedback(
+        cls,
+        session_id: str | None = None,
+        session_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Returns pilot evaluations filtered to an optional authorized session set."""
+        results = _PILOT_FEEDBACK_LOG
+        if session_ids is not None:
+            results = [r for r in results if r["session_id"] in session_ids]
         if session_id:
-            return [r for r in _PILOT_FEEDBACK_LOG if r["session_id"] == session_id]
-        return list(_PILOT_FEEDBACK_LOG)
+            results = [r for r in results if r["session_id"] == session_id]
+        return list(results)
 
     @classmethod
     def get_pilot_feedback_for_message(cls, message_id: str) -> dict[str, Any] | None:
@@ -179,9 +186,14 @@ class FeedbackTelemetryService:
         return next((r for r in _PILOT_FEEDBACK_LOG if r["message_id"] == message_id), None)
 
     @classmethod
-    def get_pilot_summary(cls) -> dict[str, Any]:
+    def get_pilot_summary(cls, session_ids: set[str] | None = None) -> dict[str, Any]:
         """Aggregates pilot evaluations into summary statistics for acceptance review."""
-        total = len(_PILOT_FEEDBACK_LOG)
+        records = (
+            _PILOT_FEEDBACK_LOG
+            if session_ids is None
+            else [r for r in _PILOT_FEEDBACK_LOG if r["session_id"] in session_ids]
+        )
+        total = len(records)
         verdict_counts = {v.value: 0 for v in PilotVerdict}
         issue_counts = {cat.value: 0 for cat in PilotIssueCategory}
         checklist_sums = {
@@ -199,7 +211,7 @@ class FeedbackTelemetryService:
         wording_success_count = 0
         wording_eval_count = 0
 
-        for r in _PILOT_FEEDBACK_LOG:
+        for r in records:
             v = r.get("verdict")
             if v in verdict_counts:
                 verdict_counts[v] += 1
@@ -243,14 +255,19 @@ class FeedbackTelemetryService:
         _PILOT_FEEDBACK_LOG.clear()
 
     @classmethod
-    def get_stage_distribution(cls) -> dict[str, Any]:
+    def get_stage_distribution(cls, session_ids: set[str] | None = None) -> dict[str, Any]:
         """Returns aggregated telemetry on root causes of failures."""
-        total = len(_FEEDBACK_LOG)
+        records = (
+            _FEEDBACK_LOG
+            if session_ids is None
+            else [r for r in _FEEDBACK_LOG if r["session_id"] in session_ids]
+        )
+        total = len(records)
         stage_counts = {stage.value: 0 for stage in FailureTaxonomyStage}
         positive_count = 0
         negative_count = 0
 
-        for r in _FEEDBACK_LOG:
+        for r in records:
             if r["rating"] == "thumbs_up":
                 positive_count += 1
             else:

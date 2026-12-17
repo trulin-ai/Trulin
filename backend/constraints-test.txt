@@ -1,0 +1,4 @@
+# Narrow compatibility pins for the Python 3.11 test image.
+# Candidate versions match the existing Windows environment; validate on Linux.
+SQLAlchemy==2.0.52
+alembic==1.19.1

@@ -227,6 +227,7 @@ class ContextRetrievalEngine:
             if request_in.require_user_scope is not None
             else bool(getattr(settings, "enable_user_scoped_retrieval", False))
         )
+        allowed_folders = None
         if enforce_user_scope:
             if not request_in.user_id:
                 return ContextQueryResponse(
@@ -291,10 +292,33 @@ class ContextRetrievalEngine:
                 },
             )
 
+        if enforce_user_scope:
+            from app.core.permissions import Permission, has_permission
+            from app.core.workspace_scope import visible_workspaces
+            from app.db.enums import OrganizationStatus
+            from app.db.models.organization import Organization
+            from app.db.models.folder import Folder
+
+            config = await self.session.scalar(select(Organization.governance_config).where(
+                Organization.id == request_in.organization_id, Organization.status == OrganizationStatus.ACTIVE
+            ))
+            keys = set(visible_workspaces(config, caller_user.id))
+            if request_in.workspace_id not in (None, "", "all", "global"):
+                keys.intersection_update([request_in.workspace_id])
+            if request_in.authorized_workspace_ids is not None:
+                keys.intersection_update(request_in.authorized_workspace_ids)
+            if not has_permission(caller_user.role, Permission.SOURCES_READ):
+                keys.clear()
+            allowed_folders = set(await self.session.scalars(select(Folder.id).where(
+                Folder.organization_id == request_in.organization_id, Folder.workspace_id.in_(keys)
+            )))
+            if request_in.authorized_folder_ids is not None:
+                allowed_folders = {fid for fid in allowed_folders if str(fid) in request_in.authorized_folder_ids}
+
         effective_agent_id = request_in.agent_id
         if effective_agent_id:
             agent_check = await self.session.execute(
-                select(Agent.id).where(Agent.id == effective_agent_id).limit(1)
+                select(Agent.id).where(Agent.id == effective_agent_id, Agent.organization_id == request_in.organization_id).limit(1)
             )
             if not agent_check.scalar_one_or_none():
                 effective_agent_id = None
@@ -340,6 +364,9 @@ class ContextRetrievalEngine:
                 Claim.status.in_([ClaimStatus.ACTIVE, ClaimStatus.VERIFIED]),
             )
         )
+        if allowed_folders is not None:
+            from app.db.repositories.claim_repository import claim_folder_scope
+            stmt = stmt.where(Claim.evidence.any(), claim_folder_scope(request_in.organization_id, allowed_folders))
         if getattr(request_in, "canonical_only", True):
             stmt = stmt.where(Claim.claim_type.in_(["rule", "policy_rule", "policy", "security", "compliance", "operational", "technical"]))
             stmt = stmt.where(Claim.claim_type != "derived_summary")
@@ -352,7 +379,6 @@ class ContextRetrievalEngine:
         )
         res = await self.session.execute(stmt)
         all_claims = res.scalars().all()
-
         # Content-hash canonical document mapping (keeps source documents intact, deduplicates retrieval/reporting)
         raw_doc_ids: set[uuid.UUID] = set()
         canonical_doc_hashes: set[str] = set()
@@ -745,7 +771,7 @@ class ContextRetrievalEngine:
                     and getattr(ev.document, "workspace_id", None) not in (None, request_in.workspace_id)
                 )
                 or (
-                    request_in.authorized_workspace_ids is not None
+                    allowed_folders is None and request_in.authorized_workspace_ids is not None
                     and getattr(ev.document, "workspace_id", None) not in request_in.authorized_workspace_ids
                 )
                 or (

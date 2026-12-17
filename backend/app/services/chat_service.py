@@ -87,8 +87,9 @@ class ChatService:
         user_id: uuid.UUID | None = None,
         workspace_id: str | None = None,
         limit: int = 50,
+        visible_workspaces: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        sessions = await self.repo.list_sessions(organization_id, user_id, workspace_id, limit)
+        sessions = await self.repo.list_sessions(organization_id, user_id, workspace_id, limit, visible_workspaces)
         results = []
         needs_commit = False
         for s in sessions:
@@ -341,6 +342,7 @@ class ChatService:
             max_results=16 if is_high_depth_query else 12,
             domain=effective_domain,
             workspace_id=effective_workspace,
+            require_user_scope=True,
         )
         context_res = await retrieval_engine.query_context(context_req)
         retrieval_ms = round((time.perf_counter() - t_ret0) * 1000, 2)

@@ -65,8 +65,10 @@ def create_access_token(
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
-def create_refresh_token(subject: str) -> str:
+def create_refresh_token(subject: str, session_id: str) -> str:
     """Create a long-lived JWT refresh token."""
+    if not session_id:
+        raise ValueError("A session identifier is required for refresh tokens.")
     now = datetime.now(timezone.utc)
     expire = now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     payload = {
@@ -74,6 +76,7 @@ def create_refresh_token(subject: str) -> str:
         "iat": now,
         "exp": expire,
         "type": "refresh",
+        "session_id": str(session_id),
     }
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 

@@ -46,14 +46,14 @@ class OrganizationSettingsUpdate(BaseModel):
     setup_completed: Optional[bool] = None
 
 
-class WorkspaceCreate(BaseModel):
+class WorkspaceCreate(BaseModel, extra="forbid"):
     name: str = Field(..., min_length=1, max_length=100)
     domain: Optional[str] = Field("governance", max_length=50)
     icon: Optional[str] = Field("📁", max_length=20)
     description: Optional[str] = Field(None, max_length=500)
 
 
-class WorkspaceUpdate(BaseModel):
+class WorkspaceUpdate(BaseModel, extra="forbid"):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     domain: Optional[str] = Field(None, max_length=50)
     icon: Optional[str] = Field(None, max_length=20)

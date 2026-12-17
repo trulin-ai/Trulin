@@ -53,6 +53,8 @@ class Folder(Base):
         nullable=False,
     )
 
+    workspace_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+
     parent_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         nullable=True,

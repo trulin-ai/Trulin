@@ -76,7 +76,7 @@ async def _get_user_organizations(db: AsyncSession, email: str) -> list[dict]:
             "slug": m.organization.slug,
             "role": m.role.value if hasattr(m.role, "value") else str(m.role),
             "setup_completed": bool(getattr(m.organization, "setup_completed", False)),
-            "governance_config": m.organization.governance_config or {},
+            "governance_config": {k: v for k, v in (m.organization.governance_config or {}).items() if k != "workspaces"},
             "domain_whitelist": m.organization.domain_whitelist or [],
         }
         for m in memberships
@@ -186,7 +186,7 @@ async def register_user(
             "session_id": session_id,
         }
     )
-    refresh_token = create_refresh_token(subject=str(new_user.id))
+    refresh_token = create_refresh_token(subject=str(new_user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, new_user.email)
 
     new_user.organization = org
@@ -251,7 +251,7 @@ async def login_user(
             "session_id": session_id,
         }
     )
-    refresh_token = create_refresh_token(subject=str(user.id))
+    refresh_token = create_refresh_token(subject=str(user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, user.email)
 
     return TokenResponse(
@@ -337,7 +337,7 @@ async def persona_quick_login(
             "session_id": session_id,
         }
     )
-    refresh_token = create_refresh_token(subject=str(user.id))
+    refresh_token = create_refresh_token(subject=str(user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, user.email)
 
     return TokenResponse(
@@ -441,6 +441,17 @@ async def get_current_user_profile(
     return _build_user_response(current_user)
 
 
+@router.post("/logout")
+async def logout_user(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke the current interactive session, including its access and refresh tokens."""
+    current_user.active_session_id = None
+    await db.commit()
+    return {"status": "logged_out"}
+
+
 @router.post("/refresh", response_model=TokenResponse)
 async def refresh_access_token(
     req: TokenRefreshRequest,
@@ -450,32 +461,33 @@ async def refresh_access_token(
     try:
         payload = decode_token(req.refresh_token)
         if payload.get("type") != "refresh":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token type for refresh.",
-            )
+            raise ValueError("Invalid token type")
+        session_id = payload.get("session_id")
+        if not session_id:
+            raise ValueError("Missing session identifier")
         user_id = uuid.UUID(payload.get("sub"))
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Expired or invalid refresh token: {str(e)}",
+            detail="Invalid or expired refresh token.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     stmt = select(User).where(User.id == user_id).options(selectinload(User.organization))
     res = await db.execute(stmt)
     user = res.scalar_one_or_none()
 
-    if not user or user.status != RecordStatus.ACTIVE:
+    if (
+        not user
+        or user.status != RecordStatus.ACTIVE
+        or not user.active_session_id
+        or user.active_session_id != session_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account inactive or not found.",
+            detail="Refresh session is no longer active. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-
-    session_id = user.active_session_id or str(uuid.uuid4())
-    if not user.active_session_id:
-        user.active_session_id = session_id
-        await db.commit()
-        await db.refresh(user)
 
     access_token = create_access_token(
         subject=str(user.id),
@@ -487,7 +499,7 @@ async def refresh_access_token(
             "session_id": session_id,
         }
     )
-    new_refresh = create_refresh_token(subject=str(user.id))
+    new_refresh = create_refresh_token(subject=str(user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, user.email)
 
     return TokenResponse(

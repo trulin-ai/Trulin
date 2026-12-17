@@ -284,6 +284,7 @@ function FolderTreeItem({ node, depth = 0, onRemoveFile }) {
 
 export default function LiveIngestionStudio({
   activeOrg,
+  activeWorkspace,
   activePersona,
   onClaimExtracted,
   showToast,
@@ -317,6 +318,7 @@ export default function LiveIngestionStudio({
     const fetchFolders = async () => {
       try {
         const headers = {};
+        if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
         if (token) headers['Authorization'] = `Bearer ${token}`;
         if (activeOrg?.id) headers['X-Organization-Id'] = activeOrg.id;
         const orgParam = activeOrg?.id ? `?organization_id=${activeOrg.id}` : '';
@@ -329,9 +331,11 @@ export default function LiveIngestionStudio({
         console.warn('Failed to load folders for Ingestion Studio:', err);
       }
     };
-    fetchFolders();
+    setFolders([]);
+    setSelectedFolderId('');
+    if (activeWorkspace?.id && activeWorkspace.id !== 'all') fetchFolders();
     return () => { isMounted = false; };
-  }, [activeOrg?.id, token]);
+  }, [activeOrg?.id, activeWorkspace?.id, token]);
 
   // Compute folder hierarchy tree
   const fileTreeRoot = useMemo(() => buildFileTree(stagedFiles), [stagedFiles]);
@@ -501,6 +505,7 @@ export default function LiveIngestionStudio({
         formData.append('source_intent', sourceIntent);
 
         const headers = {};
+        if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
         if (token) headers['Authorization'] = `Bearer ${token}`;
         if (user?.role) headers['x-user-role'] = user.role;
 

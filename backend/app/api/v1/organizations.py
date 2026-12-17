@@ -7,7 +7,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_user, get_optional_current_user
+from app.api.deps import get_current_user
+from app.api.resource_access import active_member, organization_access
+from app.core.workspace_scope import visible_workspaces
+from app.core.permissions import Permission, has_permission
 from app.core.security import create_access_token, create_refresh_token, get_password_hash
 from app.db.database import get_db
 from app.db.enums import OrganizationStatus, RecordStatus, UserRole
@@ -43,10 +46,15 @@ from app.schemas.organization import (
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
 
+def _public_config(org: Organization) -> dict:
+    # Workspace discovery goes through the membership-filtered workspace endpoint.
+    return {k: v for k, v in (org.governance_config or {}).items() if k != "workspaces"}
+
+
 def _build_org_response(org: Organization, member_count: int = 0) -> OrganizationResponse:
     whitelist = org.domain_whitelist if org.domain_whitelist is not None else []
     auth_methods = org.allowed_auth_methods if org.allowed_auth_methods is not None else ["password", "google", "microsoft", "okta"]
-    gov_cfg = org.governance_config if getattr(org, "governance_config", None) is not None else {}
+    gov_cfg = _public_config(org)
     return OrganizationResponse(
         id=org.id,
         name=org.name,
@@ -84,13 +92,15 @@ def _build_user_response(user: User, org_name: Optional[str] = None) -> UserResp
 
 @router.get("", response_model=List[OrganizationResponse])
 async def list_organizations(
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
-    """List all registered enterprise organizations / tenant workspaces with member counts."""
+    """Return the active tenant with its member count."""
     # Query organizations with aggregate member count
     stmt = (
         select(Organization, func.count(User.id).label("member_count"))
         .outerjoin(User, (User.organization_id == Organization.id) & (User.status == RecordStatus.ACTIVE))
+        .where(Organization.id == current_user.organization_id)
         .group_by(Organization.id)
         .order_by(Organization.created_at.asc())
     )
@@ -107,7 +117,7 @@ async def list_organizations(
 async def create_organization(
     data: OrganizationCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(active_member),
 ):
     """Register a new enterprise organization / client company tenant."""
     slug = data.slug.strip().lower()
@@ -121,20 +131,22 @@ async def create_organization(
 
     if current_user:
         # Check if user already belongs to an unconfigured pending organization
-        user_org_stmt = select(Organization).where(Organization.id == current_user.organization_id).limit(1)
+        user_org_stmt = select(Organization).where(Organization.id == current_user.organization_id).with_for_update()
         res_uorg = await db.execute(user_org_stmt)
         user_org = res_uorg.scalar_one_or_none()
         if user_org and not user_org.setup_completed:
+            if not has_permission(current_user.role, Permission.ORG_SETTINGS_MANAGE):
+                raise HTTPException(403, "Organization settings permission required.")
             # Upgrade and activate the user's pending organization
             user_org.name = data.name.strip()
             user_org.slug = slug
             user_org.setup_completed = True
             if data.domain_whitelist:
                 user_org.domain_whitelist = data.domain_whitelist
-            current_user.role = UserRole.ADMIN
+
 
             gov_cfg = dict(user_org.governance_config or {})
-            if "workspaces" not in gov_cfg or not gov_cfg["workspaces"]:
+            if "workspaces" not in gov_cfg:
                 gov_cfg["workspaces"] = [{
                     "id": f"ws_{user_org.id.hex[:10]}",
                     "name": f"{user_org.name} Workspace",
@@ -192,7 +204,7 @@ async def create_organization(
 
 @router.get("/my-organizations", response_model=List[dict])
 async def get_my_organizations(
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """List all organizations the current authenticated user belongs to with roles."""
@@ -201,7 +213,7 @@ async def get_my_organizations(
 
     stmt = (
         select(User)
-        .where(User.email.ilike(current_user.email))
+        .where(func.lower(User.email) == current_user.email.lower(), User.status == RecordStatus.ACTIVE)
         .options(selectinload(User.organization))
         .order_by(User.created_at.desc())
     )
@@ -215,36 +227,18 @@ async def get_my_organizations(
             "slug": m.organization.slug,
             "role": m.role.value if hasattr(m.role, "value") else str(m.role),
             "setup_completed": bool(getattr(m.organization, "setup_completed", False)),
-            "governance_config": m.organization.governance_config or {},
+            "governance_config": _public_config(m.organization),
             "domain_whitelist": m.organization.domain_whitelist or [],
         }
         for m in memberships
-        if m.organization
+        if m.organization and m.organization.status == OrganizationStatus.ACTIVE
     ]
-    if current_user.role == UserRole.ADMIN:
-        seen_ids = {o["id"] for o in orgs_out}
-        extra_res = await db.execute(
-            select(Organization).where(Organization.slug == "trulin-evaluation-llm-v1")
-        )
-        for extra_org in extra_res.scalars().all():
-            if str(extra_org.id) not in seen_ids:
-                orgs_out.append(
-                    {
-                        "id": str(extra_org.id),
-                        "name": extra_org.name,
-                        "slug": extra_org.slug,
-                        "role": "admin",
-                        "setup_completed": bool(getattr(extra_org, "setup_completed", False)),
-                        "governance_config": extra_org.governance_config or {},
-                        "domain_whitelist": extra_org.domain_whitelist or [],
-                    }
-                )
     return orgs_out
 
 
 @router.get("/my-invitations", response_model=List[InviteResponse])
 async def get_my_invitations(
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """List pending invitations addressed to current authenticated user's email."""
@@ -254,7 +248,7 @@ async def get_my_invitations(
     stmt = (
         select(OrganizationInvite)
         .where(
-            (OrganizationInvite.email.ilike(current_user.email))
+            (func.lower(OrganizationInvite.email) == current_user.email.lower())
             & (OrganizationInvite.status == "pending")
         )
         .options(selectinload(OrganizationInvite.organization))
@@ -284,13 +278,13 @@ async def get_my_invitations(
 # 2. Multi-Step Organization Setup & Status
 # ==========================================
 
-@router.get("/{org_id}/setup-status", response_model=OrganizationSetupStatusResponse)
+@router.get("/{org_id}/setup-status", response_model=OrganizationSetupStatusResponse, dependencies=[Depends(organization_access())])
 async def get_organization_setup_status(
     org_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieve multi-step setup progress, completion metrics, and checklist items for an organization."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
@@ -400,11 +394,14 @@ async def get_organization_setup_status(
 @router.post("/setup-wizard", response_model=OrganizationSetupWizardResponse)
 async def complete_organization_setup_wizard(
     data: OrganizationSetupWizardRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Execute organization onboarding wizard strictly scoped to the authenticated admin's own organization."""
     import re
+
+    if not has_permission(current_user.role, Permission.ORG_SETTINGS_MANAGE):
+        raise HTTPException(403, "Insufficient organization permissions.")
 
     # 1. Force target organization to caller's own organization (never allow targeting another org)
     if data.organization_id and data.organization_id != current_user.organization_id:
@@ -413,7 +410,7 @@ async def complete_organization_setup_wizard(
             detail="Forbidden: Cannot run setup wizard for another organization.",
         )
 
-    org_stmt = select(Organization).where(Organization.id == current_user.organization_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == current_user.organization_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
@@ -446,7 +443,9 @@ async def complete_organization_setup_wizard(
         "liability_cap_usd": data.liability_cap_usd,
         "onboarded_at": datetime.now(timezone.utc).isoformat(),
     }
-    if data.initial_workspace:
+    if "workspaces" in (org.governance_config or {}):
+        gov_cfg["workspaces"] = org.governance_config["workspaces"]
+    elif data.initial_workspace:
         gov_cfg["workspaces"] = [data.initial_workspace]
     org.governance_config = gov_cfg
     org.setup_completed = True
@@ -548,6 +547,9 @@ async def complete_organization_setup_wizard(
     await db.commit()
     await db.refresh(org)
 
+    session_id = str(uuid.uuid4())
+    active_user.active_session_id = session_id
+    await db.commit()
     new_token = create_access_token(
         subject=str(active_user.id),
         claims={
@@ -555,6 +557,7 @@ async def complete_organization_setup_wizard(
             "role": active_user.role.value if hasattr(active_user.role, "value") else str(active_user.role),
             "org_id": str(org.id),
             "name": active_user.name,
+            "session_id": session_id,
         },
     )
 
@@ -581,39 +584,27 @@ async def complete_organization_setup_wizard(
 @router.post("/{org_id}/switch", response_model=TenantSwitchResponse)
 async def switch_organization(
     org_id: uuid.UUID,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Switch active tenant context. Validates organization, updates context, and issues refreshed JWT."""
     # 1. Resolve organization
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization not found.")
 
-    # 2. Resolve user: if user authenticated via JWT use them, else fallback to active persona or default
-    active_caller = current_user
-    if not active_caller:
-        # Fallback to Sarah Chen (admin) or first available user for demo
-        fallback_stmt = select(User).where(User.status == RecordStatus.ACTIVE).limit(1)
-        res_fb = await db.execute(fallback_stmt)
-        active_caller = res_fb.scalar_one_or_none()
-
-    if not active_caller:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No active user session to switch tenant.")
-
     # 3. Find user's membership in target organization
-    mem_stmt = select(User).where((User.organization_id == org.id) & (User.email.ilike(active_caller.email))).limit(1)
+    mem_stmt = select(User).where((User.organization_id == org.id) & (func.lower(User.email) == current_user.email.lower())).limit(1)
     res_mem = await db.execute(mem_stmt)
     target_user = res_mem.scalar_one_or_none()
 
-    if not target_user:
-        active_caller.organization_id = org.id
-        target_user = active_caller
-        db.add(target_user)
-        await db.flush()
+    if not target_user or target_user.status != RecordStatus.ACTIVE or org.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Active organization membership required.")
 
+    session_id = str(uuid.uuid4())
+    target_user.active_session_id = session_id
     await db.commit()
     await db.refresh(target_user)
 
@@ -625,9 +616,10 @@ async def switch_organization(
             "role": target_user.role.value if hasattr(target_user.role, "value") else str(target_user.role),
             "org_id": str(org.id),
             "name": target_user.name,
+            "session_id": session_id,
         },
     )
-    refresh_token = create_refresh_token(subject=str(target_user.id))
+    refresh_token = create_refresh_token(subject=str(target_user.id), session_id=session_id)
 
     # 5. Get member count for target organization
     count_stmt = select(func.count(User.id)).where(
@@ -648,13 +640,13 @@ async def switch_organization(
 # 3. Organization Settings & Domain Whitelists
 # ==========================================
 
-@router.get("/{org_id}/settings", response_model=OrganizationResponse)
+@router.get("/{org_id}/settings", response_model=OrganizationResponse, dependencies=[Depends(organization_access())])
 async def get_organization_settings(
     org_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieve complete organization configuration, domain whitelists, and auth settings."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
@@ -669,14 +661,14 @@ async def get_organization_settings(
     return _build_org_response(org, member_count=m_count)
 
 
-@router.patch("/{org_id}/settings", response_model=OrganizationResponse)
+@router.patch("/{org_id}/settings", response_model=OrganizationResponse, dependencies=[Depends(organization_access(Permission.ORG_SETTINGS_MANAGE))])
 async def update_organization_settings(
     org_id: uuid.UUID,
     data: OrganizationSettingsUpdate,
     db: AsyncSession = Depends(get_db),
 ):
     """Update organization name, slug, domain whitelist, and allowed SSO auth methods."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
@@ -694,13 +686,15 @@ async def update_organization_settings(
         org.allowed_auth_methods = data.allowed_auth_methods
     if data.governance_config is not None:
         current_cfg = dict(org.governance_config or {})
+        if "workspaces" in data.governance_config and data.governance_config["workspaces"] != current_cfg.get("workspaces"):
+            raise HTTPException(409, "Use workspace management routes.")
         current_cfg.update(data.governance_config)
         org.governance_config = current_cfg
     if data.setup_completed is not None:
         org.setup_completed = data.setup_completed
         if data.setup_completed:
             cfg = dict(org.governance_config or {})
-            if "workspaces" not in cfg or not cfg["workspaces"]:
+            if "workspaces" not in cfg:
                 cfg["workspaces"] = [{
                     "id": f"ws_{org.id.hex[:10]}",
                     "name": f"{org.name} Workspace",
@@ -725,13 +719,14 @@ async def update_organization_settings(
 # 3b. Departmental Workspace Management
 # ==========================================
 
-@router.get("/{org_id}/workspaces", response_model=List[WorkspaceResponse])
+@router.get("/{org_id}/workspaces", response_model=List[WorkspaceResponse], dependencies=[Depends(organization_access())])
 async def list_organization_workspaces(
     org_id: uuid.UUID,
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieve all persistent department workspaces for the organization."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res = await db.execute(org_stmt)
     org = res.scalar_one_or_none()
     if not org:
@@ -739,7 +734,11 @@ async def list_organization_workspaces(
 
     gov_cfg = dict(org.governance_config or {})
     workspaces = gov_cfg.get("workspaces")
-    if not workspaces or not isinstance(workspaces, list) or len(workspaces) == 0:
+    if workspaces is not None and not isinstance(workspaces, list):
+        return []
+    if "workspaces" not in gov_cfg:
+        if not has_permission(current_user.role, Permission.ORG_SETTINGS_MANAGE):
+            return []
         # Auto-provision primary starter workspace if none exist
         default_ws = {
             "id": f"ws_{org.id.hex[:10]}",
@@ -755,24 +754,26 @@ async def list_organization_workspaces(
         await db.commit()
         await db.refresh(org)
 
-    return workspaces
+    return list(visible_workspaces(gov_cfg, current_user.id).values())
 
 
-@router.post("/{org_id}/workspaces", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/{org_id}/workspaces", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(organization_access(Permission.ORG_SETTINGS_MANAGE))])
 async def create_organization_workspace(
     org_id: uuid.UUID,
     data: WorkspaceCreate,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Create and persist a new departmental workspace for this organization."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res = await db.execute(org_stmt)
     org = res.scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found.")
 
     gov_cfg = dict(org.governance_config or {})
+    if not isinstance(gov_cfg.get("workspaces", []), list):
+        raise HTTPException(409, "Invalid workspace configuration.")
     workspaces = list(gov_cfg.get("workspaces") or [])
 
     new_ws = {
@@ -792,26 +793,31 @@ async def create_organization_workspace(
     return new_ws
 
 
-@router.patch("/{org_id}/workspaces/{workspace_id}", response_model=WorkspaceResponse)
+@router.patch("/{org_id}/workspaces/{workspace_id}", response_model=WorkspaceResponse, dependencies=[Depends(organization_access(Permission.ORG_SETTINGS_MANAGE))])
 async def update_organization_workspace(
     org_id: uuid.UUID,
     workspace_id: str,
     data: WorkspaceUpdate,
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Update properties of an existing workspace."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res = await db.execute(org_stmt)
     org = res.scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found.")
 
     gov_cfg = dict(org.governance_config or {})
+    if not isinstance(gov_cfg.get("workspaces", []), list):
+        raise HTTPException(409, "Invalid workspace configuration.")
     workspaces = list(gov_cfg.get("workspaces") or [])
+    if workspace_id not in visible_workspaces(gov_cfg, current_user.id):
+        raise HTTPException(404, "Workspace not found.")
 
     found_idx = -1
     for idx, ws in enumerate(workspaces):
-        if ws.get("id") == workspace_id:
+        if isinstance(ws, dict) and ws.get("id") == workspace_id:
             found_idx = idx
             break
 
@@ -837,22 +843,32 @@ async def update_organization_workspace(
     return target
 
 
-@router.delete("/{org_id}/workspaces/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{org_id}/workspaces/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(organization_access(Permission.ORG_SETTINGS_MANAGE))])
 async def delete_organization_workspace(
     org_id: uuid.UUID,
     workspace_id: str,
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a departmental workspace from the organization."""
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res = await db.execute(org_stmt)
     org = res.scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found.")
 
     gov_cfg = dict(org.governance_config or {})
+    if not isinstance(gov_cfg.get("workspaces", []), list):
+        raise HTTPException(409, "Invalid workspace configuration.")
     workspaces = list(gov_cfg.get("workspaces") or [])
-    updated = [w for w in workspaces if w.get("id") != workspace_id]
+    if workspace_id not in visible_workspaces(gov_cfg, current_user.id):
+        raise HTTPException(404, "Workspace not found.")
+    from app.db.models.folder import Folder
+    if await db.scalar(select(Folder.id).where(
+        Folder.organization_id == org_id, Folder.workspace_id == workspace_id
+    ).limit(1)):
+        raise HTTPException(409, "Workspace still contains folders.")
+    updated = [w for w in workspaces if not isinstance(w, dict) or w.get("id") != workspace_id]
 
     gov_cfg["workspaces"] = updated
     org.governance_config = dict(gov_cfg)
@@ -866,7 +882,7 @@ async def delete_organization_workspace(
 # 4. Member Management & Roles
 # ==========================================
 
-@router.get("/{org_id}/members", response_model=List[OrganizationMemberResponse])
+@router.get("/{org_id}/members", response_model=List[OrganizationMemberResponse], dependencies=[Depends(organization_access())])
 async def list_organization_members(
     org_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
@@ -897,7 +913,7 @@ async def list_organization_members(
     ]
 
 
-@router.patch("/{org_id}/members/{user_id}", response_model=OrganizationMemberResponse)
+@router.patch("/{org_id}/members/{user_id}", response_model=OrganizationMemberResponse, dependencies=[Depends(organization_access(Permission.ORG_MEMBERS_MANAGE))])
 async def update_member_role(
     org_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -933,7 +949,7 @@ async def update_member_role(
     )
 
 
-@router.delete("/{org_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{org_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(organization_access(Permission.ORG_MEMBERS_MANAGE))])
 async def remove_member(
     org_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -955,7 +971,7 @@ async def remove_member(
 # 5. Enterprise Invite Links & Invitations
 # ==========================================
 
-@router.post("/{org_id}/invites", response_model=InviteResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/{org_id}/invites", response_model=InviteResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(organization_access(Permission.ORG_INVITE))])
 async def create_invite(
     org_id: uuid.UUID,
     data: InviteCreateRequest,
@@ -970,7 +986,7 @@ async def create_invite(
     if not has_permission(current_user.role, Permission.ORG_INVITE):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access Denied: Missing org:invite permission.")
 
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
@@ -1014,7 +1030,7 @@ async def create_invite(
     )
 
 
-@router.get("/{org_id}/invites", response_model=List[InviteResponse])
+@router.get("/{org_id}/invites", response_model=List[InviteResponse], dependencies=[Depends(organization_access(Permission.ORG_INVITE))])
 async def list_invites(
     org_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -1023,7 +1039,7 @@ async def list_invites(
     """List all pending invitations for an organization workspace."""
     if current_user.organization_id != org_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cross-organization invite access denied.")
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     org_name = org.name if org else "Enterprise Tenant"
@@ -1053,7 +1069,7 @@ async def list_invites(
     ]
 
 
-@router.delete("/{org_id}/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{org_id}/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(organization_access(Permission.ORG_INVITE))])
 async def revoke_invite(
     org_id: uuid.UUID,
     invite_id: uuid.UUID,
@@ -1143,7 +1159,7 @@ async def accept_invite(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization no longer exists.")
 
     # Find or create User membership in target organization
-    user_stmt = select(User).where((User.email.ilike(invite.email.lower())) & (User.organization_id == org.id)).limit(1)
+    user_stmt = select(User).where((func.lower(User.email) == invite.email.lower()) & (User.organization_id == org.id)).limit(1)
     res_user = await db.execute(user_stmt)
     user = res_user.scalar_one_or_none()
 
@@ -1153,7 +1169,7 @@ async def accept_invite(
         user.is_verified = True
     else:
         # Check if user has an existing account in another org to copy profile info
-        existing_profile_stmt = select(User).where(User.email.ilike(invite.email.lower())).limit(1)
+        existing_profile_stmt = select(User).where(func.lower(User.email) == invite.email.lower()).limit(1)
         existing_profile = (await db.execute(existing_profile_stmt)).scalar_one_or_none()
 
         user_name = data.full_name or (existing_profile.name if existing_profile else invite.email.split("@")[0].replace(".", " ").title())
@@ -1179,6 +1195,8 @@ async def accept_invite(
         )
         db.add(user)
 
+    session_id = str(uuid.uuid4())
+    user.active_session_id = session_id
     invite.status = "accepted"
     await db.commit()
     await db.refresh(user)
@@ -1191,9 +1209,10 @@ async def accept_invite(
             "role": user.role.value if hasattr(user.role, "value") else str(user.role),
             "org_id": str(org.id),
             "name": user.name,
+            "session_id": session_id,
         },
     )
-    refresh_token = create_refresh_token(subject=str(user.id))
+    refresh_token = create_refresh_token(subject=str(user.id), session_id=session_id)
 
     count_stmt = select(func.count(User.id)).where(
         (User.organization_id == org.id) & (User.status == RecordStatus.ACTIVE)
@@ -1243,7 +1262,7 @@ async def accept_invite_direct(
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization no longer exists.")
 
-    mem_stmt = select(User).where((User.organization_id == org.id) & (User.email.ilike(current_user.email))).limit(1)
+    mem_stmt = select(User).where((User.organization_id == org.id) & (func.lower(User.email) == current_user.email.lower())).limit(1)
     res_mem = await db.execute(mem_stmt)
     member_user = res_mem.scalar_one_or_none()
 
@@ -1266,6 +1285,8 @@ async def accept_invite_direct(
         )
         db.add(member_user)
 
+    session_id = str(uuid.uuid4())
+    member_user.active_session_id = session_id
     invite.status = "accepted"
     await db.commit()
     await db.refresh(member_user)
@@ -1277,9 +1298,10 @@ async def accept_invite_direct(
             "role": member_user.role.value if hasattr(member_user.role, "value") else str(member_user.role),
             "org_id": str(org.id),
             "name": member_user.name,
+            "session_id": session_id,
         },
     )
-    refresh_token = create_refresh_token(subject=str(member_user.id))
+    refresh_token = create_refresh_token(subject=str(member_user.id), session_id=session_id)
 
     count_stmt = select(func.count(User.id)).where(
         (User.organization_id == org.id) & (User.status == RecordStatus.ACTIVE)
@@ -1299,16 +1321,16 @@ async def accept_invite_direct(
 # 6. Interactive Demo Sandbox Data Management
 # ==========================================
 
-@router.post("/{org_id}/reset-demo-data")
+@router.post("/{org_id}/reset-demo-data", dependencies=[Depends(organization_access(Permission.ORG_SETTINGS_MANAGE))])
 async def reset_demo_data(
     org_id: uuid.UUID,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Restore or seed pristine demo knowledge (Connectors, Policies, Claims, Conflicts) for this tenant."""
     from app.services.demo_seeder_service import DemoSeederService
 
-    org_stmt = select(Organization).where(Organization.id == org_id).limit(1)
+    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
