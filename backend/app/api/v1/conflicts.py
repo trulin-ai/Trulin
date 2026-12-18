@@ -1,10 +1,14 @@
 import uuid
-from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+from app.db.models.claim import Claim
+from app.db.models.claim_conflict import ClaimConflict
+from app.db.repositories.claim_repository import conflict_scope
+from fastapi import HTTPException, APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_permission
-from app.core.permissions import Permission
+from app.api.resource_access import active_member, governance_claim_ids, workspace_claim_ids
+from app.core.permissions import Permission, normalize_role_str
 from app.db.database import get_db
 from app.db.models.user import User
 from app.db.repositories.conflict_repository import ConflictRepository
@@ -25,10 +29,12 @@ async def list_pending_conflicts(
     organization_id: uuid.UUID | None = Query(None, description="Optional organization ID filter"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    visible_ids=Depends(workspace_claim_ids),
     db: AsyncSession = Depends(get_db),
 ):
     repo = ConflictRepository(db)
     conflicts = await repo.list_pending_review(
+        visible_ids=visible_ids,
         organization_id=organization_id,
         limit=limit,
         offset=offset,
@@ -40,11 +46,13 @@ async def list_pending_conflicts(
 async def list_conflict_issues(
     organization_id: uuid.UUID | None = Query(None, description="Optional organization ID filter"),
     limit: int = Query(100, ge=1, le=200),
+    visible_ids=Depends(workspace_claim_ids),
     db: AsyncSession = Depends(get_db),
 ):
     """List pending conflicts grouped into semantic Governance Issues."""
     service = ConflictService(db)
     issues = await service.get_clustered_conflict_issues(
+        visible_ids=visible_ids,
         organization_id=organization_id,
         limit=limit,
     )
@@ -55,30 +63,32 @@ async def list_conflict_issues(
 async def resolve_conflict_issue(
     issue_id: str,
     req: ResolveIssueRequest,
-    user_name: str = Query(default="Diana Vance", description="Name of acting user"),
-    user_role: str = Query(default="reviewer", description="Role of acting user"),
-    organization_id: uuid.UUID | None = Query(None, description="Optional organization ID filter"),
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.CONFLICTS_RESOLVE)),
+    visible_ids=Depends(governance_claim_ids(Permission.CONFLICTS_RESOLVE)),
+    actor: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Resolve an entire clustered Governance Issue in a single atomic action."""
-    service = ConflictService(db)
+    organization_id = actor.organization_id
+    service = ConflictService(db, visible_ids=visible_ids)
     activity_service = ActivityService(db)
-    result = await service.resolve_conflict_issue(
-        issue_id=issue_id,
-        reviewer_id=req.reviewer_id,
-        decision=req.decision,
-        chosen_side=req.chosen_side,
-        reason=req.reason,
-        organization_id=organization_id,
-    )
-    org_id = organization_id or uuid.UUID("11111111-1111-1111-1111-111111111111")
-    resolved_by_id = result.get("reviewer_id") or req.reviewer_id
+    try:
+        result = await service.resolve_conflict_issue(
+            issue_id=issue_id,
+            reviewer_id=actor.id,
+            decision=req.decision,
+            chosen_side=req.chosen_side,
+            reason=req.reason,
+            organization_id=organization_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, "Issue not found.") from exc
+    org_id = organization_id
+    resolved_by_id = result.get("reviewer_id") or actor.id
     await activity_service.log_activity(
         organization_id=org_id,
         user_id=resolved_by_id,
-        user_name=user_name,
-        user_role=user_role,
+        user_name=actor.name,
+        user_role=normalize_role_str(actor.role),
         action_type="CONFLICT_RESOLVED",
         target_type="conflict_issue",
         target_id=issue_id,
@@ -97,13 +107,13 @@ async def resolve_conflict_issue(
 
 @router.post("/re-evaluate")
 async def re_evaluate_conflicts(
-    organization_id: uuid.UUID | None = Query(None, description="Optional organization ID filter"),
-    user_role: str = Query(default="reviewer", description="Role of acting user"),
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.CONFLICTS_RESOLVE)),
+    visible_ids=Depends(governance_claim_ids(Permission.CONFLICTS_RESOLVE)),
+    actor: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Re-evaluate all pending conflicts against the current context-aware contradiction rules and purge false positives."""
-    service = ConflictService(db)
+    organization_id = actor.organization_id
+    service = ConflictService(db, visible_ids=visible_ids)
     result = await service.re_evaluate_all_pending(organization_id=organization_id)
     return {
         "status": "success",
@@ -115,28 +125,29 @@ async def re_evaluate_conflicts(
 
 @router.post("/auto-resolve")
 async def auto_resolve_conflicts_endpoint(
-    organization_id: uuid.UUID | None = Query(None, description="Optional organization ID filter"),
-    user_name: str = Query(default="Autonomous Precedence Engine", description="Name of acting agent"),
-    user_role: str = Query(default="system", description="Role of acting agent"),
     shadow_mode: bool = Query(default=False, description="Run in recommendation-only mode without database mutations"),
+    visible_ids=Depends(governance_claim_ids(Permission.CONFLICTS_RESOLVE)),
+    actor: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Autonomous enterprise conflict resolution: sweep pending conflicts, apply deterministic precedence rules, and resolve deterministic/low-blast-radius conflicts without human bottleneck."""
-    service = ConflictService(db)
+    organization_id = actor.organization_id
+    service = ConflictService(db, visible_ids=visible_ids)
     activity_service = ActivityService(db)
     result = await service.auto_resolve_conflicts(
         organization_id=organization_id,
+        reviewer_id=actor.id,
         shadow_mode=shadow_mode,
     )
     
-    org_id = organization_id or uuid.UUID("11111111-1111-1111-1111-111111111111")
+    org_id = organization_id
     if not shadow_mode and result.get("auto_resolved_count", 0) > 0:
-        acting_user_id = await service._ensure_valid_reviewer(organization_id=org_id)
+        acting_user_id = actor.id
         await activity_service.log_activity(
             organization_id=org_id,
             user_id=acting_user_id,
-            user_name=user_name,
-            user_role=user_role,
+            user_name=actor.name,
+            user_role=normalize_role_str(actor.role),
             action_type="AUTO_CONFLICTS_RESOLVED",
             target_type="conflict_batch",
             target_id=str(uuid.uuid4()),
@@ -160,30 +171,34 @@ async def auto_resolve_conflicts_endpoint(
 async def resolve_conflict(
     conflict_id: uuid.UUID,
     req: ConflictResolveRequest,
-    user_name: str = Query(default="Diana Vance", description="Name of acting user"),
-    user_role: str = Query(default="reviewer", description="Role of acting user"),
+    visible_ids=Depends(governance_claim_ids(Permission.CONFLICTS_RESOLVE)),
+    actor: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
-    service = ConflictService(db)
+    organization_id = actor.organization_id
+    service = ConflictService(db, visible_ids=visible_ids)
     activity_service = ActivityService(db)
+    pair = await db.scalar(select(ClaimConflict).where(
+        ClaimConflict.id == conflict_id, conflict_scope(visible_ids)
+    ))
+    if not pair or (req.chosen_claim_id and req.chosen_claim_id not in (pair.claim_a_id, pair.claim_b_id)):
+        raise HTTPException(404, "Conflict not found.")
     conflict = await service.resolve_conflict(
+        organization_id=organization_id,
         conflict_id=conflict_id,
-        reviewer_id=req.reviewer_id,
+        reviewer_id=actor.id,
         decision=req.decision,
         chosen_claim_id=req.chosen_claim_id,
         reason=req.reason,
     )
     # Log resolution activity
     if conflict:
-        # Determine organization_id from claim_a if available
-        org_id = uuid.UUID("11111111-1111-1111-1111-111111111111")
-        if conflict.claim_a and conflict.claim_a.organization_id:
-            org_id = conflict.claim_a.organization_id
+        org_id = organization_id
         await activity_service.log_activity(
             organization_id=org_id,
-            user_id=conflict.resolved_by or req.reviewer_id,
-            user_name=user_name,
-            user_role=user_role,
+            user_id=conflict.resolved_by or actor.id,
+            user_name=actor.name,
+            user_role=normalize_role_str(actor.role),
             action_type="CONFLICT_RESOLVED",
             target_type="conflict",
             target_id=str(conflict.id),
@@ -195,8 +210,24 @@ async def resolve_conflict(
                 "reason": req.reason,
             },
         )
+    # Refresh both nested claims before serialization. Async lazy loads cannot
+    # run inside Pydantic and a failed response must not commit the resolution.
+    await db.flush()
+    loaded = await db.scalar(
+        select(ClaimConflict)
+        .where(ClaimConflict.id == conflict_id, conflict_scope(visible_ids))
+        .options(*(
+            selectinload(side).selectinload(relation)
+            for side in (ClaimConflict.claim_a, ClaimConflict.claim_b)
+            for relation in (Claim.evidence, Claim.validity_records, Claim.trust_scores)
+        ))
+        .execution_options(populate_existing=True)
+    )
+    if loaded is None:
+        raise HTTPException(404, "Conflict not found.")
+    response = ConflictResponse.model_validate(loaded)
     await db.commit()
-    return ConflictResponse.model_validate(conflict)
+    return response
 
 
 

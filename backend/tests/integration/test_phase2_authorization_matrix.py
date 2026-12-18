@@ -12,6 +12,14 @@ from tests.eval.seed_corpus import ORG_A_ID, WS_RETAIL_ID, WS_SECURITY_ID, build
 def _make_auth_session(*, user_obj, claims):
     session = AsyncMock()
     session.add = MagicMock()
+    user_obj.role = "viewer"
+    session.scalar.return_value = {"workspaces": [{"id": WS_SECURITY_ID}]}
+    folder_id = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    session.scalars.return_value = [folder_id]
+    for claim in claims:
+        for evidence in claim.evidence:
+            if not getattr(evidence.document, "folder_id", None):
+                evidence.document.folder_id = folder_id
 
     user_res = MagicMock()
     user_res.scalar_one_or_none.return_value = user_obj

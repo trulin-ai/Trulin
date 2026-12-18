@@ -23,6 +23,7 @@ from app.db.models.claim import Claim
 from app.db.models.claim_conflict import ClaimConflict
 from app.db.models.human_review import HumanReview
 from app.db.models.organization import Organization
+from app.db.repositories.claim_repository import conflict_scope
 from app.db.repositories.conflict_repository import ConflictRepository
 from app.llm.base import BaseLLMProvider
 
@@ -34,9 +35,11 @@ class ConflictService:
         self,
         session: AsyncSession,
         llm_provider: BaseLLMProvider | None = None,
+        visible_ids=None,
     ):
         self.session = session
-        self.detector = ConflictDetector(session, llm_provider=llm_provider)
+        self.visible_ids = visible_ids
+        self.detector = ConflictDetector(session, llm_provider=llm_provider, visible_ids=visible_ids)
         self.conflict_repo = ConflictRepository(session)
 
     async def run_conflict_detection_for_version(
@@ -301,6 +304,8 @@ class ConflictService:
                 selectinload(ClaimConflict.claim_b),
             )
         )
+        if self.visible_ids is not None:
+            stmt = stmt.where(conflict_scope(self.visible_ids))
         res = await self.session.execute(stmt)
         conflicts = res.scalars().all()
 
@@ -395,9 +400,11 @@ class ConflictService:
         self,
         organization_id: uuid.UUID | None = None,
         limit: int = 100,
+        visible_ids=None,
     ) -> list[dict]:
         """Cluster individual pairwise conflicts into high-level Governance Issues."""
         conflicts = await self.conflict_repo.list_pending_review(
+            visible_ids=visible_ids,
             organization_id=organization_id,
             limit=limit,
         )
@@ -625,8 +632,10 @@ class ConflictService:
         organization_id: uuid.UUID | None = None,
     ) -> dict:
         """Resolve an entire clustered Governance Issue in a single atomic action."""
-        issues = await self.get_clustered_conflict_issues(organization_id=organization_id, limit=200)
+        issues = await self.get_clustered_conflict_issues(organization_id=organization_id, limit=200, visible_ids=self.visible_ids)
         target_issue = next((i for i in issues if i["issue_id"] == issue_id), None)
+        if not target_issue and self.visible_ids is not None:
+            raise LookupError("Issue not found")
         if not target_issue:
             # Idempotency check: if issue was already resolved, return cleanly without crashing
             stmt = select(HumanReview).where(HumanReview.reason.like(f"%({issue_id})%"))
@@ -779,6 +788,8 @@ class ConflictService:
         if organization_id:
             stmt = stmt.join(ClaimConflict.claim_a).where(Claim.organization_id == organization_id)
 
+        if self.visible_ids is not None:
+            stmt = stmt.where(conflict_scope(self.visible_ids))
         res = await self.session.execute(stmt)
         conflicts = res.scalars().all()
 

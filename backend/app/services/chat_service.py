@@ -175,7 +175,9 @@ class ChatService:
         recent_history: list[dict[str, str]] = []
         if session_obj and session_obj.messages:
             for m in session_obj.messages[-6:]:
-                if m.role in ("user", "assistant") and m.content:
+                # Prior answers may contain citations from a now-revoked workspace.
+                # Rewrite using user questions only and retrieve fresh authorized evidence.
+                if m.role == "user" and m.content:
                     recent_history.append({"role": m.role, "content": m.content})
 
         # 2. Store new user message in DB

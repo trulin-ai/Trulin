@@ -1,10 +1,10 @@
 """Exercise the forward revision in a disposable, transaction-local schema."""
-import os
 import runpy
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from .disposable_db import require_disposable_db
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.exc import IntegrityError
@@ -15,10 +15,7 @@ from app.db.database import engine
 @pytest.mark.asyncio
 @pytest.mark.parametrize("legacy", [False, True])
 async def test_folder_scope_revision(legacy):
-    if (os.getenv("APP_ENV"), os.getenv("LLM_PROVIDER"), engine.url.host) != (
-        "test", "mock", "postgres"
-    ) or engine.url.database not in {"trulin_test", "trulin_test_v31"}:
-        pytest.skip("Requires isolated Compose")
+    await require_disposable_db()
     revision = Path(__file__).parents[2] / "alembic/versions/a4c71f0b32de_folder_scope.py"
 
     def exercise(conn):

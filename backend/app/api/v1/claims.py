@@ -10,7 +10,7 @@ from app.db.database import get_db
 from app.db.enums import ClaimStatus
 from app.db.models.user import User
 from app.db.repositories.claim_repository import ClaimRepository, claim_folder_scope
-from app.api.resource_access import folder_scope
+from app.api.resource_access import folder_scope, require_isolated_document, workspace_claim_ids
 from app.services.folder_service import FolderService
 from app.db.repositories.document_repository import DocumentRepository
 from app.schemas.claim import ClaimResponse
@@ -55,7 +55,8 @@ async def extract_and_score_claims(
 
     extraction_service = ClaimExtractionService(db, llm_provider=llm_provider)
     trust_service = TrustService(db)
-    conflict_service = ConflictService(db, llm_provider=llm_provider)
+    visible_ids = await workspace_claim_ids(scope, db)
+    conflict_service = ConflictService(db, llm_provider=llm_provider, visible_ids=visible_ids)
     claim_repo = ClaimRepository(db)
 
     from app.db.models.document_version import DocumentVersion
@@ -75,6 +76,8 @@ async def extract_and_score_claims(
         DocumentVersion.id == document_version_id, Document.organization_id == scope[0], Document.folder_id.in_(allowed)
     )):
         raise HTTPException(404, "Document version not found.")
+
+    await require_isolated_document(db, (await db.get(DocumentVersion, document_version_id)).document_id, visible_ids)
 
     # 1. Extract claims (parallel across sections)
     try:

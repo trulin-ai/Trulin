@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.resource_access import folder_scope
 from app.api.deps import get_current_user
 from app.db.database import get_db
 from app.db.models.user import User
@@ -25,20 +26,20 @@ def _resolve_authorized_org(current_user: User, requested_org_id: Optional[uuid.
 @router.get("/graph")
 async def get_lineage_graph(
     organization_id: Optional[uuid.UUID] = Query(None, description="Optional org verification (must match authenticated user)"),
-    workspace_id: Optional[str] = Query(None, description="Optional workspace folder subtree filter"),
+    scope=Depends(folder_scope),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieves scoped multi-tiered DAG lineage graph across sources, documents, claims, conflicts, and decisions."""
     org_id = _resolve_authorized_org(current_user, organization_id)
     service = LineageService(db)
-    return await service.get_lineage_graph(org_id, workspace_id=workspace_id)
+    return await service.get_lineage_graph(org_id, workspace_id=scope[1])
 
 
 @router.get("/investigate")
 async def investigate_subgraph(
     organization_id: Optional[uuid.UUID] = Query(None, description="Optional org verification (must match authenticated user)"),
-    workspace_id: Optional[str] = Query(None, description="Optional workspace folder subtree filter"),
+    scope=Depends(folder_scope),
     mode: str = Query("risk", description="Investigation Lens: risk | evidence | impact | hierarchy | decision"),
     root_id: Optional[str] = Query(None, description="Optional root focus node ID"),
     max_depth: int = Query(2, ge=1, le=4, description="Maximum traversal depth hops"),
@@ -52,7 +53,7 @@ async def investigate_subgraph(
     service = LineageService(db)
     return await service.investigate_lineage_subgraph(
         organization_id=org_id,
-        workspace_id=workspace_id,
+        workspace_id=scope[1],
         mode=mode,
         root_id=root_id,
         max_depth=max_depth,
@@ -64,7 +65,7 @@ async def investigate_subgraph(
 @router.get("/blast-radius/{claim_id}")
 async def get_claim_blast_radius(
     claim_id: uuid.UUID,
-    workspace_id: Optional[str] = Query(None, description="Optional workspace folder subtree filter"),
+    scope=Depends(folder_scope),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -73,7 +74,7 @@ async def get_claim_blast_radius(
     result = await service.get_blast_radius(
         claim_id,
         organization_id=current_user.organization_id,
-        workspace_id=workspace_id,
+        workspace_id=scope[1],
     )
     if "error" in result:
         raise HTTPException(

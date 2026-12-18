@@ -16,6 +16,8 @@ from app.db.models.claim_trust_score import ClaimTrustScore
 from app.db.models.claim_validity import ClaimValidity
 from app.db.models.document_version import DocumentVersion
 from app.db.models.hitl_escalation import HitlEscalation
+from app.api.resource_access import active_member, governance_claim_ids, workspace_claim_ids
+from app.core.permissions import Permission
 from app.schemas.claim import ClaimResponse
 from app.services.claim_clustering_engine import ClaimClusteringEngine
 
@@ -68,6 +70,7 @@ async def list_review_queue(
     document_id: Optional[uuid.UUID] = Query(None, description="Optional document filter"),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    visible_ids=Depends(workspace_claim_ids),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -80,7 +83,7 @@ async def list_review_queue(
     ]
 
     stmt = (
-        select(Claim)
+        select(Claim).where(Claim.id.in_(visible_ids))
         .order_by(Claim.created_at.desc())
         .offset(offset)
         .limit(limit)
@@ -107,12 +110,13 @@ async def list_review_queue(
 @router.get("/summary", response_model=ClaimReviewSummaryResponse)
 async def get_review_summary(
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
+    visible_ids=Depends(workspace_claim_ids),
     db: AsyncSession = Depends(get_db),
 ):
     """Returns real-time counts and metrics for the human review queue."""
     counts_stmt = (
         select(Claim.status, func.count(Claim.id))
-        .where(Claim.organization_id == organization_id)
+        .where(Claim.organization_id == organization_id, Claim.id.in_(visible_ids))
         .group_by(Claim.status)
     )
     res = await db.execute(counts_stmt)
@@ -143,6 +147,7 @@ async def get_review_summary(
 async def list_claim_patterns(
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
     document_id: Optional[uuid.UUID] = Query(None, description="Optional document filter"),
+    visible_ids=Depends(workspace_claim_ids),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """
@@ -151,6 +156,7 @@ async def list_claim_patterns(
     """
     return await ClaimClusteringEngine.cluster_candidate_claims(
         db=db,
+        visible_ids=visible_ids,
         organization_id=organization_id,
         document_id=document_id,
     )
@@ -161,6 +167,7 @@ async def list_pattern_claims(
     pattern_id: str,
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
     document_id: Optional[uuid.UUID] = Query(None, description="Optional document filter"),
+    visible_ids=Depends(workspace_claim_ids),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """
@@ -168,6 +175,7 @@ async def list_pattern_claims(
     """
     return await ClaimClusteringEngine.get_pattern_claims(
         db=db,
+        visible_ids=visible_ids,
         pattern_id=pattern_id,
         organization_id=organization_id,
         document_id=document_id,
@@ -179,6 +187,8 @@ async def execute_pattern_batch_action(
     pattern_id: str,
     req: BatchPatternActionRequest,
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
+    actor=Depends(active_member),
+    visible_ids=Depends(governance_claim_ids(Permission.CLAIMS_EDIT)),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """
@@ -187,10 +197,11 @@ async def execute_pattern_batch_action(
     """
     return await ClaimClusteringEngine.apply_batch_pattern_action(
         db=db,
+        visible_ids=visible_ids,
         pattern_id=pattern_id,
         action=req.action,
         organization_id=organization_id,
-        reviewer_id=req.reviewer_id,
+        reviewer_id=actor.id,
         reviewer_notes=req.reviewer_notes,
         selected_claim_ids=req.selected_claim_ids,
     )
@@ -199,6 +210,8 @@ async def execute_pattern_batch_action(
 @router.post("/patterns/batch_revert")
 async def revert_batch_action(
     req: BatchRevertRequest,
+    actor=Depends(active_member),
+    visible_ids=Depends(governance_claim_ids(Permission.CLAIMS_EDIT)),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """
@@ -206,6 +219,7 @@ async def revert_batch_action(
     """
     return await ClaimClusteringEngine.revert_batch_transaction(
         db=db,
+        visible_ids=visible_ids,
         batch_id=req.batch_id,
     )
 
@@ -216,13 +230,15 @@ async def revert_batch_action(
 async def execute_claim_review_action(
     claim_id: uuid.UUID,
     req: ClaimReviewActionRequest,
+    actor=Depends(active_member),
+    visible_ids=Depends(governance_claim_ids(Permission.CLAIMS_EDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Executes an individual triage action (approve, reject, edit, escalate) on a queued candidate claim.
     """
     stmt = (
-        select(Claim)
+        select(Claim).where(Claim.id.in_(visible_ids))
         .where(Claim.id == claim_id)
         .options(
             selectinload(Claim.evidence),
@@ -287,8 +303,8 @@ async def execute_claim_review_action(
         escalation = HitlEscalation(
             organization_id=claim.organization_id,
             audit_id=str(claim.id),
-            actor_id=str(req.reviewer_id or "reviewer"),
-            actor_role="Senior Compliance Reviewer",
+            actor_id=str(actor.id or "reviewer"),
+            actor_role=actor.role.value,
             action_prompt=f"Review ambiguous claim: '{claim.claim_text}' (Subject: {claim.subject}, Predicate: {claim.predicate})",
             reasons=[req.escalation_reason or "Ambiguous claim subject, value, or predicate requires policy author escalation."],
             category="Claim Triage Escalation",

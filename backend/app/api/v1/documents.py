@@ -17,7 +17,8 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.security import decode_token
-from app.api.resource_access import folder_scope
+from app.db.repositories.claim_repository import conflict_scope
+from app.api.resource_access import active_member, folder_scope, require_isolated_document, workspace_claim_ids
 from app.db.database import get_db
 from app.db.enums import ClaimStatus, ConflictStatus, IngestionJobStatus, RecordStatus, SourceFamily, SourceIntent
 from app.db.models.claim import Claim
@@ -99,11 +100,12 @@ async def _find_idempotent_job(
         )
         .order_by(IngestionJob.created_at.desc())
     )
-    if workspace_id is not None:
-        stmt = stmt.join(Document, IngestionJob.document_id == Document.id).where(
-            IngestionJob.workspace_id == workspace_id, Document.folder_id == workspace_id,
-            Document.organization_id == organization_id,
-        )
+    if workspace_id is None:
+        return None
+    stmt = stmt.join(Document, IngestionJob.document_id == Document.id).where(
+        IngestionJob.workspace_id == workspace_id, Document.folder_id == workspace_id,
+        Document.organization_id == organization_id,
+    )
     res = await db.execute(stmt.limit(1))
     return res.scalar_one_or_none()
 
@@ -149,7 +151,7 @@ async def _enqueue_ingestion_job(
     if existing_job is not None:
         doc = await db.get(Document, existing_job.document_id)
         ver = await db.get(DocumentVersion, existing_job.document_version_id) if existing_job.document_version_id else None
-        if doc is not None:
+        if doc is not None and ver is not None and ver.document_id == doc.id:
             return existing_job, doc, ver, resolved_folder_id, True
 
     resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
@@ -166,9 +168,11 @@ async def _enqueue_ingestion_job(
     )
     ingestion_service = DocumentIngestionService(db)
     document, version, _ = await ingestion_service.ingest_document(doc_in)
+    await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
     document.status = RecordStatus.PROCESSING
     document.content_hash = content_hash
-    _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
+    if batch_id is None:
+        _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
 
     job = IngestionJob(
         id=uuid.uuid4(),
@@ -193,6 +197,9 @@ async def _enqueue_ingestion_job(
         checkpoint_data={},
     )
     db.add(job)
+    if batch_id is not None:
+        await db.flush()
+        return job, document, version, resolved_folder_id, False
     await db.commit()
     await db.refresh(job)
     await db.refresh(document)
@@ -200,6 +207,15 @@ async def _enqueue_ingestion_job(
     from app.workers.ingestion_worker import global_ingestion_worker
     global_ingestion_worker.notify()
     return job, document, version, resolved_folder_id, False
+
+
+async def _finish_batch(db, pending_files):
+    # Keep the membership lock until every item passes scope and dedup checks.
+    await db.flush()
+    for document_id, upload, filename in pending_files:
+        await upload.seek(0)
+        _persist_uploaded_file_bytes(document_id, filename, await upload.read())
+    await db.commit()
 
 
 def _serialize_ingestion_job(job: IngestionJob) -> dict:
@@ -225,7 +241,7 @@ def _serialize_ingestion_job(job: IngestionJob) -> dict:
 
 
 async def _get_claims_counts_for_documents(
-    db: AsyncSession, doc_ids: list[uuid.UUID]
+    db: AsyncSession, doc_ids: list[uuid.UUID], visible_ids
 ) -> dict[uuid.UUID, int]:
     """Efficiently counts extracted claims grouped by document ID."""
     if not doc_ids:
@@ -233,7 +249,7 @@ async def _get_claims_counts_for_documents(
     stmt = (
         select(DocumentVersion.document_id, func.count(Claim.id))
         .join(Claim, Claim.document_version_id == DocumentVersion.id)
-        .where(DocumentVersion.document_id.in_(doc_ids))
+        .where(DocumentVersion.document_id.in_(doc_ids), Claim.id.in_(visible_ids))
         .group_by(DocumentVersion.document_id)
     )
     result = await db.execute(stmt)
@@ -745,6 +761,7 @@ async def create_document(
 
     try:
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
+        await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
         await db.commit()
     except DocumentValidationError as err:
         raise HTTPException(
@@ -892,6 +909,7 @@ async def upload_document_file(
     ingestion_service = DocumentIngestionService(db)
     try:
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
+        await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
         await db.commit()
     except DocumentValidationError as err:
         raise HTTPException(
@@ -1048,6 +1066,7 @@ async def upload_and_extract_document(
     ingestion_service = DocumentIngestionService(db)
     try:
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
+        await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
         await db.commit()
     except DocumentValidationError as err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err))
@@ -1061,7 +1080,7 @@ async def upload_and_extract_document(
     
     llm_instance = get_llm_provider(target_prov)
     trust_service = TrustService(db)
-    conflict_service = ConflictService(db, llm_provider=llm_instance)
+    conflict_service = ConflictService(db, llm_provider=llm_instance, visible_ids=await workspace_claim_ids(scope, db))
     claim_repo = ClaimRepository(db)
 
     # -------------------------------------------------------------
@@ -1253,6 +1272,7 @@ async def upload_folder_batch(
         except Exception:
             paths = []
 
+    pending_files = []
     if settings.enable_async_ingestion and not sync:
         batch_id = uuid.uuid4()
         job_ids = []
@@ -1280,6 +1300,8 @@ async def upload_folder_batch(
                 batch_id=batch_id,
                 created_by_user_id=current_user.id if current_user else None,
             )
+            if not deduplicated:
+                pending_files.append((document.id, file, filename))
             job_ids.append(str(job.id))
             results.append({
                 "document_id": str(document.id),
@@ -1292,6 +1314,10 @@ async def upload_folder_batch(
                 "deduplicated": deduplicated,
             })
 
+        await _finish_batch(db, pending_files)
+        if pending_files:
+            from app.workers.ingestion_worker import global_ingestion_worker
+            global_ingestion_worker.notify()
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content={
@@ -1339,8 +1365,8 @@ async def upload_folder_batch(
 
         ingestion_service = DocumentIngestionService(db)
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
-        await db.commit()
-        _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
+        await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
+        pending_files.append((document.id, file, filename))
 
         folder_res = await db.execute(select(Folder).where(Folder.id == resolved_folder_id))
         f_obj = folder_res.scalar_one_or_none()
@@ -1355,6 +1381,7 @@ async def upload_folder_batch(
             "size": len(raw_bytes),
         })
 
+    await _finish_batch(db, pending_files)
     return {
         "success": True,
         "total_files": len(files),
@@ -1482,6 +1509,7 @@ async def get_batch_ingestion_status(
 async def get_document(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
@@ -1490,7 +1518,7 @@ async def get_document(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Document not found",
         )
-    claims_counts = await _get_claims_counts_for_documents(db, [document.id])
+    claims_counts = await _get_claims_counts_for_documents(db, [document.id], visible_ids)
     resp = DocumentResponse.model_validate(document)
     resp.claims_count = claims_counts.get(document.id, 0)
     return resp
@@ -1514,12 +1542,14 @@ async def get_document_structured(
 
     if version is not None:
         loaded = default_canonical_store.load(str(document_id), version=version)
-        if not loaded:
+        if not loaded or str(loaded.document_id) != str(document_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Canonical version {version} not found")
         return loaded.model_dump()
 
     cached = default_canonical_store.load(str(document_id))
     if cached is not None:
+        if str(cached.document_id) != str(document_id):
+            raise HTTPException(404, "Document not found.")
         return cached.model_dump()
 
     # On-demand generation from stored original binary or Markdown content_uri fallback
@@ -1582,6 +1612,8 @@ async def save_document_structured(
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid CanonicalDocument payload: {exc}")
 
+    if canon.document_id and str(canon.document_id) != str(document_id):
+        raise HTTPException(403, "Document scope mismatch.")
     existing_versions = default_canonical_store.list_versions(str(document_id))
     next_version = (max(existing_versions) + 1) if existing_versions else 1
     default_canonical_store.save(canon, str(document_id), version=next_version)
@@ -1807,6 +1839,7 @@ def _extract_document_lines_summary(document, claims, conflicts) -> list[dict]:
 async def get_document_extracted_lines(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     """Returns top extracted critical data lines and governance sentences with confidence and categories."""
     repo = DocumentRepository(db)
@@ -1820,7 +1853,7 @@ async def get_document_extracted_lines(
     if document.versions:
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
         res_claims = await db.execute(
-            select(Claim)
+            select(Claim).where(Claim.id.in_(visible_ids))
             .options(selectinload(Claim.trust_scores), selectinload(Claim.evidence), selectinload(Claim.validity_records))
             .where(Claim.document_version_id == latest_ver.id)
         )
@@ -1828,7 +1861,7 @@ async def get_document_extracted_lines(
         claim_ids = [c.id for c in claims]
         if claim_ids:
             res_cf = await db.execute(
-                select(ClaimConflict)
+                select(ClaimConflict).where(conflict_scope(visible_ids))
                 .options(selectinload(ClaimConflict.claim_a), selectinload(ClaimConflict.claim_b))
                 .where((ClaimConflict.claim_a_id.in_(claim_ids)) | (ClaimConflict.claim_b_id.in_(claim_ids)))
             )
@@ -1851,6 +1884,7 @@ async def get_document_extracted_lines(
 async def get_document_extracted_pdf(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     """Generates and streams an executive-grade Extracted Insights PDF with extracted important data lines, claims, and policy rules."""
     repo = DocumentRepository(db)
@@ -1863,7 +1897,7 @@ async def get_document_extracted_pdf(
     if document.versions:
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
         res_claims = await db.execute(
-            select(Claim)
+            select(Claim).where(Claim.id.in_(visible_ids))
             .options(selectinload(Claim.trust_scores), selectinload(Claim.evidence), selectinload(Claim.validity_records))
             .where(Claim.document_version_id == latest_ver.id)
         )
@@ -1871,7 +1905,7 @@ async def get_document_extracted_pdf(
         claim_ids = [c.id for c in claims]
         if claim_ids:
             res_cf = await db.execute(
-                select(ClaimConflict)
+                select(ClaimConflict).where(conflict_scope(visible_ids))
                 .options(selectinload(ClaimConflict.claim_a), selectinload(ClaimConflict.claim_b))
                 .where((ClaimConflict.claim_a_id.in_(claim_ids)) | (ClaimConflict.claim_b_id.in_(claim_ids)))
             )
@@ -1953,6 +1987,7 @@ async def get_document_extracted_pdf(
 async def get_document_artifacts(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     """
     Returns full deep-dive artifacts for a specific document:
@@ -1975,7 +2010,7 @@ async def get_document_artifacts(
     source_info = None
     if document.source_id:
         src = await db.get(DataSource, document.source_id)
-        if src:
+        if src and src.organization_id == document.organization_id:
             source_info = {
                 "id": str(src.id),
                 "name": src.name,
@@ -1993,7 +2028,7 @@ async def get_document_artifacts(
 
     if version_ids:
         claims_stmt = (
-            select(Claim)
+            select(Claim).where(Claim.id.in_(visible_ids))
             .where(Claim.document_version_id.in_(version_ids))
             .options(
                 selectinload(Claim.evidence),
@@ -2008,7 +2043,7 @@ async def get_document_artifacts(
         # Get all conflicts involving any of this document's claims
         if claim_ids:
             conflicts_stmt = (
-                select(ClaimConflict)
+                select(ClaimConflict).where(conflict_scope(visible_ids))
                 .where(
                     or_(
                         ClaimConflict.claim_a_id.in_(claim_ids),
@@ -2162,6 +2197,7 @@ async def list_documents(
     include_archived: bool = Query(False, description="Whether to include decommissioned/archived documents"),
     scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     repo = DocumentRepository(db)
     eff_source_id = source_id if isinstance(source_id, uuid.UUID) else None
@@ -2178,7 +2214,7 @@ async def list_documents(
         if include_archived or (d.status.value if hasattr(d.status, "value") else str(d.status)).lower() not in ("deleted", "inactive", "archived")
     ]
     doc_ids = [d.id for d in valid_docs]
-    claims_counts = await _get_claims_counts_for_documents(db, doc_ids)
+    claims_counts = await _get_claims_counts_for_documents(db, doc_ids, visible_ids)
     results = []
     for d in valid_docs:
         model_obj = DocumentResponse.model_validate(d)
@@ -2191,6 +2227,7 @@ async def list_documents(
 async def get_document_blast_radius(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     """
     Calculate the blast radius of deleting or decommissioning a policy document:
@@ -2209,14 +2246,14 @@ async def get_document_blast_radius(
     version_ids = [v.id for v in (document.versions or [])]
     claims = []
     if version_ids:
-        res_claims = await db.execute(select(Claim).where(Claim.document_version_id.in_(version_ids)))
+        res_claims = await db.execute(select(Claim).where(Claim.id.in_(visible_ids)).where(Claim.document_version_id.in_(version_ids)))
         claims = res_claims.scalars().all()
 
     claim_ids = [c.id for c in claims]
     conflicts = []
     if claim_ids:
         res_cfl = await db.execute(
-            select(ClaimConflict).where(
+            select(ClaimConflict).where(conflict_scope(visible_ids)).where(
                 or_(ClaimConflict.claim_a_id.in_(claim_ids), ClaimConflict.claim_b_id.in_(claim_ids))
             )
         )
@@ -2236,10 +2273,9 @@ async def get_document_blast_radius(
 async def delete_or_decommission_document(
     document_id: uuid.UUID,
     mode: str = Query("archive", description="'archive' (soft decommission) or 'permanent' (hard purge)"),
-    user_name: str = Query("Sarah Chen", description="Name of acting CEO / Administrator"),
-    user_role: str = Query("admin", description="Role of acting user"),
-    user_id: uuid.UUID | None = Query(None),
+    actor: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     """
     CEO / Executive action to delete or decommission a policy document:
@@ -2248,6 +2284,10 @@ async def delete_or_decommission_document(
     """
     from app.db.models.document import Document
 
+    from app.core.permissions import normalize_role_str
+
+    user_id, user_name, user_role = actor.id, actor.name, normalize_role_str(actor.role)
+    await require_isolated_document(db, document_id, visible_ids)
     mode_clean = (mode or "archive").lower().strip()
     if mode_clean not in ("archive", "permanent"):
         raise HTTPException(
@@ -2363,6 +2403,7 @@ async def delete_or_decommission_document(
 async def reprocess_document_claims(
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    visible_ids=Depends(workspace_claim_ids),
 ):
     """Re-extracts atomic claims, runs 10-gate validation, and recalculates trust and conflict scores via 11-Layer Unified Extraction Pipeline."""
     from app.db.repositories.document_repository import DocumentRepository
@@ -2381,7 +2422,8 @@ async def reprocess_document_claims(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Current version for document {document_id} not found.")
 
     extraction_service = ClaimExtractionService(db)
-    conflict_service = ConflictService(db)
+    await require_isolated_document(db, document_id, visible_ids)
+    conflict_service = ConflictService(db, visible_ids=visible_ids)
     trust_service = TrustService(db)
     claim_repo = ClaimRepository(db)
 

@@ -13,7 +13,7 @@ from app.db.models.claim_validity import ClaimValidity
 from app.db.repositories.base import BaseRepository
 
 
-def claim_folder_scope(organization_id, folder_ids):
+def claim_folder_scope(organization_id, folder_ids, *, current_only=False):
     """Scope both the primary version and every linked evidence document."""
     from app.db.models.document import Document
     from app.db.models.document_version import DocumentVersion
@@ -21,11 +21,30 @@ def claim_folder_scope(organization_id, folder_ids):
     documents = select(Document.id).where(
         Document.organization_id == organization_id, Document.folder_id.in_(folder_ids)
     )
+    if current_only:
+        from app.db.enums import RecordStatus
+        documents = documents.where(Document.status == RecordStatus.ACTIVE)
     versions = select(DocumentVersion.id).where(DocumentVersion.document_id.in_(documents))
+    if current_only:
+        versions = versions.where(DocumentVersion.is_current.is_(True))
     return (
         (Claim.organization_id == organization_id)
         & Claim.document_version_id.in_(versions)
         & ~Claim.evidence.any(~ClaimEvidence.document_id.in_(documents))
+    )
+
+
+def scoped_claim_ids(organization_id, folder_ids):
+    return select(Claim.id).where(claim_folder_scope(organization_id, folder_ids)).correlate(None)
+
+
+def conflict_scope(ids):
+    from app.db.models.claim_conflict import ClaimConflict
+
+    return (
+        ClaimConflict.claim_a_id.in_(ids)
+        & ClaimConflict.claim_b_id.in_(ids)
+        & (ClaimConflict.resolved_claim_id.is_(None) | ClaimConflict.resolved_claim_id.in_(ids))
     )
 
 

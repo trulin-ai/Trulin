@@ -55,3 +55,11 @@ The runtime results in PHASE_3B1.md supersede the earlier Docker and write-acces
 An active organization membership identifies the caller. Unique governance workspace IDs without member_ids retain tenant-wide visibility. An explicit list grants visibility only to the listed membership UUIDs. Empty or malformed lists grant none. Settings administration does not confer access to restricted workspaces. A selected workspace and source permissions govern folder and document operations. A NULL workspace quarantines a legacy tree until separately approved reconciliation. See PHASE_3B1.md for the recovery contract.
 
 Focused verification covered PostgreSQL, ASGI, and Chrome with a mocked identity provider. TR-018 and TR-019 remain open. No production deployment or Phase 3B.2 work was authorized.
+
+## Phase 3B.2 checkpoint (2026-12-18)
+
+See PHASE_3B2.md for verified document, claim, evidence, review, lineage and context paths. Reuse folder_scope, workspace_claim_ids, claim_folder_scope and conflict_scope. Require every evidence document and both conflict endpoints. Missing direct context scope abstains. Prior assistant text is excluded from rewrite. No schema changes. TR-014, TR-015, TR-018 and TR-019 remain open.
+
+## Phase 3B.2 corrective checkpoint (2026-12-18)
+
+Supersedes the earlier no-schema-change note. Forward head b32c921473ef adds the already-defined compliance_officer PostgreSQL enum label. Downgrade preserves that label. workspace_membership retains active membership and write locking. folder_scope retains source permissions. governance_claim_ids applies CLAIMS_EDIT or CONFLICTS_RESOLVE with evidence-aware scope. Required database tests now use explicit disposable targets and actual identity verification. See PHASE_3B2.md for exact commands, verification, deferred boundaries and the 33-file manifest. Workspace-write with automatic escalation review. Commit on hold.

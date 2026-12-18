@@ -366,7 +366,7 @@ class ContextRetrievalEngine:
         )
         if allowed_folders is not None:
             from app.db.repositories.claim_repository import claim_folder_scope
-            stmt = stmt.where(Claim.evidence.any(), claim_folder_scope(request_in.organization_id, allowed_folders))
+            stmt = stmt.where(Claim.evidence.any(), claim_folder_scope(request_in.organization_id, allowed_folders, current_only=True))
         if getattr(request_in, "canonical_only", True):
             stmt = stmt.where(Claim.claim_type.in_(["rule", "policy_rule", "policy", "security", "compliance", "operational", "technical"]))
             stmt = stmt.where(Claim.claim_type != "derived_summary")
@@ -992,6 +992,14 @@ class ContextRetrievalEngine:
                 ]),
             )
         )
+        if allowed_folders is not None:
+            from app.db.repositories.claim_repository import conflict_scope
+
+            ids = select(Claim.id).where(
+                Claim.evidence.any(),
+                claim_folder_scope(request_in.organization_id, allowed_folders, current_only=True),
+            ).correlate(None)
+            conflict_stmt = conflict_stmt.where(conflict_scope(ids))
         conf_res = await self.session.execute(conflict_stmt)
         all_active_conflicts = conf_res.scalars().all()
 

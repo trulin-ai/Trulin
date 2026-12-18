@@ -1235,6 +1235,8 @@ class FolderService:
         extraction_passed = 0
         extraction_failed = 0
 
+        from app.db.repositories.claim_repository import conflict_scope, scoped_claim_ids
+        visible_ids = scoped_claim_ids(organization_id, self.folder_ids(organization_id))
         # 2. Claim metrics in scope
         human_certified = 0
         auto_verified = 0
@@ -1246,7 +1248,7 @@ class FolderService:
         if doc_ids:
             # Query claims belonging to current versions of documents in scope
             claims_res = await self.db.execute(
-                select(Claim.id, Claim.status)
+                select(Claim.id, Claim.status).where(Claim.id.in_(visible_ids))
                 .join(DocumentVersion, Claim.document_version_id == DocumentVersion.id)
                 .where(
                     DocumentVersion.document_id.in_(doc_ids),
@@ -1289,6 +1291,7 @@ class FolderService:
             if claim_ids:
                 cf_res = await self.db.execute(
                     select(func.count(ClaimConflict.id)).where(
+                        conflict_scope(visible_ids),
                         or_(
                             ClaimConflict.claim_a_id.in_(claim_ids),
                             ClaimConflict.claim_b_id.in_(claim_ids),

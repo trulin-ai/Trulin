@@ -4,7 +4,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.resource_access import active_member, folder_scope
+from app.api.resource_access import active_member, folder_scope, workspace_claim_ids
 from app.db.database import get_db
 from app.db.models.folder import Folder
 from app.db.models.user import User
@@ -146,7 +146,7 @@ async def list_folder_documents(
 
     from app.api.v1.documents import _get_claims_counts_for_documents
     doc_ids = [d.id for d in docs]
-    claims_counts = await _get_claims_counts_for_documents(db, doc_ids)
+    claims_counts = await _get_claims_counts_for_documents(db, doc_ids, await workspace_claim_ids(scope, db))
     items = []
     for d in docs:
         resp = DocumentResponse.model_validate(d)

@@ -1,20 +1,16 @@
-import os
 
 import pytest
+from .disposable_db import require_disposable_db
 from httpx import ASGITransport, AsyncClient
 
 from app.core.security import create_access_token
-from app.db.database import engine
 from app.main import app
 from .test_auth_tenant_isolation_runtime import _seed_two_tenants, _delete_two_tenants
 
 
 @pytest.mark.asyncio
 async def test_active_admin_resource_workflows():
-    if (os.getenv("APP_ENV"), os.getenv("LLM_PROVIDER"), engine.url.host) != (
-        "test", "mock", "postgres"
-    ) or engine.url.database not in {"trulin_test", "trulin_test_v31"}:
-        pytest.skip("Requires isolated Compose")
+    await require_disposable_db()
     ids = await _seed_two_tenants()
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -68,10 +64,7 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
     from app.db.models.data_source import DataSource
     from app.db.enums import RecordStatus
 
-    if (os.getenv("APP_ENV"), os.getenv("LLM_PROVIDER"), engine.url.host) != (
-        "test", "mock", "postgres"
-    ) or engine.url.database not in {"trulin_test", "trulin_test_v31"}:
-        pytest.skip("Requires isolated Compose")
+    await require_disposable_db()
     monkeypatch.delenv("TRULIN_FOLDER_RECONCILIATION", raising=False)
     ids = await _seed_two_tenants()
     org, other, admin, _, _, sid = ids[:6]
@@ -96,7 +89,7 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
             db.add(child)
             await db.flush()
             docs = [Document(organization_id=org, title=f.name, source_id=source.id,
-                             folder_id=f.id, external_id=str(f.id)) for f in (root, hidden, child)]
+                             folder_id=f.id, external_id="file://private.txt" if f is hidden else str(f.id)) for f in (root, hidden, child)]
             db.add_all(docs)
             await db.flush()
             await db.execute(text("INSERT INTO document_versions(document_id,version_number) VALUES (:doc,1)"),
@@ -141,7 +134,8 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
                 assert (await c.post(f"/v1/documents/{docs[0].id}/move",
                     json={"destination_folder_id": str(f.id)})).status_code == 404
             for d in docs[1:]:
-                for suffix in ("", "/structured", "/artifacts", "/ingestion-status"):
+                for suffix in ("", "/structured", "/structured?version=1", "/file", "/export", "/extracted-pdf",
+                               "/extracted-lines", "/artifacts", "/blast-radius", "/ingestion-status"):
                     assert (await c.get(f"/v1/documents/{d.id}" + suffix)).status_code == 404
                 assert (await c.post(f"/v1/documents/{d.id}/move",
                     json={"destination_folder_id": str(root.id)})).status_code == 404
@@ -163,6 +157,117 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
                     assert (await db.get(Folder, f.id)).name == f.name
                 for d in docs:
                     assert (await db.get(Document, d.id)).folder_id == d.folder_id
+            # Two versions of an allowed document, one mixed assertion and a private peer.
+            async with AsyncSessionLocal() as db:
+                from app.db.models.document_version import DocumentVersion
+                from app.db.models.claim import Claim
+                from app.db.models.claim_evidence import ClaimEvidence
+                from app.db.models.claim_conflict import ClaimConflict
+                versions = [DocumentVersion(document_id=docs[n].id, version_number=v, is_current=v == 2)
+                            for n, v in [(0, 1), (0, 2), (1, 2)]]
+                db.add_all(versions)
+                await db.flush()
+                public, mixed, secret = assertions = [
+                    Claim(organization_id=org, document_version_id=versions[n].id,
+                          claim_text=marker + " retention policy requires deletion after 30 days",
+                          claim_type="rule", status="active")
+                    for n, marker in [(1, "Public32"), (0, "Mixed32"), (2, "Private32")]]
+                db.add_all(assertions)
+                await db.flush()
+                for claim, n in [(public, 0), (mixed, 0), (mixed, 1), (secret, 1)]:
+                    db.add(ClaimEvidence(claim_id=claim.id, document_id=docs[n].id,
+                                         evidence_type="text", text_span=claim.claim_text))
+                db.add(ClaimConflict(claim_a_id=public.id, claim_b_id=secret.id,
+                    conflict_type="contradiction", severity="high", confidence=0.95,
+                    resolution_status="human_review_required"))
+                await db.commit()
+            base = f"/v1/documents/{docs[0].id}"
+            for claim in (mixed, secret):
+                assert (await c.get(f"/v1/claims/{claim.id}")).status_code == 404
+            assert "Public32" in (await c.get(f"/v1/claims/{public.id}")).text
+            for action in ("delete", "reprocess"):
+                url = f"/v1/documents/{docs[1].id}"
+                denied = await c.delete(url) if action == "delete" else await c.post(url + "/reprocess")
+                assert denied.status_code == 404
+            assert (await c.post(f"/v1/claims/extract/{versions[2].id}")).status_code == 404
+            assert (await c.get(base)).json()["claims_count"] == 1
+            assert (await c.get(base + "/file")).content.startswith(b"%PDF")
+            assert (await c.put(f"/v1/documents/{docs[1].id}/structured", json={})).status_code == 404
+            folder_docs = await c.get(f"/v1/folders/{root.id}/documents")
+            assert folder_docs.status_code == 200 and folder_docs.json()["items"][0]["claims_count"] == 1
+            summary = await c.get(f"/v1/claims/lifecycle-summary?organization_id={org}")
+            assert summary.status_code == 200 and summary.json()["total_claims"] == 1
+            for url in (base + "/extracted-lines", base + "/artifacts", base + "/blast-radius",
+                        "/v1/conflicts/pending", "/v1/conflicts/issues", f"/v1/claims?organization_id={org}",
+                        f"/v1/review/queue?organization_id={org}", f"/v1/review/summary?organization_id={org}",
+                        f"/v1/review/patterns?organization_id={org}", f"/v1/sources/{source.id}/artifacts",
+                        "/v1/lineage/graph", f"/v1/lineage/blast-radius/{public.id}"):
+                response = await c.get(url)
+                assert response.status_code == 200, url
+                assert all(x not in response.text for x in ("Mixed32", "Private32", str(secret.id))), url
+            async with AsyncSessionLocal() as db:
+                assert (await db.get(Claim, secret.id)).claim_text == secret.claim_text
+                assert await db.get(DocumentVersion, versions[2].id)
+            assert (await c.post(f"/v1/review/{secret.id}/action", json={"action": "reject"})).status_code == 404
+            assert (await c.delete(f"/v1/sources/{source.id}")).status_code == 404
+            assert (await c.delete(base + "?mode=permanent&user_role=admin")).status_code == 409
+            assert (await c.get(f"/v1/lineage/blast-radius/{mixed.id}")).status_code == 404
+            assert (await c.get(base)).json()["claims_count"] == 1
+            from app.db.models.chat import ChatMessage
+            from app.llm.mock_provider import MockLLMProvider
+            from unittest.mock import AsyncMock, MagicMock
+            from app.core.config import settings
+
+            chat = await c.post("/v1/chat/sessions", json={"organization_id": str(org), "workspace_id": "shared"})
+            chat_id = chat.json()["id"]
+            async with AsyncSessionLocal() as db:
+                db.add_all([ChatMessage(session_id=chat_id, role="user", content="Public32 retention policy"),
+                            ChatMessage(session_id=chat_id, role="assistant", content="Private32 stale answer")])
+                await db.commit()
+            provider = MockLLMProvider()
+            from app.retrieval.engine import _EMBEDDING_CACHE
+            monkeypatch.setitem(_EMBEDDING_CACHE, secret.claim_text, [1.0] * 384)
+            provider.get_embeddings = AsyncMock(wraps=provider.get_embeddings)
+            provider.client = MagicMock()
+            provider.model = "synthetic"
+            completion = AsyncMock()
+            completion.return_value.choices = [MagicMock()]
+            completion.return_value.choices[0].message.content = "What is the Public32 retention policy?"
+            provider.client.chat.completions.create = completion
+            monkeypatch.setattr("app.services.chat_service.get_llm_provider", lambda: provider)
+            monkeypatch.setattr(settings, "enable_query_rewrite", True)
+            answer = await c.post(f"/v1/chat/sessions/{chat_id}/messages", json={
+                "organization_id": str(org), "content": "What about that retention policy?"})
+            assert answer.status_code == 200
+            prompts = str(completion.await_args_list)
+            embeddings = str(provider.get_embeddings.await_args_list)
+            assert "Public32" in embeddings and "Private32" not in embeddings and "Mixed32" not in embeddings
+            assert "Public32" in prompts
+            assert all(x not in prompts + answer.text for x in ("Private32", "Mixed32", str(secret.id)))
+            payload = {"organization_id": str(org), "agent_id": str(uuid4()), "query": "retention policy",
+                       "require_user_scope": False, "authorized_workspace_ids": ["private", "shared"]}
+            assert (await c.post("/v1/context/query", json=dict(payload, workspace_id="private"))).status_code == 403
+            saved = c.headers.pop("X-Workspace-Id")
+            unscoped = await c.post("/v1/context/query", json=payload)
+            assert unscoped.status_code == 200 and unscoped.json()["relevance_metadata"]["retrieved_candidates"] == 0
+            assert not unscoped.json()["conflicts"]
+            c.headers["X-Workspace-Id"] = saved
+            from app.api.v1 import documents as document_routes
+            writes = []
+            monkeypatch.setattr(document_routes, "_persist_uploaded_file_bytes", lambda *args: writes.append(args))
+            batch_data = {"organization_id": str(org), "source_id": str(source.id),
+                          "folder_id": str(root.id), "sync": "true", "use_mock": "true"}
+            files = [("files", (name, b"Synthetic batch retention policy with enough words.", "text/plain"))
+                     for name in ("first.txt", "private.txt")]
+            batch = await c.post("/v1/documents/upload-folder", data=batch_data, files=files)
+            assert batch.status_code == 409 and not writes
+            async with AsyncSessionLocal() as db:
+                assert not await db.scalar(select(Document.id).where(
+                    Document.organization_id == org, Document.external_id == "file://first.txt"))
+                assert (await db.get(Document, docs[1].id)).folder_id == hidden.id
+                assert (await db.get(Claim, secret.id)).status == secret.status
+            positive = await c.post("/v1/documents/upload-folder", data=batch_data, files=files[:1])
+            assert positive.status_code == 202 and len(writes) == 1
             recover = f"/v1/folders/{legacy.id}/reconcile"
             assert (await c.post(recover)).status_code == 403
             approval = dict(organization_id=str(org), operator_id=str(admin), root_id=str(legacy.id),
@@ -200,10 +305,7 @@ async def test_concurrent_moves_and_read_only_membership():
     from app.db.models.folder import Folder
     from app.db.models.organization import Organization
 
-    if (os.getenv("APP_ENV"), os.getenv("LLM_PROVIDER"), engine.url.host) != (
-        "test", "mock", "postgres"
-    ) or engine.url.database not in {"trulin_test", "trulin_test_v31"}:
-        pytest.skip("Requires isolated Compose")
+    await require_disposable_db()
     ids = await _seed_two_tenants()
     org, admin, key = ids[0], ids[2], ids[7]
     try:

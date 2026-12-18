@@ -98,3 +98,11 @@ TR-014 and TR-015 remain open for authentication policy coverage. TR-018 and TR-
 The checkpoint branch is develop/security-hardening. The committed Compose configuration takes local test credentials from TRULIN_TEST_POSTGRES_PASSWORD, TRULIN_TEST_JWT_SECRET_KEY, TRULIN_TEST_SECRET_KEY and TRULIN_TEST_MCP_PERMIT_KEYS (JSON with the test key ID). The verified local Compose file remains on disk with its original values. Generated frontend/.phase3b1r-build/ stays outside the checkpoint.
 
 **Phase 3B.2 status is NOT_STARTED.** Tomorrow's first task is Phase 3B.2 - Documents, Claims and Evidence Isolation. Additional spending was INR 0. The remaining budget is INR 3000.
+
+## Phase 3B.2 verified scope (2026-12-18)
+
+Completed scoped document, version, claim, evidence and retrieval changes documented in PHASE_3B2.md. Final isolated pytest run passed 65 tests and five subtests in 29.00 seconds. Frontend passed six tests. Build and authenticated Chrome workflow passed. All final exits 0. Disposable database removed and original revision unchanged. No migration changes, deployment, Git state changes or spending. These results cover selected paths only. Next review stored aggregate chat history after access revocation, worker and connector boundaries and remaining tenant isolation before closing TR-018. TR-014, TR-015 and TR-019 also remain open. Stopped before Phase 3B.3.
+
+## Phase 3B.2 corrective verification (2026-12-18)
+
+CP-01 through CP-03 corrected within tested scope. Fresh and populated disposable upgrades reached b32c921473ef, preserving existing user roles. Combined 24 modules passed 127 tests and five subtests in 39.14 seconds with zero skips. Separate fresh-target repeat passed 10 tests. Frontend passed six tests, production build and three authenticated Chrome runs. Final exits 0. Earlier failures, browser limitations, exact commands, automatic escalation review, cleanup and proposed 33-file manifest are in PHASE_3B2.md. Both temporary databases removed. Original revision g8b2c6d5e437 unchanged. TR-014, TR-015, TR-018 and TR-019 remain open. CP-04 and CP-05 deferred, CP-06 pending founder decisions. Ready for commit review only. No staging, commit, push, Phase 3B.3 implementation or spending. Next step is owner review.

@@ -333,6 +333,7 @@ class ClaimClusteringEngine:
         db: AsyncSession,
         organization_id: uuid.UUID,
         document_id: Optional[uuid.UUID] = None,
+        *, visible_ids,
     ) -> Dict[str, Any]:
         """
         Clusters all candidate claims into high-leverage policy patterns for 10-minute triage.
@@ -352,6 +353,7 @@ class ClaimClusteringEngine:
             .join(Document, DocumentVersion.document_id == Document.id)
             .where(
                 Claim.organization_id == organization_id,
+                Claim.id.in_(visible_ids),
                 Claim.status == ClaimStatus.CANDIDATE,
             )
         )
@@ -445,6 +447,7 @@ class ClaimClusteringEngine:
         pattern_id: str,
         organization_id: uuid.UUID,
         document_id: Optional[uuid.UUID] = None,
+        *, visible_ids,
     ) -> List[Dict[str, Any]]:
         """
         Retrieves all individual claims belonging to a given pattern,
@@ -465,6 +468,7 @@ class ClaimClusteringEngine:
             .join(Document, DocumentVersion.document_id == Document.id)
             .where(
                 Claim.organization_id == organization_id,
+                Claim.id.in_(visible_ids),
                 Claim.status == ClaimStatus.CANDIDATE,
             )
         )
@@ -502,6 +506,7 @@ class ClaimClusteringEngine:
         reviewer_id: Optional[uuid.UUID] = None,
         reviewer_notes: Optional[str] = None,
         selected_claim_ids: Optional[List[uuid.UUID]] = None,
+        *, visible_ids,
     ) -> Dict[str, Any]:
         """
         Executes a reversible batch triage action across all selected claims in a pattern.
@@ -514,7 +519,7 @@ class ClaimClusteringEngine:
         target_ids = selected_claim_ids
         if not target_ids:
             # Resolve all claim IDs belonging to this pattern
-            pattern_claims = await ClaimClusteringEngine.get_pattern_claims(db, pattern_id, organization_id)
+            pattern_claims = await ClaimClusteringEngine.get_pattern_claims(db, pattern_id, organization_id, visible_ids=visible_ids)
             target_ids = [uuid.UUID(c["id"]) for c in pattern_claims]
 
         if not target_ids:
@@ -530,6 +535,7 @@ class ClaimClusteringEngine:
             select(Claim)
             .where(
                 Claim.organization_id == organization_id,
+                Claim.id.in_(visible_ids),
                 Claim.id.in_(target_ids),
                 Claim.status == ClaimStatus.CANDIDATE,
             )
@@ -541,7 +547,7 @@ class ClaimClusteringEngine:
         res = await db.execute(stmt)
         claims_to_modify = res.scalars().all()
 
-        if not claims_to_modify:
+        if len(claims_to_modify) != len(set(target_ids)) or not claims_to_modify:
             return {
                 "success": False,
                 "message": "Selected claims are no longer in candidate status.",
@@ -642,7 +648,7 @@ class ClaimClusteringEngine:
         }
 
     @staticmethod
-    async def revert_batch_transaction(db: AsyncSession, batch_id: str) -> Dict[str, Any]:
+    async def revert_batch_transaction(db: AsyncSession, batch_id: str, *, visible_ids) -> Dict[str, Any]:
         """
         Reverts a previously applied batch action, restoring claims to candidate status.
         """
@@ -651,12 +657,15 @@ class ClaimClusteringEngine:
             return {"success": False, "message": f"Batch transaction '{batch_id}' not found or already reverted."}
 
         claim_ids = [s["id"] for s in tx["snapshot"]]
-        stmt = select(Claim).where(Claim.id.in_(claim_ids)).options(
+        stmt = select(Claim).where(Claim.id.in_(claim_ids), Claim.id.in_(visible_ids)).options(
             selectinload(Claim.validity_records),
             selectinload(Claim.trust_scores),
         )
         res = await db.execute(stmt)
         claims = res.scalars().all()
+
+        if len(claims) != len(claim_ids):
+            return {"success": False, "message": "Batch unavailable."}
 
         state_map = {s["id"]: s for s in tx["snapshot"]}
         now = datetime.now(timezone.utc)

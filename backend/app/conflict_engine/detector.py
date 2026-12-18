@@ -98,8 +98,10 @@ class ConflictDetector:
         self,
         session: AsyncSession,
         llm_provider: BaseLLMProvider | None = None,
+        visible_ids=None,
     ):
         self.session = session
+        self.visible_ids = visible_ids
         self.llm = llm_provider or get_llm_provider()
 
     async def detect_conflicts_for_claim(
@@ -139,6 +141,8 @@ class ConflictDetector:
 
         # Tier 1: Candidate Ingestion Pruning via FacetSharder (O(N^2) -> O(K))
         stmt, target_facet = FacetSharder.build_candidate_query(target_claim, limit=100)
+        if self.visible_ids is not None:
+            stmt = stmt.where(Claim.id.in_(self.visible_ids))
         res = await self.session.execute(stmt)
         candidates = res.scalars().all()
 

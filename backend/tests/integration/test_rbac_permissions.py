@@ -1,14 +1,52 @@
-import pytest
+"""Exercise the real authentication and permission dependencies with no live server."""
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
+
 import httpx
+import pytest
+
+from app.core.security import create_access_token
+from app.db.database import AsyncSessionLocal
+from app.db.models.data_source import DataSource
+from app.db.models.user import User
+from app.ingestion.sync_engine import SyncEngine, SyncResult
+from app.main import app
+from tests.unit.disposable_db import require_disposable_db
+from tests.unit.test_auth_tenant_isolation_runtime import _seed_two_tenants, _delete_two_tenants
 
 
-BASE_URL = "http://127.0.0.1:8000"
+@pytest.fixture
+async def authenticated(monkeypatch):
+    await require_disposable_db()
+    ids = await _seed_two_tenants()
+    org, _, uid, _, _, sid = ids[:6]
+    try:
+        async with AsyncSessionLocal() as db:
+            source = DataSource(organization_id=org, source_type="file", name="Synthetic")
+            db.add(source)
+            await db.commit()
+        sync = AsyncMock(return_value=SyncResult(
+            source_id=source.id, source_name=source.name, source_type="file", documents_synced=0,
+            claims_extracted=0, conflicts_detected=0, synced_at=datetime.now(timezone.utc), message="mock"))
+        monkeypatch.setattr(SyncEngine, "sync_data_source", sync)
+        token = create_access_token(subject=str(uid), claims={"session_id": sid})
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                headers={"Authorization": f"Bearer {token}", "X-Workspace-Id": ids[7]}) as client:
+            async def as_role(role):
+                async with AsyncSessionLocal() as db:
+                    (await db.get(User, uid)).role = role
+                    await db.commit()
+                return client
+
+            yield as_role, f"/v1/sources/{source.id}/sync", sync
+    finally:
+        await _delete_two_tenants(ids)
 
 
 @pytest.mark.asyncio
 async def test_rbac_matrix_endpoint():
     """Verify that GET /v1/auth/permissions/matrix exposes complete Atlan-grade RBAC schema."""
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10.0) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get("/v1/auth/permissions/matrix")
         assert resp.status_code == 200, f"Matrix fetch failed: {resp.text}"
         data = resp.json()
@@ -42,115 +80,41 @@ async def test_rbac_matrix_endpoint():
         assert "conflicts:resolve" not in roles["developer"]["permissions"]
         assert "sources:sync" not in roles["developer"]["permissions"]
 
-        print("\n[OK] Atlan RBAC Matrix schema and SoD matrix definitions verified")
 
 
-@pytest.mark.asyncio
-async def test_sod_conflict_resolution_enforcement():
-    """Verify Separation of Duties on conflict resolution:
-    - Data Stewards (data_owner) and ML Operators (developer) MUST receive 403 Forbidden
-    - Risk Auditors (reviewer) and CCO (admin) have clearance
-    """
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10.0) as client:
-        # 1. Data Steward attempt -> MUST BE 403
-        resp_steward = await client.post("/v1/conflicts/re-evaluate?user_role=data_owner")
-        assert resp_steward.status_code == 403, f"Expected 403 for data_owner, got {resp_steward.status_code}"
-        assert "Separation of Duties" in resp_steward.json()["detail"]
-
-        # 2. Developer / Operator attempt -> MUST BE 403
-        resp_dev = await client.post("/v1/conflicts/re-evaluate?user_role=developer")
-        assert resp_dev.status_code == 403, f"Expected 403 for developer, got {resp_dev.status_code}"
-        assert "Separation of Duties" in resp_dev.json()["detail"]
-
-        # 3. Risk Auditor attempt -> Clearance granted (200 OK)
-        resp_auditor = await client.post("/v1/conflicts/re-evaluate?user_role=reviewer")
-        assert resp_auditor.status_code == 200, "Reviewer must have clearance for conflicts:resolve"
-        assert resp_auditor.json()["status"] == "success"
-
-        # 4. Superadmin / CCO attempt -> Clearance granted (200 OK)
-        resp_admin = await client.post("/v1/conflicts/re-evaluate?user_role=admin")
-        assert resp_admin.status_code == 200, "Admin must have clearance for conflicts:resolve"
-        assert resp_admin.json()["status"] == "success"
-
-        print("[OK] Separation of Duties strictly enforced on conflict resolution")
+@pytest.mark.parametrize("role,expected", [("data_owner", 403), ("developer", 403),
+                                            ("reviewer", 200), ("admin", 200)])
+async def test_sod_conflict_resolution_enforcement(authenticated, role, expected):
+    login, _, _ = authenticated
+    client = await login(role)
+    result = await client.post("/v1/conflicts/re-evaluate?user_role=admin")
+    assert result.status_code == expected
+    if expected == 200:
+        assert result.json()["status"] == "success"
+    else:
+        assert "permissions" in result.json()["detail"]
 
 
-@pytest.mark.asyncio
-async def test_sod_source_sync_enforcement():
-    """Verify Separation of Duties on source ingestion/sync:
-    - Risk Auditors (reviewer) and ML Operators (developer) MUST receive 403 Forbidden
-    - Data Stewards (data_owner) and CCO (admin) have clearance
-    """
-    dummy_source_id = "00000000-0000-0000-0000-000000000001"
-
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10.0) as client:
-        # 1. Auditor attempt -> MUST BE 403
-        resp_auditor = await client.post(
-            f"/v1/sources/{dummy_source_id}/sync?user_role=reviewer"
-        )
-        assert resp_auditor.status_code == 403, f"Expected 403 for reviewer, got {resp_auditor.status_code}"
-        assert "Separation of Duties" in resp_auditor.json()["detail"]
-
-        # 2. Developer / Operator attempt -> MUST BE 403
-        resp_dev = await client.post(
-            f"/v1/sources/{dummy_source_id}/sync?user_role=developer"
-        )
-        assert resp_dev.status_code == 403, f"Expected 403 for developer, got {resp_dev.status_code}"
-
-        # 3. Data Steward attempt -> Clearance granted (not 403)
-        resp_steward = await client.post(
-            f"/v1/sources/{dummy_source_id}/sync?user_role=data_owner"
-        )
-        assert resp_steward.status_code != 403, "Data Steward must have clearance for sources:sync"
-
-        # 4. Admin attempt -> Clearance granted (not 403)
-        resp_admin = await client.post(
-            f"/v1/sources/{dummy_source_id}/sync?user_role=admin"
-        )
-        assert resp_admin.status_code != 403, "Admin must have clearance for sources:sync"
-
-        print("[OK] Separation of Duties strictly enforced on source ingestion sync")
+@pytest.mark.parametrize("role,expected", [("reviewer", 403), ("developer", 403),
+                                            ("data_owner", 200), ("admin", 200)])
+async def test_sod_source_sync_enforcement(authenticated, role, expected):
+    login, url, sync = authenticated
+    client = await login(role)
+    result = await client.post(url + "?user_role=admin")
+    assert result.status_code == expected
+    assert sync.await_count == int(expected == 200)
+    if expected == 403:
+        assert "Separation of Duties" in result.json()["detail"]
 
 
-@pytest.mark.asyncio
-async def test_jwt_bearer_token_sod_enforcement():
-    """Verify that JWT bearer token authenticated sessions enforce RBAC permissions."""
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=10.0) as client:
-        # 1. Login as Data Steward (Alex Kumar: 33333333-3333-3333-3333-333333333333)
-        login_res = await client.post(
-            "/v1/auth/persona-login",
-            json={"user_id": "33333333-3333-3333-3333-333333333333"}
-        )
-        assert login_res.status_code == 200
-        token_steward = login_res.json()["access_token"]
-        assert login_res.json()["user"]["role"] == "data_owner"
-
-        # 2. Attempt conflict resolution with Steward token -> MUST BE 403 Forbidden
-        headers = {"Authorization": f"Bearer {token_steward}"}
-        resolve_res = await client.post(
-            "/v1/conflicts/re-evaluate",
-            headers=headers
-        )
-        assert resolve_res.status_code == 403, f"Expected 403, got {resolve_res.status_code}: {resolve_res.text}"
-        detail = resolve_res.json()["detail"]
-        assert "Separation of Duties" in detail or "Forbidden" in detail
-
-        # 3. Quick login as Risk Auditor (Elena Rostova: 44444444-4444-4444-4444-444444444444)
-        login_auditor = await client.post(
-            "/v1/auth/persona-login",
-            json={"user_id": "44444444-4444-4444-4444-444444444444"}
-        )
-        assert login_auditor.status_code == 200
-        token_auditor = login_auditor.json()["access_token"]
-        assert login_auditor.json()["user"]["role"] == "reviewer"
-
-        # 4. Attempt source sync with Auditor token -> MUST BE 403 Forbidden
-        headers_auditor = {"Authorization": f"Bearer {token_auditor}"}
-        sync_res = await client.post(
-            "/v1/sources/00000000-0000-0000-0000-000000000001/sync",
-            headers=headers_auditor
-        )
-        assert sync_res.status_code == 403, f"Expected 403, got {sync_res.status_code}: {sync_res.text}"
-        assert "Separation of Duties" in sync_res.json()["detail"]
-
-        print("[OK] JWT Bearer Token RBAC resolution verified end-to-end")
+async def test_jwt_bearer_token_sod_enforcement(authenticated):
+    login, url, sync = authenticated
+    owner = await login("data_owner")
+    assert (await owner.get("/v1/auth/permissions/matrix")).json()["active_role"] == "data_owner"
+    assert (await owner.post("/v1/conflicts/re-evaluate")).status_code == 403
+    reviewer = await login("reviewer")
+    assert (await reviewer.get("/v1/auth/permissions/matrix")).json()["active_role"] == "reviewer"
+    assert (await reviewer.post(url)).status_code == 403
+    sync.assert_not_awaited()
+    reviewer.headers.pop("Authorization")
+    assert (await reviewer.post("/v1/conflicts/re-evaluate?user_role=admin")).status_code == 401

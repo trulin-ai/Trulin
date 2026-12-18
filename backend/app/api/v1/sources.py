@@ -11,6 +11,10 @@ logger = logging.getLogger(__name__)
 from app.api.deps import require_permission
 from app.core.encryption import EncryptionService
 from app.core.permissions import Permission
+from app.api.resource_access import active_member, folder_scope, require_isolated_document, workspace_claim_ids
+from app.core.permissions import normalize_role_str
+from app.services.folder_service import FolderService
+from app.db.repositories.claim_repository import conflict_scope
 from app.db.database import get_db
 from app.db.enums import SourceFamily, SourceIntent
 from app.db.models.data_source import DataSource
@@ -916,6 +920,8 @@ async def sync_all_sources(
 @router.get("/{source_id}/artifacts")
 async def get_source_artifacts(
     source_id: uuid.UUID,
+    visible_ids=Depends(workspace_claim_ids),
+    scope=Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -932,16 +938,19 @@ async def get_source_artifacts(
     from app.db.models.document import Document
 
     src = await db.get(DataSource, source_id)
-    if not src:
+    if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data source connector not found")
 
     doc_stmt = (
         select(Document)
-        .where(Document.source_id == source_id)
+        .where(Document.source_id == source_id, Document.organization_id == scope[0],
+               Document.folder_id.in_(FolderService(db, scope[1]).folder_ids(scope[0])))
         .options(selectinload(Document.versions))
     )
     res_docs = await db.execute(doc_stmt)
     docs = res_docs.scalars().all()
+    if not docs:
+        raise HTTPException(404, "Source not found.")
 
     version_ids = []
     docs_output = []
@@ -963,7 +972,7 @@ async def get_source_artifacts(
 
     if version_ids:
         claims_stmt = (
-            select(Claim)
+            select(Claim).where(Claim.id.in_(visible_ids))
             .where(Claim.document_version_id.in_(version_ids))
             .options(
                 selectinload(Claim.evidence),
@@ -977,7 +986,7 @@ async def get_source_artifacts(
 
         if claim_ids:
             conflicts_stmt = (
-                select(ClaimConflict)
+                select(ClaimConflict).where(conflict_scope(visible_ids))
                 .where(
                     or_(
                         ClaimConflict.claim_a_id.in_(claim_ids),
@@ -1083,6 +1092,8 @@ async def get_source_artifacts(
 @router.get("/{source_id}/blast-radius")
 async def get_source_blast_radius(
     source_id: uuid.UUID,
+    visible_ids=Depends(workspace_claim_ids),
+    scope=Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Calculate the blast radius of deleting or decommissioning a connector."""
@@ -1093,11 +1104,14 @@ async def get_source_blast_radius(
     from app.db.models.document import Document
 
     src = await db.get(DataSource, source_id)
-    if not src:
+    if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector source not found.")
 
-    res_docs = await db.execute(select(Document).where(Document.source_id == source_id).options(selectinload(Document.versions)))
+    res_docs = await db.execute(select(Document).where(Document.source_id == source_id, Document.organization_id == scope[0],
+               Document.folder_id.in_(FolderService(db, scope[1]).folder_ids(scope[0]))).options(selectinload(Document.versions)))
     docs = res_docs.scalars().all()
+    if not docs:
+        raise HTTPException(404, "Source not found.")
 
     version_ids = []
     for d in docs:
@@ -1109,7 +1123,7 @@ async def get_source_blast_radius(
     conflicts_count = 0
 
     if version_ids:
-        res_claims = await db.execute(select(Claim).where(Claim.document_version_id.in_(version_ids)))
+        res_claims = await db.execute(select(Claim).where(Claim.id.in_(visible_ids)).where(Claim.document_version_id.in_(version_ids)))
         claims = res_claims.scalars().all()
         claims_count = len(claims)
         sample_claims = [c.claim_text for c in claims[:3]]
@@ -1117,7 +1131,7 @@ async def get_source_blast_radius(
 
         if claim_ids:
             res_conflicts = await db.execute(
-                select(ClaimConflict).where(
+                select(ClaimConflict).where(conflict_scope(visible_ids)).where(
                     or_(
                         ClaimConflict.claim_a_id.in_(claim_ids),
                         ClaimConflict.claim_b_id.in_(claim_ids),
@@ -1144,9 +1158,9 @@ async def get_source_blast_radius(
 async def delete_or_decommission_source(
     source_id: uuid.UUID,
     mode: str = Query("archive", description="'archive' (soft decommission) or 'permanent' (hard purge)"),
-    user_name: str = Query("Sarah Chen", description="Name of acting CEO / Administrator"),
-    user_role: str = Query("admin", description="Role of acting user"),
-    user_id: uuid.UUID | None = Query(None),
+    actor=Depends(active_member),
+    visible_ids=Depends(workspace_claim_ids),
+    scope=Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -1161,6 +1175,7 @@ async def delete_or_decommission_source(
     from app.db.models.claim_conflict import ClaimConflict
     from app.db.models.document import Document
 
+    user_name, user_role, user_id = actor.name, normalize_role_str(actor.role), actor.id
     mode_clean = (mode or "archive").lower().strip()
     if mode_clean not in ("archive", "permanent"):
         raise HTTPException(
@@ -1175,7 +1190,7 @@ async def delete_or_decommission_source(
         )
 
     src = await db.get(DataSource, source_id)
-    if not src:
+    if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector source not found.")
 
     activity_service = ActivityService(db)
@@ -1184,6 +1199,11 @@ async def delete_or_decommission_source(
 
     res_docs = await db.execute(select(Document).where(Document.source_id == source_id).options(selectinload(Document.versions)))
     docs = res_docs.scalars().all()
+    folders = set(await db.scalars(FolderService(db, scope[1]).folder_ids(scope[0])))
+    if not docs or any(d.organization_id != scope[0] or d.folder_id not in folders for d in docs):
+        raise HTTPException(404, "Source not found.")
+    for doc in docs:
+        await require_isolated_document(db, doc.id, visible_ids)
     version_ids = [v.id for d in docs for v in (d.versions or [])]
 
     claims = []

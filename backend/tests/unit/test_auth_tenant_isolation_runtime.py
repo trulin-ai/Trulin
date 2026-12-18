@@ -22,6 +22,12 @@ from app.db.models.user import User
 from app.main import app
 
 
+@pytest.fixture(autouse=True)
+async def verified_auth_database():
+    from .disposable_db import require_disposable_db
+    await require_disposable_db()
+
+
 async def _seed_two_tenants():
     org_a_id, org_b_id = uuid.uuid4(), uuid.uuid4()
     user_a_id, user_b_id = uuid.uuid4(), uuid.uuid4()
