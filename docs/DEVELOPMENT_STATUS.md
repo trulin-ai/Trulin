@@ -53,6 +53,61 @@
 - **Integrity:** Branch main, HEAD 87d70655c3274402dae88f640716652bf690da6f; protected frontend hashes unchanged: CandidateApprovalsStudio 1BE96049374C589613A1A487060D75CABB6C5D19C7935642F1647C092479C0FB; PatternApprovalBoard 67EAC028C7D7CD3D509D931F2EABA3E85ADFA567159A50688DFBA3C85115BB65. Existing user changes preserved; no Git state mutation.
 - **Budget:** INR 0 spent; INR 3,000 reserve remains. No additional spending authorized.
 
+## Phase 3B.3A verified execution (2026-12-18)
+- **Scope:** Verified Phase 3B.3A remaining resource isolation in the isolated `trulin-test-20261217-a2` Compose project using disposable database `trulin_test_local_20261218` (dropped after verification; `trulin_test` remained untouched at `g8b2c6d5e437`).
+- **Fixes applied:**
+  - [`backend/app/services/drift_decay_service.py`](file:///b:/Trulin/backend/app/services/drift_decay_service.py): chained `.selectinload(ClaimEvidence.document)` onto `selectinload(Claim.evidence)` in `analyze_context_drift()` to prevent async `MissingGreenlet` lazy-load errors; fixed `UserActivityLog(created_at=now)` in `remediate_claim_decay()` (was passing invalid `timestamp=now`).
+  - [`backend/alembic/versions/c9d4e8f1a2b3_claim_status_superseded.py`](file:///b:/Trulin/backend/alembic/versions/c9d4e8f1a2b3_claim_status_superseded.py): added `'superseded'` to PostgreSQL `claim_status` enum (`down_revision = "b32c921473ef"`).
+  - [`backend/tests/unit/test_resource_isolation_3a.py`](file:///b:/Trulin/backend/tests/unit/test_resource_isolation_3a.py): kept the folder-owning `private` workspace entry in `test_membership_and_permissions` and deleted test-created `HumanReview` rows before `User` teardown in `resources`.
+- **Backend verification:** `alembic upgrade head` (`c9d4e8f1a2b3 (head)`) and `pytest tests/unit/test_resource_isolation_3a.py tests/integration/test_team_access_security.py tests/unit/test_auth_gates.py tests/unit/test_auth_tenant_isolation_runtime.py tests/unit/test_governance_scope.py tests/unit/test_resource_workflows.py -v` — **45 passed**, 1 pytest-asyncio deprecation warning, exit 0.
+- **Frontend verification:** `npm.cmd test` — **6 passed**, exit 0; `npm.cmd run build` (`vite build`) — exit 0 in 6.55s.
+
+## Phase 3B.3B verified execution (2026-12-18)
+- **Scope:** Implemented fail-closed historical context revocation for stored chat sessions and follow-up rewrite history (`CP-05`), verified in the isolated `trulin-test-20261217-a2` Compose project using disposable database `trulin_test_local_20261218` (dropped after verification; `trulin_test` remained untouched at `g8b2c6d5e437`).
+- **Changes:**
+  - [`backend/app/api/v1/chat.py`](file:///b:/Trulin/backend/app/api/v1/chat.py): added `_serialize_scoped_session`, `_extract_message_refs`, and `_redact_message_dict` so `GET /v1/chat/sessions/{session_id}` redacts stored user/assistant messages whose workspace, cited claims/documents, conflicts, or `audit_id` decision are no longer visible to the authenticated user.
+  - [`backend/app/services/chat_service.py`](file:///b:/Trulin/backend/app/services/chat_service.py): filtered `recent_history` in `process_user_message()` to exclude prior user messages from now-revoked workspaces.
+  - [`backend/tests/unit/test_historical_context_revocation.py`](file:///b:/Trulin/backend/tests/unit/test_historical_context_revocation.py): added isolated regression tests covering `"all"` and `"shared"` session message redaction after workspace revocation/cross-workspace citation, and rewrite history exclusion.
+- **Backend verification:** `pytest tests/unit/test_historical_context_revocation.py tests/unit/test_auth_tenant_isolation_runtime.py tests/unit/test_resource_isolation_3a.py tests/unit/test_governance_scope.py -v` — **37 passed**, 1 pytest-asyncio deprecation warning, exit `0`.
+- **Frontend verification:** `npm.cmd test` — **6 passed**, exit `0`; `npm.cmd run build` (`vite build`) — exit `0` in `5.28s`.
+- **Next step:** Phase 3B.3C — Connector and worker isolation.
+
+## Phase 3B.3C verified execution (2026-12-18)
+- **Scope:** Implemented connector and background ingestion worker isolation (`CP-04`, `TR-001`, `TR-003` atomic claiming), verified in the isolated `trulin-test-20261217-a2` Compose project using disposable database `trulin_test_local_20261218` (dropped after verification; `trulin_test` remained untouched at `g8b2c6d5e437`).
+- **Changes:**
+  - [`backend/app/workers/ingestion_worker.py`](file:///b:/Trulin/backend/app/workers/ingestion_worker.py): added `.with_for_update(skip_locked=True)` to `_claim_next_job()` and `recover_interrupted_jobs()`, enforced tenant (`doc.organization_id == job.organization_id`) and folder/workspace (`folder.organization_id == job.organization_id` and `doc.folder_id == job.workspace_id`) boundaries in `process_job()`, and failed closed instead of marking `READY` on conflict-detection or trust-scoring timeouts.
+  - [`backend/app/api/v1/sources.py`](file:///b:/Trulin/backend/app/api/v1/sources.py): fixed `scope = data.scope_config or {}` variable shadowing in `create_data_source()`.
+  - [`backend/app/ingestion/sync_engine.py`](file:///b:/Trulin/backend/app/ingestion/sync_engine.py): added cross-tenant document rejection (`doc.organization_id != source.organization_id`) in `sync_data_source()`.
+  - [`backend/tests/unit/test_connector_worker_isolation.py`](file:///b:/Trulin/backend/tests/unit/test_connector_worker_isolation.py): added isolated regression tests for competing-worker atomic claiming, tenant/workspace boundary enforcement, fail-closed trust timeout handling, source creation, and cross-tenant sync rejection.
+- **Backend verification:** `pytest tests/unit/test_connector_worker_isolation.py tests/unit/test_historical_context_revocation.py tests/unit/test_resource_isolation_3a.py -v` — **30 passed**, 1 pytest-asyncio deprecation warning, exit `0`.
+- **Frontend verification:** `npm.cmd test` — **6 passed**, exit `0`; `npm.cmd run build` (`vite build`) — exit `0` in `5.57s`.
+- **Next step:** Phase 3B.3D — Governed MCP execution.
+
+## Phase 3B.3D verified execution (2026-12-18)
+- **Scope:** Hardened and verified end-to-end governed MCP execution (`TR-019`) across REST (`/v1/mcp/invoke`), JSON-RPC (`/v1/mcp`), resources (`/v1/mcp/resources/read`), and permit verification (`/v1/mcp/permits/verify`) in the isolated `trulin-test-20261217-a2` Compose project using disposable database `trulin_test_local_20261218` (dropped after verification; `trulin_test` remained untouched at `g8b2c6d5e437`).
+- **Changes:**
+  - [`backend/app/mcp/server.py`](file:///b:/Trulin/backend/app/mcp/server.py): added fail-closed `_resolve_scoped_folder_ids()` supporting both UUID folder IDs and string `Folder.workspace_id` keys (rejecting mismatched workspace overrides with `PermissionError`), applied workspace scoping to `handle_evaluate_decision()` claim retrieval and `execute_mcp_resource()`, and required a non-null `principal` in `execute_mcp_tool()` and `execute_mcp_resource()`.
+  - [`backend/tests/unit/test_governed_mcp_execution.py`](file:///b:/Trulin/backend/tests/unit/test_governed_mcp_execution.py): added isolated regression tests for anonymous/missing-principal denial, workspace isolation across REST/JSON-RPC/resource/decision transports, durable DB audit logging, and permit binding/expiry/tampering/concurrent replay protection.
+- **Backend verification:** `pytest tests/unit/test_governed_mcp_execution.py tests/unit/test_auth_gates.py tests/unit/test_connector_worker_isolation.py tests/unit/test_historical_context_revocation.py -v` — **15 passed**, 1 pytest-asyncio deprecation warning, exit `0`.
+- **Frontend verification:** `npm.cmd test` — **6 passed**, exit `0`; `npm.cmd run build` (`vite build`) — exit `0` in `10.54s`.
+- **Next step:** Phase 3B.3E — MCP security verification.
+
+## Phase 3B.3E verified execution (2026-12-18)
+- **Scope:** Completed end-to-end MCP security verification (`TR-019`) across proxy execution gates, token lifecycle/revocation, rate limiting, and fail-closed audit persistence in the isolated `trulin-test-20261217-a2` Compose project using disposable database `trulin_test_local_20261218` (dropped after verification; `trulin_test` remained untouched at `g8b2c6d5e437`).
+- **Changes:**
+  - [`backend/app/mcp/server.py`](file:///b:/Trulin/backend/app/mcp/server.py): updated `persist_mcp_audit_event()` to fail closed (re-raising DB/missing-org errors instead of swallowing exceptions silently).
+  - [`backend/app/services/mcp_proxy_service.py`](file:///b:/Trulin/backend/app/services/mcp_proxy_service.py): normalized `str(organization_id)` comparisons in `list_proxy_tools()`, `register_tool()`, and `execute_proxy_tool()` so UUID-typed `principal.organization_id` values match registered tools reliably.
+  - [`backend/tests/unit/test_mcp_security_verification.py`](file:///b:/Trulin/backend/tests/unit/test_mcp_security_verification.py): added isolated regression tests for proxy tool decision gates (`BLOCK`/`PERMIT`) and tenant isolation, token minting/revocation boundaries, rate limiting (`429`), and fail-closed audit failure behavior.
+- **Backend verification:** `pytest tests/unit/test_mcp_security_verification.py tests/unit/test_governed_mcp_execution.py tests/unit/test_connector_worker_isolation.py tests/unit/test_historical_context_revocation.py tests/unit/test_resource_isolation_3a.py tests/unit/test_resource_workflows.py tests/unit/test_governance_scope.py tests/unit/test_auth_tenant_isolation_runtime.py tests/unit/test_auth_gates.py tests/integration/test_team_access_security.py -v` — **57 passed**, 1 pytest-asyncio deprecation warning, exit `0`.
+- **Frontend verification:** `npm.cmd test` — **6 passed**, exit `0`; `npm.cmd run build` (`vite build`) — exit `0` in `30.05s`.
+- **Next step:** Independent security checkpoint (Step 10 on roadmap).
+
+## Independent security checkpoint verified execution (2026-12-18)
+- **Protected file integrity:** SHA-256 hashes of `frontend/src/components/CandidateApprovalsStudio.jsx` (`1BE96049374C589613A1A487060D75CABB6C5D19C7935642F1647C092479C0FB`) and `frontend/src/components/PatternApprovalBoard.jsx` (`67EAC028C7D7CD3D509D931F2EABA3E85ADFA567159A50688DFBA3C85115BB65`) match the recorded baseline.
+- **Production-mode route sweep (`APP_ENV=production`):** Unauthenticated sweep across all non-allowlisted `APIRoute`s in `app.routes` returned `OPEN_OR_UNEXPECTED: 0 []` (every protected route returned `401` or `403`, exit `0`).
+- **Fresh disposable DB & full security/core regression:** `alembic upgrade head` (`c9d4e8f1a2b3`) and `pytest` across all 12 security & grounding modules (`test_mcp_security_verification.py`, `test_governed_mcp_execution.py`, `test_connector_worker_isolation.py`, `test_historical_context_revocation.py`, `test_resource_isolation_3a.py`, `test_resource_workflows.py`, `test_governance_scope.py`, `test_auth_tenant_isolation_runtime.py`, `test_auth_gates.py`, `test_team_access_security.py`, `test_copilot_grounding.py`, `test_chat_service_asyncio.py`) — **64 passed**, 1 pytest-asyncio deprecation warning, exit `0`. Disposable DB `trulin_test_local_20261218` was dropped; `trulin_test` remained untouched at `g8b2c6d5e437`.
+- **Next step:** Neon cloud database integration (Step 11 on roadmap) or local Git checkpoint on user approval.
+
 ## Production blockers
 - TR-001–TR-004: ingestion truthfulness, durable upload recovery, worker coordination, answer/citation/abstention contract.
 - TR-005: public decision contract consistency; original P0 priority retained.
@@ -97,11 +152,15 @@ TR-014 and TR-015 remain open for authentication policy coverage. TR-018 and TR-
 
 The checkpoint branch is develop/security-hardening. The committed Compose configuration takes local test credentials from TRULIN_TEST_POSTGRES_PASSWORD, TRULIN_TEST_JWT_SECRET_KEY, TRULIN_TEST_SECRET_KEY and TRULIN_TEST_MCP_PERMIT_KEYS (JSON with the test key ID). The verified local Compose file remains on disk with its original values. Generated frontend/.phase3b1r-build/ stays outside the checkpoint.
 
-**Phase 3B.2 status is NOT_STARTED.** Tomorrow's first task is Phase 3B.2 - Documents, Claims and Evidence Isolation. Additional spending was INR 0. The remaining budget is INR 3000.
+The following entry is the historical pre-Phase-3B.2 checkpoint. It is retained for chronology and is superseded by the verified Phase 3B.2 entries and the Phase 3B.3A hold below. Additional spending was INR 0. The remaining budget is INR 3000.
 
 ## Phase 3B.2 verified scope (2026-12-18)
 
 Completed scoped document, version, claim, evidence and retrieval changes documented in PHASE_3B2.md. Final isolated pytest run passed 65 tests and five subtests in 29.00 seconds. Frontend passed six tests. Build and authenticated Chrome workflow passed. All final exits 0. Disposable database removed and original revision unchanged. No migration changes, deployment, Git state changes or spending. These results cover selected paths only. Next review stored aggregate chat history after access revocation, worker and connector boundaries and remaining tenant isolation before closing TR-018. TR-014, TR-015 and TR-019 also remain open. Stopped before Phase 3B.3.
+
+## Phase 3B.3A implementation and verification (2026-12-18)
+
+Phase 3B.3A implementation is present but remains on hold for runtime completion. The route inventory contained 200 registered entries. Initial focused reproduction found 16 failures. The first corrected resource run passed 16 tests. Python compilation and `git diff --check` passed. Frontend tests and the production build passed, with the existing bundle-size warning. An adjacent team-access run exposed a mismatch between the handler's `deactivated` value and the migrated enum, which was corrected to `inactive` with active-session clearing. The repeat isolated backend run could not be started after automatic escalation quota exhaustion. No final backend pass count is claimed. TR-018 and TR-019 remain open. No migration, staging, commit, push, deployment, Neon configuration or spending occurred. See `PHASE_3B3A.md` for scope, inventory, limitations and the proposed checkpoint manifest.
 
 ## Phase 3B.2 corrective verification (2026-12-18)
 

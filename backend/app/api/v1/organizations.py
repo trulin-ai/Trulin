@@ -1336,12 +1336,21 @@ async def reset_demo_data(
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization not found.")
 
+    # The seeder clears every tenant resource, including unassigned records.
+    # Only an empty tenant can be initialized through this endpoint.
+    from app.db.models.claim import Claim
+    from app.db.models.data_source import DataSource
+    from app.db.models.document import Document
+    for model in (Claim, Document, DataSource):
+        if await db.scalar(select(model.id).where(model.organization_id == org_id).limit(1)):
+            raise HTTPException(409, "Tenant-wide reset cannot isolate existing resources.")
+
     user_id = current_user.id if current_user else None
     result = await DemoSeederService.seed_starter_knowledge(
         db=db,
         organization_id=org_id,
         user_id=user_id,
-        clear_existing=True,
+        clear_existing=False,
     )
     return result
 

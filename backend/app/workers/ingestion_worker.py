@@ -121,7 +121,10 @@ class IngestionWorker:
         """Re-queue any jobs interrupted mid-flight so they resume from their last checkpoint."""
         async with self.session_factory() as db:
             res = await db.execute(
-                select(IngestionJob).where(IngestionJob.status.in_(ACTIVE_INFLIGHT_STATUSES))
+                select(IngestionJob)
+                .where(IngestionJob.status.in_(ACTIVE_INFLIGHT_STATUSES))
+                .order_by(IngestionJob.created_at.asc())
+                .with_for_update(skip_locked=True)
             )
             jobs = list(res.scalars().all())
             for job in jobs:
@@ -177,6 +180,7 @@ class IngestionWorker:
                 .where(IngestionJob.status == IngestionJobStatus.QUEUED.value)
                 .order_by(IngestionJob.created_at.asc())
                 .limit(1)
+                .with_for_update(skip_locked=True)
             )
             res = await db.execute(stmt)
             job = res.scalar_one_or_none()
@@ -226,6 +230,27 @@ class IngestionWorker:
                 job.updated_at = _utcnow()
                 await db.commit()
                 return
+
+            if doc.organization_id != job.organization_id:
+                job.status = IngestionJobStatus.FAILED.value
+                job.stage = IngestionJobStatus.FAILED.value
+                job.error = "Tenant boundary mismatch between ingestion job and document."
+                job.completed_at = _utcnow()
+                job.updated_at = _utcnow()
+                await db.commit()
+                return
+
+            if doc.folder_id is not None and job.workspace_id is not None:
+                from app.db.models.folder import Folder
+                folder = await db.get(Folder, doc.folder_id)
+                if folder is None or folder.organization_id != job.organization_id or doc.folder_id != job.workspace_id:
+                    job.status = IngestionJobStatus.FAILED.value
+                    job.stage = IngestionJobStatus.FAILED.value
+                    job.error = "Workspace boundary mismatch between ingestion job and document folder."
+                    job.completed_at = _utcnow()
+                    job.updated_at = _utcnow()
+                    await db.commit()
+                    return
 
             try:
                 raw_bytes = _load_persisted_bytes(job.document_id, job.filename)
@@ -377,15 +402,15 @@ class IngestionWorker:
                             conflict_service.run_conflict_detection_for_version(job.document_version_id),
                             timeout=25.0,
                         )
-                    except asyncio.TimeoutError:
-                        logger.warning("Conflict detection timed out for job %s; continuing to trust scoring.", job.id)
+                    except asyncio.TimeoutError as exc:
+                        raise RuntimeError("Conflict detection timed out; refusing to mark document READY.") from exc
                     try:
                         await asyncio.wait_for(
                             trust_service.calculate_for_version(job.document_version_id),
                             timeout=60.0,
                         )
-                    except asyncio.TimeoutError:
-                        logger.warning("Trust scoring timed out for job %s; finalizing READY.", job.id)
+                    except asyncio.TimeoutError as exc:
+                        raise RuntimeError("Trust scoring timed out; refusing to mark document READY.") from exc
 
                     # Generate and persist embeddings for eligible (VERIFIED / ACTIVE) claims
                     try:

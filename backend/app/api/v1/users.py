@@ -4,7 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_authenticated_permission
+from app.api.deps import require_authenticated_permission
+from app.api.resource_access import active_member, workspace_membership, workspace_claim_ids, workspace_sources
+from app.db.repositories.claim_repository import conflict_scope
+from app.services.folder_service import FolderService
 from app.core.permissions import Permission
 from app.db.database import get_db
 from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus, UserRole
@@ -24,7 +27,7 @@ from app.schemas.user import (
 )
 from app.services.activity_service import ActivityService
 
-router = APIRouter(prefix="/users", tags=["Users & Governance"])
+router = APIRouter(prefix="/users", dependencies=[Depends(active_member)], tags=["Users & Governance"])
 
 
 def _resolve_authorized_org(current_user: User, requested_org_id: uuid.UUID | None) -> uuid.UUID:
@@ -44,7 +47,7 @@ def _role_str(role: Any) -> str:
 @router.get("", response_model=list[UserResponse])
 async def list_users(
     organization_id: uuid.UUID | None = Query(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """List team members for the authenticated user's organization (read-only, no cross-tenant side effects)."""
@@ -114,6 +117,10 @@ async def update_user(
             detail="Forbidden: Cannot modify a user in another organization.",
         )
 
+    if user_in.status in (RecordStatus.DEACTIVATED, RecordStatus.SUSPENDED):
+        user_in.status = RecordStatus.INACTIVE
+    if user_in.status not in (None, RecordStatus.ACTIVE, RecordStatus.INACTIVE):
+        raise HTTPException(422, "Unsupported membership status.")
     is_target_admin = _role_str(user.role).lower() == "admin" and user.status == RecordStatus.ACTIVE
     demoting_admin = user_in.role is not None and _role_str(user_in.role).lower() != "admin"
     deactivating_admin = user_in.status is not None and user_in.status != RecordStatus.ACTIVE
@@ -228,7 +235,7 @@ async def delete_user(
             )
 
     old_status = _role_str(user.status)
-    user.status = RecordStatus.DEACTIVATED
+    user.status = RecordStatus.INACTIVE
     user.active_session_id = None
 
     await activity_service.log_activity(
@@ -244,7 +251,7 @@ async def delete_user(
         details={
             "email": user.email,
             "old_status": old_status,
-            "new_status": RecordStatus.DEACTIVATED.value,
+            "new_status": RecordStatus.INACTIVE.value,
             "reason": reason or "Deactivated by administrator",
         },
     )
@@ -267,6 +274,24 @@ async def seed_personas(
     return users
 
 
+async def _activity_targets(db, scope):
+    from app.db.models.document import Document
+
+    folder_ids = FolderService(db, scope[1]).folder_ids(scope[0])
+    folders = select(Folder.id).where(
+        Folder.id.in_(folder_ids), Folder.organization_id == scope[0]
+    )
+    claims = await workspace_claim_ids(scope, db)
+    return {
+        "user": select(User.id).where(User.organization_id == scope[0]),
+        "claim": claims,
+        "conflict": select(ClaimConflict.id).where(conflict_scope(claims)),
+        "data_source": workspace_sources(db, scope),
+        "folder": folders,
+        "document": select(Document.id).where(Document.organization_id == scope[0], Document.folder_id.in_(folders)),
+    }
+
+
 @router.get("/activity", response_model=dict[str, Any])
 async def list_activity_logs(
     organization_id: uuid.UUID | None = Query(default=None),
@@ -276,12 +301,14 @@ async def list_activity_logs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(require_authenticated_permission(Permission.DECISIONS_AUDIT)),
+    scope=Depends(workspace_membership),
     db: AsyncSession = Depends(get_db),
 ):
     """Query paginated, tenant-scoped governance activity stream."""
     org_id = _resolve_authorized_org(current_user, organization_id)
     activity_service = ActivityService(db)
     activities, total = await activity_service.get_activities(
+        targets=await _activity_targets(db, scope),
         organization_id=org_id,
         user_id=user_id,
         action_type=action_type,
@@ -300,20 +327,29 @@ async def list_activity_logs(
 @router.post("/activity", response_model=ActivityLogResponse, status_code=201)
 async def create_activity_log(
     activity_in: ActivityLogCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(active_member),
+    scope=Depends(workspace_membership),
     db: AsyncSession = Depends(get_db),
 ):
     """Record an authenticated operational activity log attributed to the caller."""
     org_id = _resolve_authorized_org(current_user, activity_in.organization_id)
     activity_service = ActivityService(db)
+    targets = await _activity_targets(db, scope)
+    query = targets.get(activity_in.target_type)
+    try:
+        key = uuid.UUID(str(activity_in.target_id))
+    except ValueError:
+        raise HTTPException(422, "A resource target is required.")
+    if query is None or not await db.scalar(select(query.subquery().c.id).filter_by(id=key)):
+        raise HTTPException(404, "Activity target not found.")
     log_entry = await activity_service.log_activity(
         organization_id=org_id,
         user_id=current_user.id,
         user_name=current_user.name,
         user_role=_role_str(current_user.role),
-        action_type=activity_in.action_type,
+        action_type='CLIENT_ACTIVITY',
         target_type=activity_in.target_type,
-        target_id=activity_in.target_id,
+        target_id=str(key),
         target_title=activity_in.target_title,
         domain=activity_in.domain,
         details=activity_in.details,
@@ -326,27 +362,30 @@ async def create_activity_log(
 async def list_governance_domains(
     organization_id: uuid.UUID | None = Query(default=None),
     current_user: User = Depends(require_authenticated_permission(Permission.SOURCES_READ)),
+    scope=Depends(workspace_membership),
     db: AsyncSession = Depends(get_db),
 ):
     """Return real, tenant-scoped governance domain metrics from organization workspaces, sources, claims, and conflicts."""
+    visible = await workspace_claim_ids(scope, db)
+    folders = FolderService(db, scope[1]).folder_ids(scope[0])
     org_id = _resolve_authorized_org(current_user, organization_id)
 
     sources_res = await db.execute(
         select(func.count(DataSource.id)).where(
-            DataSource.organization_id == org_id,
+            DataSource.id.in_(workspace_sources(db, scope)),
             DataSource.status != RecordStatus.DELETED,
         )
     )
     total_sources = sources_res.scalar() or 0
 
     claims_res = await db.execute(
-        select(func.count(Claim.id)).where(Claim.organization_id == org_id)
+        select(func.count(Claim.id)).where(Claim.id.in_(visible))
     )
     total_claims = claims_res.scalar() or 0
 
     verified_res = await db.execute(
         select(func.count(Claim.id)).where(
-            Claim.organization_id == org_id,
+            Claim.id.in_(visible),
             Claim.status == ClaimStatus.VERIFIED,
         )
     )
@@ -356,7 +395,8 @@ async def list_governance_domains(
         select(func.count(ClaimConflict.id))
         .join(Claim, ClaimConflict.claim_a_id == Claim.id)
         .where(
-            Claim.organization_id == org_id,
+            conflict_scope(visible),
+            Claim.id.in_(visible),
             ClaimConflict.resolution_status != ConflictStatus.RESOLVED,
         )
     )
@@ -365,14 +405,14 @@ async def list_governance_domains(
     trust_res = await db.execute(
         select(func.avg(ClaimTrustScore.overall_score))
         .join(Claim, ClaimTrustScore.claim_id == Claim.id)
-        .where(Claim.organization_id == org_id)
+        .where(Claim.id.in_(visible))
     )
     avg_trust = trust_res.scalar()
     avg_trust_pct = round(float(avg_trust) * 100, 1) if avg_trust is not None and float(avg_trust) <= 1.0 else (round(float(avg_trust), 1) if avg_trust is not None else None)
 
     folders_res = await db.execute(
         select(Folder)
-        .where(Folder.organization_id == org_id, Folder.depth == 0)
+        .where(Folder.id.in_(folders), Folder.depth == 0)
         .order_by(Folder.created_at.asc())
     )
     root_folders = folders_res.scalars().all()

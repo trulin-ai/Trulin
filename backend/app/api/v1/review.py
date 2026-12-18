@@ -319,23 +319,9 @@ async def execute_claim_review_action(
 
 
 @router.get("/certification/ae3/reconciliation")
-async def get_ae3_reconciliation_report() -> dict[str, Any]:
-    """Retrieve Sprint AE-3 Trust-Tiered Certification reconciliation report and quality gate scorecard."""
-    import json
-    from pathlib import Path
-    report_path = Path(__file__).resolve().parent.parent.parent.parent.parent / "research" / "certification_ae3" / "reconciliation_report.json"
-    if not report_path.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AE-3 reconciliation report not found.")
-    return json.loads(report_path.read_text(encoding="utf-8"))
-
-
 @router.get("/certification/ae3/metrics")
-async def get_ae3_dashboard_metrics() -> dict[str, Any]:
-    """Retrieve real-time Sprint AE-3 continuous dashboard metrics."""
-    import json
-    from pathlib import Path
-    report_path = Path(__file__).resolve().parent.parent.parent.parent.parent / "research" / "certification_ae3" / "reconciliation_report.json"
-    if not report_path.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AE-3 reconciliation report not found.")
-    data = json.loads(report_path.read_text(encoding="utf-8"))
-    return data.get("dashboard_metrics", {})
+async def get_ae3_reconciliation_report(
+    visible=Depends(governance_claim_ids(Permission.DECISIONS_AUDIT)),
+):
+    # Offline files have no organization, workspace or evidence binding.
+    raise HTTPException(404, "No workspace certification available.")

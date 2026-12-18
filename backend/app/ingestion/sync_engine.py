@@ -253,6 +253,9 @@ class SyncEngine:
                         existing_claims = await claim_repo.list_by_version(version.id)
                         is_changed = len(existing_claims) == 0
 
+                    if doc.organization_id != source.organization_id:
+                        raise ValueError("Cross-tenant document returned by connector.")
+
                     if not is_changed:
                         documents_skipped_count += 1
                         continue

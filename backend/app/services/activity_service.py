@@ -48,10 +48,27 @@ class ActivityService:
         domain: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        targets=None,
     ) -> tuple[list[UserActivityLog], int]:
         """Fetch paginated activity logs for an organization."""
         query = select(UserActivityLog).where(UserActivityLog.organization_id == organization_id)
         count_query = select(func.count(UserActivityLog.id)).where(UserActivityLog.organization_id == organization_id)
+
+        if targets is not None:
+            from sqlalchemy import String, cast, or_
+            allowed_parts = []
+            for kind, ids in targets.items():
+                if hasattr(ids, "subquery"):
+                    ids = select(cast(ids.subquery().c.id, String))
+                else:
+                    ids = select(cast(ids, String))
+                allowed_parts.append(
+                    (UserActivityLog.target_type == kind)
+                    & UserActivityLog.target_id.in_(ids)
+                )
+            allowed = or_(*allowed_parts)
+            query = query.where(allowed)
+            count_query = count_query.where(allowed)
 
         if user_id:
             query = query.where(UserActivityLog.user_id == user_id)

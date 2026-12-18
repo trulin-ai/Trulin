@@ -376,9 +376,8 @@ async def _resolve_workspace_folder_ids(
     ws_id: Optional[uuid.UUID],
 ) -> Optional[set[uuid.UUID]]:
     """
-    In Trulin's current schema, workspace_id maps to a Folder subtree (folders.id
-    plus any descendant folders within the same organization). Returns None when
-    no workspace filter is active.
+    Resolve a Folder subtree (folders.id plus any descendant folders within the same organization).
+    Returns None when no workspace filter is active.
     """
     if ws_id is None:
         return None
@@ -393,10 +392,55 @@ async def _resolve_workspace_folder_ids(
         children_map.setdefault(pid, []).append(fid)
 
     if ws_id not in all_ids:
-        return {ws_id}
+        return set()
 
     allowed: set[uuid.UUID] = set()
     queue = [ws_id]
+    while queue:
+        curr = queue.pop(0)
+        if curr in allowed:
+            continue
+        allowed.add(curr)
+        queue.extend(children_map.get(curr, []))
+    return allowed
+
+
+async def _resolve_scoped_folder_ids(
+    session: AsyncSession,
+    org_id: uuid.UUID,
+    args: Dict[str, Any],
+    principal: Optional[McpPrincipal] = None,
+) -> Optional[set[uuid.UUID]]:
+    """Resolve allowed folder IDs for either a UUID folder ID or string workspace key; fail closed."""
+    p_ws = str(principal.workspace_id).strip() if principal and principal.workspace_id else None
+    a_ws = str(args.get("workspace_id")).strip() if args.get("workspace_id") else None
+    if p_ws and p_ws.lower() != "all" and a_ws and a_ws.lower() != "all" and a_ws != p_ws:
+        raise PermissionError("Forbidden: Workspace scope mismatch for MCP principal")
+
+    effective_ws = p_ws if (p_ws and p_ws.lower() != "all") else (a_ws if (a_ws and a_ws.lower() != "all") else None)
+    if effective_ws is None:
+        return None
+
+    try:
+        ws_uuid = uuid.UUID(effective_ws)
+    except ValueError:
+        ws_uuid = None
+
+    if ws_uuid is not None:
+        return await _resolve_workspace_folder_ids(session, org_id, ws_uuid)
+
+    res = await session.execute(
+        select(Folder.id, Folder.parent_id, Folder.workspace_id).where(Folder.organization_id == org_id)
+    )
+    rows = res.all()
+    children_map: Dict[Optional[uuid.UUID], List[uuid.UUID]] = {}
+    queue: List[uuid.UUID] = []
+    for fid, pid, f_ws in rows:
+        children_map.setdefault(pid, []).append(fid)
+        if f_ws == effective_ws:
+            queue.append(fid)
+
+    allowed: set[uuid.UUID] = set()
     while queue:
         curr = queue.pop(0)
         if curr in allowed:
@@ -431,32 +475,28 @@ async def persist_mcp_audit_event(
     target_title: str,
     details: Dict[str, Any],
 ) -> None:
-    """Persists an MCP audit event to user_activity_logs (intended to support compliance review)."""
-    try:
-        async with session.begin_nested():
-            org_exists = await session.execute(select(Organization.id).where(Organization.id == organization_id))
-            if not org_exists.scalar_one_or_none():
-                return
-            log_entry = UserActivityLog(
-                organization_id=organization_id,
-                user_id=None,
-                user_name=actor_id[:255] if actor_id else "mcp-agent",
-                user_role=actor_role[:50] if actor_role else "support",
-                action_type=action_type[:100],
-                target_type="mcp_tool",
-                target_id=target_id[:255] if target_id else None,
-                target_title=target_title[:500] if target_title else None,
-                domain="MCP",
-                details={
-                    **details,
-                    "audit_note": "Audit event intended to support compliance review",
-                },
-            )
-            session.add(log_entry)
-            await session.flush()
-    except Exception:
-        # Never crash MCP tool execution if audit persistence encounters a transient DB state
-        pass
+    """Persists an MCP audit event to user_activity_logs; fails closed if audit persistence fails."""
+    async with session.begin_nested():
+        org_exists = await session.execute(select(Organization.id).where(Organization.id == organization_id))
+        if not org_exists.scalar_one_or_none():
+            raise RuntimeError(f"Audit persistence failed: organization {organization_id} not found")
+        log_entry = UserActivityLog(
+            organization_id=organization_id,
+            user_id=None,
+            user_name=actor_id[:255] if actor_id else "mcp-agent",
+            user_role=actor_role[:50] if actor_role else "support",
+            action_type=action_type[:100],
+            target_type="mcp_tool",
+            target_id=target_id[:255] if target_id else None,
+            target_title=target_title[:500] if target_title else None,
+            domain="MCP",
+            details={
+                **details,
+                "audit_note": "Audit event intended to support compliance review",
+            },
+        )
+        session.add(log_entry)
+        await session.flush()
 
 
 # -------------------------------------------------------------
@@ -468,8 +508,7 @@ async def handle_get_trusted_context(
     principal: Optional[McpPrincipal] = None,
 ) -> Dict[str, Any]:
     org_id = _resolve_org_uuid(args, principal)
-    ws_id = _resolve_workspace_uuid(args, principal)
-    allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
+    allowed_folder_ids = await _resolve_scoped_folder_ids(session, org_id, args, principal)
 
     agent_id_str = (principal.agent_id if principal else None) or args.get("agent_id") or "88888888-8888-8888-8888-888888888888"
     try:
@@ -636,6 +675,7 @@ async def handle_evaluate_decision(
     action_type = args.get("action_type") or args.get("decision") or "Evaluate enterprise request"
     
     org_id = _resolve_org_uuid(args, principal)
+    allowed_folder_ids = await _resolve_scoped_folder_ids(session, org_id, args, principal)
 
     context_items = []
     for c in args.get("candidate_claims", []):
@@ -662,6 +702,10 @@ async def handle_evaluate_decision(
                 selectinload(Claim.trust_scores)
             )
         )
+        if allowed_folder_ids is not None:
+            retrieval_query = retrieval_query.where(
+                Claim.evidence.any(ClaimEvidence.document.has(Document.folder_id.in_(allowed_folder_ids)))
+            )
         if action_tokens:
             token_conds = [Claim.claim_text.ilike(f"%{t}%") for t in action_tokens]
             retrieval_query = retrieval_query.where(or_(*token_conds))
@@ -742,8 +786,7 @@ async def handle_search_claims(
     principal: Optional[McpPrincipal] = None,
 ) -> Dict[str, Any]:
     org_id = _resolve_org_uuid(args, principal)
-    ws_id = _resolve_workspace_uuid(args, principal)
-    allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
+    allowed_folder_ids = await _resolve_scoped_folder_ids(session, org_id, args, principal)
 
     search_text = args.get("search_text", "").strip()
     status_filter = args.get("status", "verified")
@@ -852,8 +895,7 @@ async def handle_check_conflicts(
     principal: Optional[McpPrincipal] = None,
 ) -> Dict[str, Any]:
     org_id = _resolve_org_uuid(args, principal)
-    ws_id = _resolve_workspace_uuid(args, principal)
-    allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
+    allowed_folder_ids = await _resolve_scoped_folder_ids(session, org_id, args, principal)
     claim_text = args.get("claim_text", "").strip()
 
     ClaimA = aliased(Claim)
@@ -920,8 +962,7 @@ async def handle_get_lineage(
 ) -> Dict[str, Any]:
     from app.services.lineage_service import LineageService
     org_id = _resolve_org_uuid(args, principal)
-    ws_id = _resolve_workspace_uuid(args, principal)
-    allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_id)
+    allowed_folder_ids = await _resolve_scoped_folder_ids(session, org_id, args, principal)
 
     claim_id_str = args.get("claim_id")
     service = LineageService(session)
@@ -1063,14 +1104,15 @@ async def execute_mcp_tool(
     if not handler:
         raise ValueError(f"Tool '{tool_name}' not found. Available tools: {list(TOOL_HANDLERS.keys())}")
 
-    # Central authorization choke point: entitlement & admin-only gate (uses effective_role)
-    if principal is not None:
-        if not principal.can_use_tool(tool_name):
-            raise PermissionError(f"Forbidden: Token is not authorized for tool '{tool_name}'")
-        if tool_name in ADMIN_ONLY_TOOLS:
-            eff_role = (principal.effective_role or "").strip().lower()
-            if eff_role not in ADMIN_CAPABLE_ROLES and not principal.is_platform_operator:
-                raise PermissionError(f"Forbidden: Tool '{tool_name}' requires admin role")
+    # Central authorization choke point: fail closed if principal is missing
+    if principal is None:
+        raise PermissionError("Forbidden: Authentication principal is required for MCP tool execution")
+    if not principal.can_use_tool(tool_name):
+        raise PermissionError(f"Forbidden: Token is not authorized for tool '{tool_name}'")
+    if tool_name in ADMIN_ONLY_TOOLS:
+        eff_role = (principal.effective_role or "").strip().lower()
+        if eff_role not in ADMIN_CAPABLE_ROLES and not principal.is_platform_operator:
+            raise PermissionError(f"Forbidden: Tool '{tool_name}' requires admin role")
 
     clean_args = _strip_reserved_keys(arguments)
     result = await handler(session, clean_args, principal=principal)
@@ -1101,15 +1143,10 @@ async def execute_mcp_resource(
     session: AsyncSession,
     principal: Optional[McpPrincipal] = None,
 ) -> Dict[str, Any]:
+    if principal is None:
+        raise PermissionError("Forbidden: Authentication principal is required for MCP resource access")
     org_id = _resolve_org_uuid({}, principal)
-
-    ws_uuid = None
-    if principal and principal.workspace_id and str(principal.workspace_id).lower() != "all":
-        try:
-            ws_uuid = uuid.UUID(str(principal.workspace_id))
-        except Exception:
-            ws_uuid = None
-    allowed_folder_ids = await _resolve_workspace_folder_ids(session, org_id, ws_uuid)
+    allowed_folder_ids = await _resolve_scoped_folder_ids(session, org_id, {}, principal)
 
     if uri == "context://claims/verified":
         stmt = (

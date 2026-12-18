@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: trulin_test
       POSTGRES_USER: trulin_test
-      POSTGRES_PASSWORD: "${TRULIN_TEST_POSTGRES_PASSWORD:?Set local test value}"
+      POSTGRES_PASSWORD: local-only-test-password
     ports:
       - "127.0.0.1:${TRULIN_TEST_PG_PORT:-55439}:5432"
     volumes:
@@ -26,15 +26,15 @@ services:
     environment:
       APP_ENV: test
       LLM_PROVIDER: mock
-      DATABASE_URL: ""
+      DATABASE_URL: postgresql+asyncpg://trulin_test:local-only-test-password@postgres:5432/trulin_test
       POSTGRES_SERVER: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: trulin_test
       POSTGRES_USER: trulin_test
-      POSTGRES_PASSWORD: "${TRULIN_TEST_POSTGRES_PASSWORD:?Set local test value}"
-      JWT_SECRET_KEY: "${TRULIN_TEST_JWT_SECRET_KEY:?Set local test value}"
-      SECRET_KEY: "${TRULIN_TEST_SECRET_KEY:?Set local test value}"
-      MCP_PERMIT_KEYS: "${TRULIN_TEST_MCP_PERMIT_KEYS:?Set local test value}"
+      POSTGRES_PASSWORD: local-only-test-password
+      JWT_SECRET_KEY: trulin-local-test-jwt-secret-not-for-production-0001
+      SECRET_KEY: trulin-local-test-app-secret-not-for-production-0001
+      MCP_PERMIT_KEYS: '{"test":"trulin-local-test-permit-key-not-for-production-0001"}'
       MCP_PERMIT_ACTIVE_KID: test
     depends_on:
       postgres:

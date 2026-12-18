@@ -172,9 +172,11 @@ async def get_ledger_tokens(
 async def get_merkle_status(
     organization_id: uuid.UUID,
     session: Optional[AsyncSession] = None,
+    *, tokens: Optional[List[str]] = None,
 ) -> MerkleLedgerStatusResponse:
     """Returns the current Merkle tree root and anchoring metrics."""
-    tokens = await get_ledger_tokens(organization_id, session)
+    if tokens is None:
+        tokens = await get_ledger_tokens(organization_id, session)
     root_hash, levels = build_merkle_tree(tokens)
     depth = max(1, len(levels) - 1)
     batch_height = len(tokens)
@@ -193,9 +195,11 @@ async def generate_compliance_certificate(
     audit_token: str,
     organization_id: uuid.UUID,
     session: Optional[AsyncSession] = None,
+    *, tokens: Optional[List[str]] = None,
 ) -> MerkleCertificateResponse:
     """Generates an official cryptographic compliance certificate for an audited decision."""
-    tokens = await get_ledger_tokens(organization_id, session)
+    if tokens is None:
+        tokens = await get_ledger_tokens(organization_id, session)
     proof_resp = generate_merkle_proof(audit_token, tokens)
 
     decision_id = None
@@ -205,16 +209,19 @@ async def generate_compliance_certificate(
 
     if session:
         try:
-            stmt = select(DecisionEvaluation).where(DecisionEvaluation.audit_token == audit_token)
+            stmt = select(DecisionEvaluation).where(
+                DecisionEvaluation.audit_token == audit_token,
+                DecisionEvaluation.organization_id == organization_id,
+            )
             res = await session.execute(stmt)
-            dec = res.scalar_one_or_none()
+            dec = res.scalar_one()
             if dec:
                 decision_id = str(dec.id)
                 actor_id = dec.actor_id
                 actor_role = dec.actor_role
                 verdict = dec.verdict
         except Exception as e:
-            logger.debug(f"Failed to fetch decision details: {e}")
+            raise
 
     cert_id = f"CERT-EU12-{uuid.uuid4().hex[:12].upper()}"
     seal_hash = hashlib.sha256(f"{cert_id}:{proof_resp.root_hash}:{audit_token}".encode("utf-8")).hexdigest()

@@ -8,6 +8,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.workspace_scope import visible_workspaces
+from app.db.models.organization import Organization
 from app.db.repositories.chat_repository import ChatRepository
 from app.decision_engine.evaluator import DecisionEvaluator
 from app.llm.factory import get_llm_provider
@@ -174,9 +176,16 @@ class ChatService:
         session_obj = await self.repo.get_session(session_id)
         recent_history: list[dict[str, str]] = []
         if session_obj and session_obj.messages:
+            org_obj = await self.session.get(Organization, session_obj.organization_id)
+            visible_ws = set(
+                visible_workspaces(org_obj.governance_config if org_obj else None, session_obj.user_id)
+            )
             for m in session_obj.messages[-6:]:
                 # Prior answers may contain citations from a now-revoked workspace.
-                # Rewrite using user questions only and retrieve fresh authorized evidence.
+                # Rewrite using user questions only (still within visible workspaces) and retrieve fresh authorized evidence.
+                msg_ws = (m.metadata_json or {}).get("workspace_id")
+                if msg_ws and msg_ws != "all" and msg_ws not in visible_ws:
+                    continue
                 if m.role == "user" and m.content:
                     recent_history.append({"role": m.role, "content": m.content})
 

@@ -8,12 +8,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.resource_access import active_member
+from app.api.resource_access import active_member, decision_scope
 from app.core.workspace_scope import visible_workspaces
 from app.db.database import get_db
 from app.db.models.chat import ChatMessage, ChatSession
+from app.db.models.claim import Claim
+from app.db.models.decision_evaluation import DecisionEvaluation
+from app.db.models.document import Document
+from app.db.models.folder import Folder
 from app.db.models.organization import Organization
 from app.db.models.user import User
+from app.db.repositories.claim_repository import scoped_claim_ids
 from app.services.chat_service import ChatService
 from app.services.feedback_telemetry_service import (
     FeedbackSubmitRequest,
@@ -105,11 +110,184 @@ def _serialize_session(session: ChatSession, include_messages: bool = False) -> 
     return result
 
 
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return uuid.UUID(value.strip())
+    except ValueError:
+        return None
+
+
+def _extract_message_refs(meta: dict[str, Any]) -> tuple[set[str], set[str], str | None]:
+    """Collect claim IDs, document IDs, and audit ID referenced in stored message metadata."""
+    claim_refs: set[str] = set()
+    doc_refs: set[str] = set()
+
+    for cit in meta.get("citations") or []:
+        if isinstance(cit, dict):
+            if cit.get("claim_id") is not None:
+                claim_refs.add(str(cit["claim_id"]))
+            if cit.get("document_id") is not None:
+                doc_refs.add(str(cit["document_id"]))
+
+    for key in ("retrieved_claim_ids", "omitted_retrieved_claims"):
+        for cid in meta.get(key) or []:
+            if cid is not None:
+                claim_refs.add(str(cid))
+
+    for item in meta.get("retrieval_trust_breakdown") or []:
+        if isinstance(item, dict) and item.get("claim_id") is not None:
+            claim_refs.add(str(item["claim_id"]))
+
+    for conflict in meta.get("conflicts") or []:
+        if isinstance(conflict, dict):
+            for field in ("claim_a_id", "claim_b_id", "resolved_claim_id"):
+                if conflict.get(field) is not None:
+                    claim_refs.add(str(conflict[field]))
+
+    structured = meta.get("structured_answer")
+    if isinstance(structured, dict):
+        for cit in structured.get("citations") or []:
+            if isinstance(cit, dict):
+                if cit.get("claim_id") is not None:
+                    claim_refs.add(str(cit["claim_id"]))
+                if cit.get("document_id") is not None:
+                    doc_refs.add(str(cit["document_id"]))
+        for claim_item in structured.get("claims") or []:
+            if isinstance(claim_item, dict) and claim_item.get("claim_id") is not None:
+                claim_refs.add(str(claim_item["claim_id"]))
+
+    audit_id = meta.get("audit_id")
+    return claim_refs, doc_refs, (str(audit_id) if audit_id else None)
+
+
+def _redact_message_dict(message: ChatMessage, reason: str) -> dict[str, Any]:
+    """Fail-closed redaction for stored messages whose workspace or evidence access was revoked."""
+    data = message.to_dict()
+    meta = data.get("metadata_json") or {}
+    if message.role == "user":
+        data["content"] = "[Message withheld: workspace access has been revoked.]"
+        data["metadata_json"] = {"revoked": True, "reason": reason}
+    else:
+        data["content"] = "[Content withheld: underlying workspace or evidence access has been revoked.]"
+        data["metadata_json"] = {
+            "revoked": True,
+            "answer_status": "WITHHELD",
+            "mode": meta.get("mode"),
+            "reason": reason,
+        }
+    return data
+
+
+async def _serialize_scoped_session(
+    db: AsyncSession,
+    session: ChatSession,
+    user: User,
+) -> dict[str, Any]:
+    """Serialize a chat session while redacting stored messages referencing revoked context."""
+    result = session.to_dict()
+    messages = list(session.messages or [])
+    if not messages:
+        result["messages"] = []
+        return result
+
+    org = await db.get(Organization, user.organization_id)
+    visible = set(visible_workspaces(org.governance_config if org else None, user.id))
+    session_ws = session.workspace_id or "all"
+    allowed_workspaces = visible if session_ws == "all" else {session_ws}
+    allowed_folders = select(Folder.id).where(
+        Folder.organization_id == user.organization_id,
+        Folder.workspace_id.in_(allowed_workspaces),
+    )
+    allowed_claims_subq = scoped_claim_ids(user.organization_id, allowed_folders)
+
+    parsed_claims: set[uuid.UUID] = set()
+    parsed_docs: set[uuid.UUID] = set()
+    audit_ids: set[str] = set()
+    per_msg_refs: list[tuple[set[str], set[str], str | None]] = []
+
+    for msg in messages:
+        meta = msg.metadata_json or {}
+        c_refs, d_refs, a_id = _extract_message_refs(meta)
+        per_msg_refs.append((c_refs, d_refs, a_id))
+        for raw in c_refs:
+            if (uid := _parse_uuid(raw)) is not None:
+                parsed_claims.add(uid)
+        for raw in d_refs:
+            if (uid := _parse_uuid(raw)) is not None:
+                parsed_docs.add(uid)
+        if a_id:
+            audit_ids.add(a_id)
+
+    visible_claims: set[uuid.UUID] = set()
+    if parsed_claims:
+        res = await db.execute(allowed_claims_subq.where(Claim.id.in_(parsed_claims)))
+        visible_claims = set(res.scalars().all())
+
+    visible_docs: set[uuid.UUID] = set()
+    if parsed_docs:
+        res = await db.execute(
+            select(Document.id).where(
+                Document.organization_id == user.organization_id,
+                Document.folder_id.in_(allowed_folders),
+                Document.id.in_(parsed_docs),
+            )
+        )
+        visible_docs = set(res.scalars().all())
+
+    revoked_audits: set[str] = set()
+    if audit_ids:
+        existing_res = await db.execute(
+            select(DecisionEvaluation.audit_id).where(
+                DecisionEvaluation.organization_id == user.organization_id,
+                DecisionEvaluation.audit_id.in_(audit_ids),
+            )
+        )
+        existing_audits = set(existing_res.scalars().all())
+        if existing_audits:
+            scoped_res = await db.execute(
+                select(DecisionEvaluation.audit_id).where(
+                    DecisionEvaluation.organization_id == user.organization_id,
+                    DecisionEvaluation.audit_id.in_(existing_audits),
+                    decision_scope((user.organization_id, session_ws), allowed_claims_subq),
+                )
+            )
+            allowed_audits = set(scoped_res.scalars().all())
+            revoked_audits = existing_audits - allowed_audits
+
+    serialized: list[dict[str, Any]] = []
+    for msg, (c_refs, d_refs, a_id) in zip(messages, per_msg_refs):
+        meta = msg.metadata_json or {}
+        msg_ws = meta.get("workspace_id")
+        if msg_ws and msg_ws != "all" and msg_ws not in visible:
+            serialized.append(_redact_message_dict(msg, "workspace_access_revoked"))
+            continue
+        if any((_parse_uuid(raw) not in visible_claims) for raw in c_refs):
+            serialized.append(_redact_message_dict(msg, "evidence_access_revoked"))
+            continue
+        if any((_parse_uuid(raw) not in visible_docs) for raw in d_refs):
+            serialized.append(_redact_message_dict(msg, "document_access_revoked"))
+            continue
+        if a_id and a_id in revoked_audits:
+            serialized.append(_redact_message_dict(msg, "decision_access_revoked"))
+            continue
+        serialized.append(msg.to_dict())
+
+    result["messages"] = serialized
+    return result
+
+
 async def _owned_session_ids(db: AsyncSession, user: User) -> set[str]:
+    org = await db.get(Organization, user.organization_id)
+    visible = visible_workspaces(org.governance_config, user.id)
     result = await db.execute(
         select(ChatSession.id).where(
             ChatSession.organization_id == user.organization_id,
             ChatSession.user_id == user.id,
+            ChatSession.workspace_id.in_(set(visible) | {"all"}),
         )
     )
     return {str(session_id) for session_id in result.scalars().all()}
@@ -183,7 +361,7 @@ async def get_chat_session(
     db: AsyncSession = Depends(get_db),
 ):
     session = await _get_owned_session(db, session_id, current_user)
-    return _serialize_session(session, include_messages=True)
+    return await _serialize_scoped_session(db, session, current_user)
 
 
 @router.patch("/sessions/{session_id}")

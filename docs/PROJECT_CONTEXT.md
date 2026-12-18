@@ -33,6 +33,10 @@ Static implementation does not certify runtime behavior, completeness, security,
 - **Governance/review:** conflict/trust/decision engines and persisted review records feed API/UI. Decision vocabulary is inconsistent with intended contract (TR-005); approval pagination is fixed-limit (TR-008).
 - **MCP:** authentication/principal/permissions/permit/trust/approval/tool/audit controls are represented across services and persistence. End-to-end tenant and execution guarantees are not established (TR-018/TR-019).
 
+## Phase 3B.3A status (2026-12-18)
+
+Resource authorization changes are present for the remaining HTTP resource families and are documented in `PHASE_3B3A.md`. Static compilation and frontend verification passed. The initial resource regression reproduced 16 defects and the first corrected run passed 16 focused tests. A repeat backend run was blocked by the automatic escalation quota after an adjacent test exposed a migrated enum mismatch, which was corrected to use the actual `inactive` enum value. Final backend runtime verification remains incomplete. TR-018 and TR-019 remain open. No staging, commit, push, deployment, Neon configuration or paid operation occurred.
+
 ## Constraints
 - Authenticated organization membership is authoritative; request-supplied tenant/workspace IDs are not authorization.
 - Scope all related records and jobs by tenant/workspace; preserve document-version evidence provenance.

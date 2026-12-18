@@ -119,3 +119,49 @@ async def require_isolated_document(db, document_id, visible_ids):
     )
     if await db.scalar(affected.where(~Claim.id.in_(visible_ids))) or await db.scalar(unsafe):
         raise HTTPException(409, "Document requires a provenance review before modification.")
+
+
+def workspace_access(permission: Permission):
+    async def authorize(scope=Depends(workspace_membership), user=Depends(active_member)):
+        if not has_permission(user.role, permission):
+            raise HTTPException(403, "Insufficient operation permissions.")
+        return scope
+
+    return authorize
+
+
+def workspace_sources(db, scope):
+    """Connectors belong to a tenant. Never expose a connector spanning other folders."""
+    from sqlalchemy import or_
+    from app.db.models.data_source import DataSource
+    from app.db.models.document import Document
+    from app.services.folder_service import FolderService
+
+    folders = FolderService(db, scope[1]).folder_ids(scope[0])
+    outside = select(Document.id).where(
+        Document.source_id == DataSource.id,
+        or_(Document.organization_id != scope[0], Document.folder_id.is_(None),
+            ~Document.folder_id.in_(folders)),
+    ).correlate(DataSource)
+    return select(DataSource.id).where(
+        DataSource.organization_id == scope[0], ~outside.exists()
+    ).correlate(None)
+
+
+def decision_scope(scope, claim_ids):
+    """Every context item must identify visible evidence. Exclude unbound legacy rows."""
+    from sqlalchemy import String, case, cast, func, literal, or_
+    from app.db.models.claim import Claim
+    from app.db.models.decision_evaluation import DecisionEvaluation as Decision
+
+    items = Decision.context_items
+    array = case((func.json_typeof(items) == 'array', items), else_=literal('[]', type_=items.type))
+    item = func.json_array_elements(array).table_valued('value').alias('evidence')
+    version = item.c.value.op('->>')('claim_version')
+    matched = select(Claim.id).where(
+        Claim.id.in_(claim_ids),
+        cast(Claim.id, String) == item.c.value.op('->>')('claim_id'),
+        or_(version.is_(None), version == cast(Claim.document_version_id, String)),
+    ).correlate(item)
+    unsafe = select(1).select_from(item).where(~matched.exists()).correlate(Decision)
+    return (Decision.organization_id == scope[0]) & (func.json_array_length(array) > 0) & ~unsafe.exists()

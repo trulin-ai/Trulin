@@ -137,13 +137,14 @@ class MCPProxyService:
             self._tools[t.id] = t
 
     def list_proxy_tools(self, organization_id: str) -> List[ThirdPartyToolDefinition]:
+        org_str = str(organization_id)
         return [
             t for t in self._tools.values()
-            if t.organization_id == organization_id
+            if str(t.organization_id) == org_str
         ]
 
     def register_tool(self, tool: ThirdPartyToolDefinition, organization_id: str) -> ThirdPartyToolDefinition:
-        scoped = tool.model_copy(update={"organization_id": organization_id})
+        scoped = tool.model_copy(update={"organization_id": str(organization_id)})
         self._tools[scoped.id] = scoped
         return scoped
 
@@ -156,14 +157,15 @@ class MCPProxyService:
         workspace_id: Optional[str] = None,
         simulated: bool = False,
     ) -> ProxyToolExecuteResponse:
+        org_str = str(organization_id)
         tool_def = self._tools.get(req.tool_id)
         if not tool_def:
             for t in self._tools.values():
-                if t.name == req.tool_id and t.organization_id == organization_id:
+                if t.name == req.tool_id and str(t.organization_id) == org_str:
                     tool_def = t
                     break
 
-        if not tool_def or tool_def.organization_id != organization_id:
+        if not tool_def or str(tool_def.organization_id) != org_str:
             raise ValueError(f"Third-party tool '{req.tool_id}' not found in organization proxy registry")
 
         proposal = ToolCallProposal(
