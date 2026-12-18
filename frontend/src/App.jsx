@@ -1178,9 +1178,13 @@ export default function App() {
   const [activeChatSessionId, setActiveChatSessionId] = useState(() => initialUrlState?.chatSession || null);
 
   const fetchChatSessions = async () => {
+    if (!token || !activeOrg?.id) {
+      setChatSessions([]);
+      return;
+    }
     try {
       const workspaceParam = activeWorkspace?.id && activeWorkspace.id !== 'all' ? `&workspace_id=${activeWorkspace.id}` : '';
-      const res = await fetch(`/v1/chat/sessions?organization_id=${activeOrg?.id || '11111111-1111-1111-1111-111111111111'}${workspaceParam}`);
+      const res = await fetch(`/v1/chat/sessions?organization_id=${activeOrg.id}${workspaceParam}`);
       if (res.ok) {
         const data = await res.json();
         setChatSessions(data);
@@ -1225,7 +1229,7 @@ export default function App() {
 
   useEffect(() => {
     fetchChatSessions();
-  }, [activeOrg?.id, activeWorkspace?.id]);
+  }, [token, activeOrg?.id, activeWorkspace?.id]);
 
   // -------------------------------------------------------------
   // Browser URL Routing & History Sync Engine
@@ -1487,8 +1491,13 @@ export default function App() {
   // Organization Management & Dynamic Data Fetching
   // -------------------------------------------------------------
   const fetchOrganizations = async () => {
+    if (!token) {
+      setOrganizations([]);
+      setActiveOrg(null);
+      return;
+    }
     try {
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch('/v1/organizations/my-organizations', { headers });
       if (res.ok) {
         const orgs = await res.json();
@@ -2100,7 +2109,7 @@ export default function App() {
 
   useEffect(() => {
     fetchOrganizations();
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     setDbDocuments([]);
