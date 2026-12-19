@@ -365,6 +365,10 @@ class ClaimRepairEngine:
             else:
                 claim.status = ClaimStatus.REVIEW
                 claim.gates.clause_entails_claim = False
+        elif rule.disposition == RepairDisposition.SPLIT:
+            # Keep split parent compound claim quarantined in REVIEW even if evaluate_claim_v3 mutated gates
+            claim.status = ClaimStatus.REVIEW
+            claim.gates.clause_entails_claim = False
 
         # 4. Construct audit record
         rec = ClaimRepairRecord(

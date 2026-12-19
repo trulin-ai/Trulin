@@ -918,22 +918,17 @@ async def update_member_role(
     org_id: uuid.UUID,
     user_id: uuid.UUID,
     data: OrganizationMemberRoleUpdate,
+    actor: User = Depends(organization_access(Permission.ORG_MEMBERS_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Update a team member's role (Admin, Data Steward, Auditor, Operator, Developer)."""
-    stmt = select(User).where((User.id == user_id) & (User.organization_id == org_id)).limit(1)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found in this organization.")
-
+    from app.api.v1.users import update_user
+    from app.schemas.user import UserUpdate
     try:
-        user.role = UserRole(data.role.lower())
+        role = UserRole(data.role.lower())
     except ValueError:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid role '{data.role}'.")
-
-    await db.commit()
-    await db.refresh(user)
+        raise HTTPException(400, "Invalid member role.")
+    user = await update_user(user_id, UserUpdate(role=role), actor, db)
 
     return OrganizationMemberResponse(
         id=user.id,
@@ -953,17 +948,12 @@ async def update_member_role(
 async def remove_member(
     org_id: uuid.UUID,
     user_id: uuid.UUID,
+    actor: User = Depends(organization_access(Permission.ORG_MEMBERS_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Remove a member from the organization workspace."""
-    stmt = select(User).where((User.id == user_id) & (User.organization_id == org_id)).limit(1)
-    res = await db.execute(stmt)
-    user = res.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found.")
-
-    user.status = RecordStatus.DEPRECATED
-    await db.commit()
+    from app.api.v1.users import delete_user
+    await delete_user(user_id, None, actor, db)
     return None
 
 

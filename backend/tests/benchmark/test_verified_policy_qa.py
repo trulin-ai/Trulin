@@ -44,6 +44,7 @@ def test_license_transfer_obligation_contract():
             "predicate": "must_obtain_consent_for",
             "object": "License transfer",
             "trust_score": 0.95,
+            "modality": "CANNOT",
             "certification_tier": "HUMAN_CERTIFIED",
         }
     ]
@@ -182,7 +183,8 @@ def test_onedrive_retention_conflict_pathways():
     assert len(contract.conflict_analysis.pathways) == 2
     assert "Path A" in contract.conflict_analysis.pathways[0].path_label
     assert "Path B" in contract.conflict_analysis.pathways[1].path_label
-    assert "No autonomous action recommended" in contract.conflict_analysis.recommended_action
+    assert "confirm" in contract.conflict_analysis.recommended_action.lower()
+    assert "before acting" in contract.conflict_analysis.recommended_action.lower()
     assert "### 🔀 Policy Pathways & Conflict Audit" in markdown
 
 
@@ -220,7 +222,7 @@ def test_conflict_classification_needs_clarification_on_tables():
 
     assert contract.conflict_analysis is not None
     assert contract.conflict_analysis.conflict_type == ConflictClassificationType.NEEDS_SOURCE_CLARIFICATION.value
-    assert "tabular matrices" in contract.conflict_analysis.conflict_summary.lower()
+    assert "lack explicit scope or provenance metadata" in contract.conflict_analysis.conflict_summary.lower()
 
 
 # =====================================================================
@@ -228,7 +230,7 @@ def test_conflict_classification_needs_clarification_on_tables():
 # =====================================================================
 
 def test_section_context_strictly_non_normative():
-    query = "Explain the general policy section"
+    query = "Explain the Affiliates enrollment license policy"
     citations = [
         {
             "source_index": 1,
@@ -275,10 +277,32 @@ def test_fail_closed_unrelated_topic():
     assert contract.verification_status == "NO_VERIFIED_RULE"
     assert contract.grounding_score == 0.0
     assert len(contract.verified_claims_used) == 0
-    assert "no verified policy records" in contract.bottom_line_answer.lower() or "no verified rule found" in contract.bottom_line_answer.lower()
+    ans_low = contract.bottom_line_answer.lower()
+    assert (
+        "no verified policy records" in ans_low
+        or "no verified rule found" in ans_low
+        or "no applicable authorized policy found" in ans_low
+    )
 
-    # Pass through AnswerVerifier to ensure zero hallucinations / false passes
+    # Natural-language abstention phrases must NEVER bypass AnswerVerifier citation checks.
     v_res = AnswerVerifier.verify(markdown, citations, has_conflicts=False)
-    assert v_res.verification_status == "NO_VERIFIED_RULE"
-    assert v_res.is_verified is True
-    assert len(v_res.hallucination_warnings) == 0
+    assert v_res.verification_status == "UNVERIFIED"
+    assert v_res.is_verified is False
+    assert v_res.grounding_score == 0.0
+
+    # Server-controlled abstention uses the structured builder (never marked verified factual answer).
+    v_abs = AnswerVerifier.build_application_abstention(status="NO_VERIFIED_RULE")
+    assert v_abs.verification_status == "NO_VERIFIED_RULE"
+    assert v_abs.is_verified is False
+    assert v_abs.is_abstention is True
+    assert v_abs.grounding_score == 0.0
+
+    # Negative security regression: arbitrary uncited factual claim with zero citations can NEVER return VERIFIED
+    v_uncited = AnswerVerifier.verify(
+        "Employees receive 45 days of paid sabbatical leave every two years.",
+        citations=[],
+        has_conflicts=False,
+    )
+    assert v_uncited.is_verified is False
+    assert v_uncited.verification_status == "UNVERIFIED"
+    assert v_uncited.grounding_score == 0.0

@@ -49,6 +49,7 @@ async def test_governance_scope(role, resolve, edit):
             a, b, review = claims = [Claim(organization_id=org, document_version_id=version.id,
                 claim_text=f"Records must be retained for {n} days.", claim_type="rule", status="active")
                 for n in (10, 20, 30)]
+            review.status = "candidate"
             db.add_all(claims)
             await db.flush()
             for claim in claims:
@@ -73,15 +74,17 @@ async def test_governance_scope(role, resolve, edit):
             async with AsyncSessionLocal() as db:
                 assert (await db.get(DataSource, source.id)).connection_config == source.connection_config
                 assert (await db.get(ClaimConflict, pair.id)).resolved_by is None
-                assert (await db.get(Claim, review.id)).status == "active"
+                assert (await db.get(Claim, review.id)).status == "candidate"
             result = await c.post(url, json=body)
             reviewed = await c.post(action, json={"action": "reject"})
             assert (result.status_code, reviewed.status_code) == (resolve, edit)
+            if edit == 200:
+                assert (await c.post(action, json={"action": "approve"})).status_code == 409
             async with AsyncSessionLocal() as db:
                 persisted = await db.get(ClaimConflict, pair.id)
                 assert persisted.resolved_by == (uid if resolve == 200 else None)
                 assert (await db.get(Claim, b.id)).status == ("outdated" if resolve == 200 else "active")
-                assert (await db.get(Claim, review.id)).status == ("rejected" if edit == 200 else "active")
+                assert (await db.get(Claim, review.id)).status == ("rejected" if edit == 200 else "candidate")
                 (await db.get(Organization, org)).governance_config = {"workspaces": [
                     {"id": "shared", "name": "Shared", "member_ids": []}]}
                 await db.commit()
@@ -93,7 +96,7 @@ async def test_governance_scope(role, resolve, edit):
                 await db.commit()
             assert (await c.post(action, json={"action": "approve"})).status_code in (401, 403)
             async with AsyncSessionLocal() as db:
-                assert (await db.get(Claim, review.id)).status == ("rejected" if edit == 200 else "active")
+                assert (await db.get(Claim, review.id)).status == ("rejected" if edit == 200 else "candidate")
     finally:
         from sqlalchemy import delete
         from app.db.models.human_review import HumanReview
@@ -163,7 +166,9 @@ async def test_current_and_historical_evidence_in_model_inputs(monkeypatch):
             chat = await c.post("/v1/chat/sessions", json={"organization_id": str(org), "workspace_id": "shared"})
             chat_id = chat.json()["id"]
             async with AsyncSessionLocal() as db:
-                db.add(ChatMessage(session_id=chat_id, role="user", content="Payroll records retention"))
+                db.add(ChatMessage(session_id=chat_id, role="user", content="Payroll records retention",
+                                   metadata_json={"workspace_id": "shared"}))
+                db.add(ChatMessage(session_id=chat_id, role="user", content="UnknownScopeSecret"))
                 await db.commit()
             provider = MockLLMProvider()
             provider.client = MagicMock()
@@ -203,6 +208,7 @@ async def test_current_and_historical_evidence_in_model_inputs(monkeypatch):
             assert answer.status_code == 200
             assert candidates == {claims[0].id}
             assert "Payroll records retention" in str(rewrite.await_args_list)
+            assert "UnknownScopeSecret" not in str(rewrite.await_args_list)
             assert [str(item.claim_id) for item in contexts[0].context] == [str(claims[0].id)]
             msg = answer.json()["assistant_message"]
             citations = msg["metadata_json"]["citations"]

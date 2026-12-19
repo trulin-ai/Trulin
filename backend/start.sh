@@ -9,13 +9,7 @@ fi
 
 if [ "${IS_DEV}" = "true" ]; then
     echo "==> [DEV] Running database migrations with Alembic..."
-    alembic upgrade head || {
-        echo "Notice: Alembic migrations skipped or pre-existing schema detected. Ensuring head is stamped..."
-        alembic stamp head 2>/dev/null || true
-    }
-
-    echo "==> [DEV] Ensuring DB schema is initialized..."
-    python -c "import asyncio; from app.db.init_db import init_db_schema; asyncio.run(init_db_schema())" || echo "Notice: Schema init handled by application."
+    alembic upgrade head || exit 1
 
     echo "==> [DEV] Ensuring demo knowledge is seeded..."
     python seed_demo_knowledge.py || echo "Notice: Demo knowledge already seeded."

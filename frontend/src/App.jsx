@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { isExpectedAbort } from './utils/apiClient.js';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { pollDocumentIngestionStatus, formatIngestionStage } from './utils/ingestionPolling';
 import {
   Home,
@@ -48,20 +49,20 @@ import {
   BookOpen
 } from 'lucide-react';
 import AuthLandingView from './components/AuthLandingView';
-import UserProfileStudio from './components/UserProfileStudio';
-import TeamAndActivityHub from './components/TeamAndActivityHub';
-import AgentChatPlayground from './components/AgentChatPlayground';
-import LiveIngestionStudio from './components/LiveIngestionStudio';
-import VisualLineageGraph from './components/VisualLineageGraph';
-import ContextCuratorStudio from './components/ContextCuratorStudio';
-import McpIntegrationStudio from './components/McpIntegrationStudio';
-import TrulinDocsCenter from './components/TrulinDocsCenter';
+const UserProfileStudio = lazy(() => import('./components/UserProfileStudio'));
+const TeamAndActivityHub = lazy(() => import('./components/TeamAndActivityHub'));
+const AgentChatPlayground = lazy(() => import('./components/AgentChatPlayground'));
+const LiveIngestionStudio = lazy(() => import('./components/LiveIngestionStudio'));
+const VisualLineageGraph = lazy(() => import('./components/VisualLineageGraph'));
+const ContextCuratorStudio = lazy(() => import('./components/ContextCuratorStudio'));
+const McpIntegrationStudio = lazy(() => import('./components/McpIntegrationStudio'));
+const TrulinDocsCenter = lazy(() => import('./components/TrulinDocsCenter'));
 import SignInModal from './components/SignInModal';
 import OrganizationSettingsModal from './components/OrganizationSettingsModal';
 import OrganizationSetupWizardModal from './components/OrganizationSetupWizardModal';
 import HomeOverview from './components/HomeOverview';
-import LiveConnectorsHub from './components/LiveConnectorsHub';
-import WorkspaceSettingsStudio from './components/WorkspaceSettingsStudio';
+const LiveConnectorsHub = lazy(() => import('./components/LiveConnectorsHub'));
+const WorkspaceSettingsStudio = lazy(() => import('./components/WorkspaceSettingsStudio'));
 import RbacMatrixModal from './components/RbacMatrixModal';
 import ExecutiveRoiModal from './components/ExecutiveRoiModal';
 import ComplianceDossierModal from './components/ComplianceDossierModal';
@@ -70,8 +71,8 @@ import HitlEscalationModal from './components/HitlEscalationModal';
 import RedTeamModal from './components/RedTeamModal';
 import MerkleVerificationModal from './components/MerkleVerificationModal';
 import AssetInspectorDrawer from './components/AssetInspectorDrawer';
-import MillionScaleClaimsGrid from './components/MillionScaleClaimsGrid';
-import DocumentWorkspaceExplorer from './components/DocumentWorkspaceExplorer';
+const MillionScaleClaimsGrid = lazy(() => import('./components/MillionScaleClaimsGrid'));
+const DocumentWorkspaceExplorer = lazy(() => import('./components/DocumentWorkspaceExplorer'));
 import { useAuth, DEFAULT_ENTERPRISE_PERSONAS } from './context/AuthContext';
 import { ENTERPRISE_CONNECTORS, CATALOG_CATEGORIES, getConnectorById } from './utils/connectorsCatalog';
 
@@ -1195,6 +1196,7 @@ export default function App() {
         }
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load chat sessions for sidebar", e);
     }
   };
@@ -1258,7 +1260,9 @@ export default function App() {
     const currentUrl = window.location.pathname + window.location.search;
 
     if (currentUrl !== targetUrl) {
-      window.history.pushState(
+      const targetPathname = targetUrl.split('?')[0];
+      const historyMethod = window.location.pathname === targetPathname ? 'replaceState' : 'pushState';
+      window.history[historyMethod](
         {
           tab: activeTab,
           vaultSubTab,
@@ -1610,6 +1614,7 @@ export default function App() {
         }
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load personas:", e);
     }
   };
@@ -2114,7 +2119,10 @@ export default function App() {
   useEffect(() => {
     setDbDocuments([]);
     setDbClaims([]);
-    if (activeOrg?.id && activeWorkspace?.id) {
+    setAuditLogs([]);
+    setAuditTotal(0);
+    setSelectedAuditLineage(null);
+    if (activeOrg?.id && activeWorkspace?.id && activeWorkspace.id !== 'all') {
       fetchHealthAndConflicts(activeOrg.id);
       fetchAuditLogs(activeOrg.id);
     }
@@ -2373,7 +2381,7 @@ export default function App() {
   };
 
   const fetchAuditLogs = async (orgId = activeOrg?.id, verdict = auditFilterVerdict, risk = auditFilterRisk, search = auditSearchQuery) => {
-    if (!orgId) return;
+    if (!orgId || !window.trulinWorkspaceId) return;
     try {
       setAuditLoading(true);
       let url = `/v1/audit/logs?organization_id=${orgId}&limit=100`;
@@ -2423,11 +2431,22 @@ export default function App() {
     }
   };
 
-  const handleExportAuditLogs = (format = 'json') => {
-    const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
-    const exportUrl = `/v1/audit/export?organization_id=${orgId}&format=${format}`;
-    window.open(exportUrl, '_blank');
-    showToast(`Exporting ${format.toUpperCase()} compliance audit bundle...`);
+  const handleExportAuditLogs = async (format = 'json') => {
+    if (!activeOrg?.id || !window.trulinWorkspaceId) {
+      showToast('Select a workspace to export audit records', 'error');
+      return;
+    }
+    try {
+      const response = await fetch(`/v1/audit/export?organization_id=${activeOrg.id}&format=${format}`);
+      if (!response.ok) throw new Error('Export unavailable');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = `audit.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch {
+      showToast('Unable to export audit records', 'error');
+    }
   };
 
   const handleCopyAuditToken = (token) => {
@@ -3687,6 +3706,7 @@ export default function App() {
           />
         )}
 
+        <Suspense fallback={<div style={{ padding: '2rem', color: '#64748b', fontSize: '13px' }}>Loading workspace view...</div>}>
         {/* ========================================================= */}
         {/* TAB 2: INTERACTIVE AGENT PLAYGROUND & AI COPILOT CHAT     */}
         {/* ========================================================= */}
@@ -5633,9 +5653,9 @@ export default function App() {
         {/* ========================================================= */}
         {/* TAB 7: TEAM, PERSONAS & GOVERNANCE ACTIVITY HUB           */}
         {/* ========================================================= */}
-        {activeTab === 'team' && (
+        {activeTab === 'team' && activeWorkspace?.id && activeWorkspace.id !== 'all' && (
           <div>
-            <TeamAndActivityHub
+            <TeamAndActivityHub key={activeWorkspace.id}
               activeOrg={activeOrg}
               showToast={showToast}
               initialSubTab={teamSubTab}
@@ -5704,6 +5724,7 @@ export default function App() {
             />
           </div>
         )}
+        </Suspense>
         </div>
       </main>
       </div>

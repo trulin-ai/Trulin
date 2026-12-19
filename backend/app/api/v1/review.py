@@ -13,6 +13,7 @@ from app.db.database import get_db
 from app.db.enums import ClaimStatus
 from app.db.models.claim import Claim
 from app.db.models.claim_trust_score import ClaimTrustScore
+from app.trust_engine.current import current_assessment
 from app.db.models.claim_validity import ClaimValidity
 from app.db.models.document_version import DocumentVersion
 from app.db.models.hitl_escalation import HitlEscalation
@@ -84,7 +85,7 @@ async def list_review_queue(
 
     stmt = (
         select(Claim).where(Claim.id.in_(visible_ids))
-        .order_by(Claim.created_at.desc())
+        .order_by(Claim.created_at.desc(), Claim.id)
         .offset(offset)
         .limit(limit)
         .options(
@@ -240,6 +241,7 @@ async def execute_claim_review_action(
     stmt = (
         select(Claim).where(Claim.id.in_(visible_ids))
         .where(Claim.id == claim_id)
+        .with_for_update()
         .options(
             selectinload(Claim.evidence),
             selectinload(Claim.validity_records),
@@ -252,15 +254,23 @@ async def execute_claim_review_action(
 
     now = datetime.now(timezone.utc)
 
+    if claim.status != ClaimStatus.CANDIDATE:
+        raise HTTPException(409, "Only a pending candidate can be reviewed.")
+
     # 1. Action: APPROVE
     if req.action == "approve":
         claim.status = ClaimStatus.VERIFIED
         claim.updated_at = now
 
-        for score in claim.trust_scores:
-            score.human_score = decimal.Decimal("1.0")
-            score.overall_score = decimal.Decimal(str(min(round(float(score.overall_score) + 0.15, 4), 1.0)))
-            score.calculated_at = now
+        score = current_assessment(claim.trust_scores)
+        if score is not None:
+            claim.trust_scores.append(ClaimTrustScore(
+                source_score=score.source_score, freshness_score=score.freshness_score,
+                evidence_score=score.evidence_score, consistency_score=score.consistency_score,
+                authority_score=score.authority_score, human_score=decimal.Decimal("1"),
+                overall_score=score.overall_score, calculated_at=now,
+                scoring_model="human_review", scoring_version="1",
+            ))
 
         for val in claim.validity_records:
             val.is_current = True
@@ -289,10 +299,15 @@ async def execute_claim_review_action(
         claim.status = ClaimStatus.VERIFIED
         claim.updated_at = now
 
-        for score in claim.trust_scores:
-            score.human_score = decimal.Decimal("1.0")
-            score.overall_score = decimal.Decimal(str(min(round(float(score.overall_score) + 0.20, 4), 1.0)))
-            score.calculated_at = now
+        score = current_assessment(claim.trust_scores)
+        if score is not None:
+            claim.trust_scores.append(ClaimTrustScore(
+                source_score=score.source_score, freshness_score=score.freshness_score,
+                evidence_score=score.evidence_score, consistency_score=score.consistency_score,
+                authority_score=score.authority_score, human_score=decimal.Decimal("1"),
+                overall_score=score.overall_score, calculated_at=now,
+                scoring_model="human_review", scoring_version="1",
+            ))
 
         for val in claim.validity_records:
             val.is_current = True

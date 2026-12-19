@@ -345,7 +345,7 @@ class DeonticClassifier:
             claim_text = f"{subject} specifies internal policy reference: {clean_val}."
         elif "probation" in key_lower:
             predicate = "has_probationary_notice_duration"
-            cond_list = ["Probationary status", "Employment Status: During Probation", f"Table Column: {clean_rule_key}"]
+            cond_list = ["Probationary status", "Employment Status: Probation", f"Table Column: {clean_rule_key}"]
             modality = "POLICY_FACT"
             modal_op = "specifies"
             claim_text = f"{subject} have a notice period of {clean_val} during probation."
@@ -374,9 +374,11 @@ class DeonticClassifier:
             claim_text = f"{subject} cancellation eligibility is {clean_val}."
         elif "cancellation" in key_lower or "cancel" in key_lower or (
             key_lower in ("refund", "refunds", "refund outcome", "resolution", "cancellation outcome") and any(
-                cs in subj_lower for cs in ("pending", "processing", "packed", "shipped", "delivered", "pre-order", "preorder", "backordered", "backorder")
+                cs in f"{subj_lower} {' '.join(str(c).lower() for c in (conditions or []))}"
+                for cs in ("pending", "processing", "packed", "shipped", "delivered", "pre-order", "preorder", "backordered", "backorder")
             )
         ):
+            stage_lower = f"{subj_lower} {' '.join(str(c).lower() for c in (conditions or []))}"
             cond_list = [f"Table Column: {clean_rule_key}"] + list(conditions or [])
             modality = "POLICY_FACT"
             modal_op = "specifies"
@@ -384,20 +386,20 @@ class DeonticClassifier:
                 re.search(r"\brefuse\s+delivery\b", val_lower)
                 or "if stopped, else return" in val_lower
                 or ("if stopped" in val_lower and "return" in val_lower)
-                or ("shipped" in subj_lower and "return" in val_lower)
-                or ("packed" in subj_lower and ("return" in val_lower or "stopped" in val_lower))
+                or ("shipped" in stage_lower and "return" in val_lower)
+                or ("packed" in stage_lower and ("return" in val_lower or "stopped" in val_lower))
             ):
                 predicate = "has_post_shipment_resolution_path"
                 claim_text = f"{subject} post-shipment resolution path: {clean_val}."
-            elif re.search(r"\bstandard\s+return\s+policy\b", val_lower) or ("delivered" in subj_lower and "return" in val_lower):
+            elif re.search(r"\bstandard\s+return\s+policy\b", val_lower) or ("delivered" in stage_lower and "return" in val_lower):
                 predicate = "has_post_delivery_resolution_path"
                 claim_text = f"{subject} post-delivery resolution path: {clean_val}."
-            elif re.search(r"\bwithin\s+\d+.*(?:hours?|days?)\b", val_lower) or ("processing" in subj_lower and re.search(r"\b\d+\s*[-–]\s*\d+\s+days\b", val_lower)):
+            elif re.search(r"\bwithin\s+\d+.*(?:hours?|days?)\b", val_lower) or ("processing" in stage_lower and re.search(r"\b\d+\s*[-–]\s*\d+\s+days\b", val_lower)):
                 predicate = "has_cancellation_refund_timing"
                 claim_text = f"{subject} cancellation refund timing is {clean_val}."
             elif re.search(r"\b(?:immediate\s+release|full\s+refund|no\s+refund)\b", val_lower) or (
                 key_lower in ("refund", "refunds", "refund outcome", "cancellation outcome") and any(
-                    cs in subj_lower for cs in ("pending", "processing", "pre-order", "preorder", "backordered", "backorder")
+                    cs in stage_lower for cs in ("pending", "processing", "pre-order", "preorder", "backordered", "backorder")
                 )
             ):
                 predicate = "has_cancellation_refund_outcome"

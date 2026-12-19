@@ -89,8 +89,12 @@ def test_fail_closed_negative_control_suite(eval_service):
         assert expected_codes[cid] in case["actual_errors"]
 
 
-def test_full_pipeline_orchestration(eval_service):
+def test_full_pipeline_orchestration(eval_service, tmp_path):
     """Asserts that the complete cross-family evaluation pipeline executes cleanly and writes report."""
+    import shutil
+    tmp_baseline = tmp_path / "baseline"
+    shutil.copytree(eval_service.baseline_dir, tmp_baseline)
+    eval_service.baseline_dir = tmp_baseline
     pipeline_res = eval_service.run_full_pipeline()
     assert pipeline_res["pipeline_status"] == "PASS"
     assert pipeline_res["contamination_audit"]["status"] == "PASS"

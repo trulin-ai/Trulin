@@ -201,7 +201,9 @@ class Layer5ExtractionPipeline:
         claims_verified_count = 0
         claims_rejected_count = 0
 
-        self.router.llm_extractor.reset_telemetry()
+        llm_extractor = getattr(self.router, "llm_extractor", None)
+        if llm_extractor is not None:
+            llm_extractor.reset_telemetry()
         eligible_items: List[Tuple[int, ParsedEvidenceUnit, ExtractionStrategyType]] = []
         orig_unit_text: dict[str, str] = {}
         descriptive_retained = 0
@@ -300,7 +302,7 @@ class Layer5ExtractionPipeline:
         ]
         can_batch_llm = (
             len(llm_indices) >= 3
-            and hasattr(getattr(self.router.llm_extractor, "provider", None), "extract_claims_batch")
+            and hasattr(getattr(llm_extractor, "provider", None), "extract_claims_batch")
             and type(self.router.extract).__name__ != "MagicMock"
         )
 
@@ -330,7 +332,7 @@ class Layer5ExtractionPipeline:
                     held = await token_budget.acquire(est_tokens)
                     try:
                         batch_map = await asyncio.wait_for(
-                            self.router.llm_extractor.extract_from_batch(batch_units),
+                            llm_extractor.extract_from_batch(batch_units),
                             timeout=max(unit_timeout, 120.0),
                         )
                         if is_gemini_openai:
@@ -472,7 +474,7 @@ class Layer5ExtractionPipeline:
         summary = ledger.get_summary()
         summary["extraction_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
         summary["coalesced_chunks"] = len(work_items)
-        llm_tel = self.router.llm_extractor.get_telemetry()
+        llm_tel = llm_extractor.get_telemetry() if llm_extractor is not None else {}
         llm_calls = max(1, llm_tel.get("llm_calls", 0))
         fb_rate = round(llm_tel.get("fallback_events", 0) / llm_calls, 3) if llm_tel.get("llm_calls", 0) else 0.0
         if fb_rate > 0.5 and llm_tel.get("llm_calls", 0) >= 4:

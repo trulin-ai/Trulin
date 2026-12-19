@@ -12,7 +12,7 @@ from sqlalchemy import text
 from app.api.v1.router import api_v1_router
 from app.core.config import settings
 from app.db.database import AsyncSessionLocal
-from app.db.init_db import init_db_schema
+from app.llm.factory import validate_provider
 
 
 from app.ingestion.scheduler import scheduler
@@ -25,16 +25,64 @@ async def lifespan(app: FastAPI):
     settings.get_permit_keyring()
     settings.get_platform_operator_user_ids()
     # In production, Alembic migrations are the sole schema path.
-    if settings.is_dev_env():
-        try:
-            await init_db_schema()
-        except Exception as e:
-            print(f"Warning: Failed to auto-initialize DB schema: {e}")
+    validate_provider(settings.llm_provider)
+    if not settings.is_dev_env() and settings.enable_dev_identities:
+        raise RuntimeError("Development identities cannot be enabled in production.")
+    # IA-04: Automatically transition abandoned IN_PROGRESS MCP executions to
+    # RECONCILIATION_REQUIRED on application startup (never blindly re-execute).
+    try:
+        from app.mcp.server import recover_abandoned_executions
+        async with AsyncSessionLocal() as recovery_session:
+            recovered = await recover_abandoned_executions(recovery_session, stale_after_seconds=300)
+            if recovered:
+                await recovery_session.commit()
+                logging.getLogger("trulin.lifecycle").warning(
+                    "Recovered %d abandoned MCP execution record(s) into RECONCILIATION_REQUIRED.",
+                    recovered,
+                )
+    except Exception as rec_exc:
+        logging.getLogger("trulin.lifecycle").warning(
+            "Startup MCP recovery sweep skipped or failed: %s", rec_exc
+        )
     scheduler.start()
     global_ingestion_worker.start()
-    yield
-    await global_ingestion_worker.stop()
-    scheduler.stop()
+
+    import asyncio
+
+    async def _periodic_mcp_recovery_loop():
+        from app.mcp.server import recover_abandoned_executions
+        interval_sec = 60
+        while True:
+            try:
+                await asyncio.sleep(interval_sec)
+                async with AsyncSessionLocal() as sweep_session:
+                    recovered_n = await recover_abandoned_executions(
+                        sweep_session, stale_after_seconds=300
+                    )
+                    if recovered_n:
+                        await sweep_session.commit()
+                        logging.getLogger("trulin.lifecycle").warning(
+                            "Periodic MCP recovery transitioned %d stale execution(s) to RECONCILIATION_REQUIRED.",
+                            recovered_n,
+                        )
+            except asyncio.CancelledError:
+                break
+            except Exception as sweep_exc:
+                logging.getLogger("trulin.lifecycle").warning(
+                    "Periodic MCP recovery sweep error: %s", sweep_exc
+                )
+
+    recovery_task = asyncio.create_task(_periodic_mcp_recovery_loop())
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+        try:
+            await recovery_task
+        except asyncio.CancelledError:
+            pass
+        await global_ingestion_worker.stop()
+        scheduler.stop()
 
 
 app = FastAPI(
@@ -122,7 +170,7 @@ async def ready():
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Not ready: {exc}",
+            detail="Database unavailable.",
         )
     return {
         "status": "ready",

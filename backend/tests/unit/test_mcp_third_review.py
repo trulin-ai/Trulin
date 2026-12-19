@@ -21,6 +21,12 @@ DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
 ADMIN_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_claude_live_9a8b7c6d5e4f"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from ._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 @pytest.mark.asyncio
 async def test_mcp_token_cannot_grant_tokens_manage_and_cascade_revoke():
     child_id = None
@@ -131,6 +137,7 @@ async def test_unknown_scope_and_tool_rejected_and_tenant_owner_not_operator(mon
                 slug=f"other-{other_org_id.hex[:6]}",
                 status=RecordStatus.ACTIVE,
             ))
+            sid = f"sess-{owner_id.hex[:12]}"
             db.add(User(
                 id=owner_id,
                 organization_id=uuid.UUID(DEMO_ORG_ID),
@@ -138,10 +145,11 @@ async def test_unknown_scope_and_tool_rejected_and_tenant_owner_not_operator(mon
                 name="Customer Org Admin",
                 role=UserRole.ADMIN,
                 status=RecordStatus.ACTIVE,
+                active_session_id=sid,
             ))
             await db.commit()
 
-        jwt_tok = create_access_token(subject=str(owner_id))
+        jwt_tok = create_access_token(subject=str(owner_id), claims={"session_id": sid})
         headers = {"Authorization": f"Bearer {jwt_tok}"}
 
         transport = ASGITransport(app=app)

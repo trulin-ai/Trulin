@@ -56,7 +56,7 @@ async def resources(client):
             for tenant, key, marker in [(org, "shared", "Visible33"), (org, "private", "Hidden33"),
                                         (other, ids[8], "Foreign33")]:
                 f = Folder(organization_id=tenant, name=marker, workspace_id=key)
-                src = DataSource(organization_id=tenant, source_type="slack", name=marker)
+                src = DataSource(organization_id=tenant, workspace_id=key, source_type="slack", name=marker)
                 db.add_all([f, src])
                 await db.flush()
                 doc = Document(organization_id=tenant, folder_id=f.id, source_id=src.id, title=marker)

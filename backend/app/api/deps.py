@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.security import decode_token
 from app.db.database import get_db
-from app.db.enums import RecordStatus, UserRole
+from app.db.enums import OrganizationStatus, RecordStatus, UserRole
 from app.db.models.user import User
 
 security_bearer = HTTPBearer(auto_error=False)
@@ -88,6 +88,10 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if not user.organization or user.organization.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(403, "Active membership required.")
+    if payload.get("org_id") and payload["org_id"] != str(user.organization_id):
+        raise HTTPException(401, "Session membership changed.")
     return user
 
 
@@ -107,51 +111,18 @@ async def get_current_admin_user(
 
 
 def require_permission(permission: Permission):
-    """Factory creating a FastAPI dependency that enforces a granular RBAC permission."""
-    async def _perm_checker(
+    """Legacy dependency name with the same authorization contract."""
+    strict = require_authenticated_permission(permission)
+
+    async def authorize(
         credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
-        user_role: Optional[str] = None,
         db: AsyncSession = Depends(get_db),
-    ) -> Optional[User]:
-        # 1. Try resolving user from Bearer token
-        if credentials and credentials.credentials:
-            user = await get_current_user(credentials=credentials, db=db)
-            if not has_permission(user.role, permission):
-                role_label = user.role.value if hasattr(user.role, "value") else str(user.role)
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Access Denied: Role '{role_label.upper()}' lacks required permission '{permission.value}'. Separation of Duties enforced.",
-                )
-            return user
+        user_role: Optional[str] = None,
+    ) -> User:
+        # Legacy callers may supply a role hint. Only the persisted role is authoritative.
+        return await strict(await get_current_user(credentials, db))
 
-        # 2. Dev-only: Check if user_role query parameter was provided (disabled outside dev environments)
-        if settings.is_dev_env() and user_role:
-            if not has_permission(user_role, permission):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Access Denied: Role '{user_role.upper()}' lacks required permission '{permission.value}'. Separation of Duties enforced.",
-                )
-            u_stmt = select(User).where((User.role == user_role) & (User.status == RecordStatus.ACTIVE)).limit(1)
-            res_u = await db.execute(u_stmt)
-            return res_u.scalar_one_or_none()
-
-        # 3. Dev-only fallback: resolve active authorized user for local UI demos (disabled outside dev environments)
-        if settings.is_dev_env():
-            for fallback_role in ("admin", "data_owner", "auditor"):
-                if has_permission(fallback_role, permission):
-                    u_stmt = select(User).where((User.role == fallback_role) & (User.status == RecordStatus.ACTIVE)).limit(1)
-                    res_u = await db.execute(u_stmt)
-                    fallback_u = res_u.scalar_one_or_none()
-                    if fallback_u:
-                        return fallback_u
-
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Authentication required: Action requires '{permission.value}'.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    return _perm_checker
+    return authorize
 
 
 def require_authenticated_permission(permission: Permission):

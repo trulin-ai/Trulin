@@ -469,16 +469,26 @@ class PolicyAnswerSynthesizer:
             )
 
         # Block 2: Conditions and Qualifications Block
+        def _owner_source_idx(snippet: str) -> tuple[list[str], list[int]]:
+            low = (snippet or "").strip().lower().rstrip(".")
+            for vc in verified_claims:
+                hay = f"{vc.verbatim_evidence or ''} {vc.object or ''}".lower()
+                if low and low in hay:
+                    return [vc.claim_id], [vc.source_index]
+            return lead_claim_ids, lead_source_indices
+
         cond_limit = 5 if plan.resolved_depth == DisplayDepth.DETAILED else 3
         if (conditions or exceptions) and plan.question_type != QuestionType.PROCEDURE:
             cond_stmts = []
             for cond in conditions[:cond_limit]:
+                c_ids, s_idxs = _owner_source_idx(cond)
+                tag = f" [Source {s_idxs[0]}]" if s_idxs else ""
                 cond_stmts.append(
                     ExplanationStatement(
                         id=f"stmt-{stmt_counter}",
-                        text=f"Applies provided that {cond}.",
-                        claim_ids=lead_claim_ids,
-                        source_indices=lead_source_indices,
+                        text=f"Applies provided that {cond}{tag}.",
+                        claim_ids=c_ids,
+                        source_indices=s_idxs,
                         is_normative=True,
                         modality="MUST",
                     )
@@ -486,12 +496,14 @@ class PolicyAnswerSynthesizer:
                 stmt_counter += 1
 
             for exc in exceptions[:cond_limit]:
+                c_ids, s_idxs = _owner_source_idx(exc)
+                tag = f" [Source {s_idxs[0]}]" if s_idxs else ""
                 cond_stmts.append(
                     ExplanationStatement(
                         id=f"stmt-{stmt_counter}",
-                        text=f"Exception applies where: {exc}.",
-                        claim_ids=lead_claim_ids,
-                        source_indices=lead_source_indices,
+                        text=f"Exception applies where: {exc}{tag}.",
+                        claim_ids=c_ids,
+                        source_indices=s_idxs,
                         is_normative=True,
                         modality="MUST",
                     )
@@ -516,7 +528,7 @@ class PolicyAnswerSynthesizer:
                 detailed_stmts.append(
                     ExplanationStatement(
                         id=f"stmt-{stmt_counter}",
-                        text=f"Governing source {c.document_title}{sec_info} establishes {c.subject} obligations under trust score {c.trust_score:.2f} [Source {c.source_index}].",
+                        text=f"Source attribution: {c.document_title}{sec_info} (trust score {c.trust_score:.2f}) [Source {c.source_index}].",
                         claim_ids=[c.claim_id],
                         source_indices=[c.source_index],
                         is_normative=False,
@@ -2044,12 +2056,36 @@ class PolicyAnswerSynthesizer:
 
         # 5. Decoupled Section Context (Strictly Non-Normative)
         if contract.section_context:
+            from app.services.answer_verifier import AnswerVerifier
+
+            cited_num_corpus = " ".join(
+                f"{vc.verbatim_evidence} {vc.object}" for vc in (contract.verified_claims_used or [])
+            ).lower()
             context_lines = []
             for sc in contract.section_context[:3]:
                 sec_lbl = f"§{sc.section} • " if sc.section else ""
+                sc_text = (sc.text or "").strip()
+                sc_low = sc_text.lower().strip('". ')
+                sc_entities = AnswerVerifier.NUMERIC_ENTITY_PATTERN.findall(sc_text)
+                has_uncited_numeric = bool(sc_entities) and (sc_low not in cited_num_corpus)
+                has_uncited_normative = bool(
+                    sc_low
+                    and sc_low not in cited_num_corpus
+                    and (
+                        AnswerVerifier._OBLIGATION_RE.search(sc_low)
+                        or AnswerVerifier._PERMISSION_RE.search(sc_low)
+                        or AnswerVerifier._NEGATION_RE.search(sc_low)
+                        or re.search(r"\b(?:reserves the right|is entitled|are entitled|will terminate|may terminate|must)\b", sc_low)
+                    )
+                )
+                body_line = (
+                    '> "Additional uncited section text is available in the source document (not quoted here as an operative rule)."'
+                    if (has_uncited_numeric or has_uncited_normative)
+                    else f'> "{sc_text}"'
+                )
                 context_lines.append(
                     f"> [!NOTE] Section Context ({sec_lbl}{sc.document_title})\n"
-                    f"> \"{sc.text}\"\n"
+                    f"{body_line}\n"
                     f"> *(Explanatory background only; does not establish an independent rule or obligation)*"
                 )
             sections.append("### 📖 Supporting Context (Non-Normative)\n" + "\n\n".join(context_lines))

@@ -1,3 +1,4 @@
+import { fetchPages } from '../utils/apiClient.js';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Zap,
@@ -98,11 +99,7 @@ export default function PatternApprovalBoard({
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
       let url = `/v1/claims?organization_id=${orgId}&status=verified&limit=100`;
-      const res = await fetch(url, { headers });
-      if (res.ok) {
-        const claims = await res.json();
-        setCertifiedRules(Array.isArray(claims) ? claims : []);
-      }
+      setCertifiedRules(await fetchPages(url, { headers }));
     } catch (err) {
       console.error('Error fetching certified claims:', err);
     } finally {

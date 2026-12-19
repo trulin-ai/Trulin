@@ -23,6 +23,12 @@ SUPPORT_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_support_read_33cd1982
 VERIFIER_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_verifier_dev_88aa12cc34ee"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from ._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 def test_non_dev_startup_requires_permit_secret(monkeypatch):
     monkeypatch.delenv("TRULIN_MCP_PERMIT_SECRET", raising=False)
     monkeypatch.delenv("MCP_PERMIT_SECRET", raising=False)

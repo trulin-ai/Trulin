@@ -16,7 +16,7 @@ async def document_scope():
     ids = await _seed_two_tenants()
     try:
         async with AsyncSessionLocal() as db:
-            source = DataSource(organization_id=ids[0], name="Test", source_type="file")
+            source = DataSource(organization_id=ids[0], workspace_id=ids[7], name="Test", source_type="file")
             db.add(source)
             await db.commit()
             token = create_access_token(subject=str(ids[2]), claims={"session_id": ids[5]})

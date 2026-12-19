@@ -63,7 +63,7 @@ async def mcp_env(client):
                 doc = Document(organization_id=tenant, folder_id=folder.id, source_id=src.id, title=marker)
                 db.add(doc)
                 await db.flush()
-                ver = DocumentVersion(document_id=doc.id, version_number=1)
+                ver = DocumentVersion(document_id=doc.id, version_number=1, is_current=True)
                 db.add(ver)
                 await db.flush()
                 claim = Claim(

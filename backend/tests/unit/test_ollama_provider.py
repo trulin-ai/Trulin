@@ -121,7 +121,7 @@ async def test_get_embedding_falls_back_to_hash_on_500(provider):
 
     with patch("app.llm.ollama_provider.httpx.AsyncClient", return_value=mock_client):
         emb = await provider.get_embedding("hello world")
-    assert len(emb) == 1536
+    assert len(emb) == provider.embedding_dim
     assert abs(sum(v * v for v in emb) - 1.0) < 1e-6  # unit vector
 
 

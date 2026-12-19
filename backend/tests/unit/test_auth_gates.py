@@ -150,8 +150,22 @@ async def test_mcp_routes_require_auth_in_production(monkeypatch):
     }
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        for route in app.routes:
-            path = getattr(route, "path", "")
+        from fastapi.routing import APIRoute
+
+        def routes(router, prefix=""):
+            for route in router.routes:
+                if isinstance(route, APIRoute):
+                    yield prefix + route.path_format, route
+                elif hasattr(route, "original_router"):
+                    yield from routes(route.original_router, prefix + route.include_context.prefix)
+
+        operations = [(method, path) for path, route in routes(app) for method in route.methods]
+        schema = {(method.upper(), path) for path, methods in app.openapi()["paths"].items()
+                  for method in methods}
+        assert len(operations) == len(set(operations))
+        assert set(operations) == schema
+        assert {("POST", "/v1/mcp"), ("GET", "/v1/mcp/sse"), ("POST", "/v1/mcp/invoke")} <= schema
+        for path, route in routes(app):
             if not path.startswith("/v1/mcp"):
                 continue
             methods = getattr(route, "methods", set()) - {"HEAD", "OPTIONS"}

@@ -171,14 +171,19 @@ async def test_proxy_tool_decision_gate_and_tenant_isolation(client, mcp_sec_env
         )
 
     monkeypatch.setattr("app.services.mcp_proxy_service.intercept_tool_call", mock_permit)
+    # IA-03: Even when guardrail permits, non-simulated real external execution fails closed
+    # without fabricating provider output or issuing a live permit token.
     permitted = await client.post(
         "/v1/mcp/proxies/execute",
         headers=headers,
         json={"tool_id": "proxy_tool_3e", "arguments": {"amount_cents": 100}},
     )
     assert permitted.status_code == 200
-    assert permitted.json()["success"] is True
-    assert permitted.json()["permit_token"] == "signed-permit-placeholder"
+    assert permitted.json()["guardrail_verdict"] == "PERMIT"
+    assert permitted.json()["success"] is False
+    assert permitted.json()["simulated"] is False
+    assert permitted.json()["permit_token"] is None
+    assert permitted.json()["simulated_output"] is None
 
     async with AsyncSessionLocal() as db:
         rows = (
@@ -244,11 +249,15 @@ async def test_mcp_rate_limit_and_audit_failure_fail_closed(client, mcp_sec_env,
     org, _, uid, _, _, admin_tok, _ = mcp_sec_env
 
     async with AsyncSessionLocal() as db:
+        f_shared_id = await db.scalar(
+            select(Folder.id).where(Folder.organization_id == org, Folder.workspace_id == "shared")
+        )
         limited_tok = await mcp_token_service.create_token(
             db=db,
             req=CreateAgentTokenRequest(
                 name="Rate Limited Agent 3E",
                 agent_id="rate-limited-3e",
+                workspace_id=str(f_shared_id),
                 organization_id=str(org),
                 role="developer",
                 allowed_tools=["context_trust_search_claims"],

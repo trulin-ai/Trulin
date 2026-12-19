@@ -90,8 +90,10 @@ async def test_universal_driver_across_families():
 
 @pytest.mark.anyio
 async def test_catalog_api_endpoints():
+    from tests.unit._mcp_seed import create_test_auth_headers
+    headers, _ = await create_test_auth_headers()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # 1. Fetch full catalog
         res = await client.get("/v1/sources/catalog")
         assert res.status_code == 200

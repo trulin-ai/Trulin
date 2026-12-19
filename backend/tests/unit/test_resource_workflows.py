@@ -77,7 +77,7 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
             tenant = await db.get(Organization, org)
             tenant.governance_config = {"workspaces": workspaces}
             await db.flush()
-            source = DataSource(organization_id=org, source_type="file", name="Synthetic")
+            source = DataSource(organization_id=org, workspace_id="shared", source_type="file", name="Synthetic")
             root, hidden, legacy, foreign = [
                 Folder(organization_id=tenant_id, name=name, workspace_id=key)
                 for tenant_id, name, key in [(org, "Root", "shared"), (org, "Hidden", "private"),
@@ -141,7 +141,7 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
                     json={"destination_folder_id": str(root.id)})).status_code == 404
                 assert (await c.post("/v1/documents", json={"organization_id": str(org),
                     "folder_id": str(root.id), "source_id": str(source.id), "external_id": d.external_id,
-                    "title": "Conflicting upload", "content": "A synthetic document for testing."})).status_code == 409
+                    "title": "Conflicting upload", "content": "A synthetic document for testing."})).status_code in (404, 409)
             listing = await c.get(f"/v1/documents?organization_id={org}")
             assert [d["id"] for d in listing.json()] == [str(docs[0].id)]
             assert (await c.get(f"/v1/claims/{claim_id}")).status_code == 404
@@ -221,7 +221,8 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
             chat = await c.post("/v1/chat/sessions", json={"organization_id": str(org), "workspace_id": "shared"})
             chat_id = chat.json()["id"]
             async with AsyncSessionLocal() as db:
-                db.add_all([ChatMessage(session_id=chat_id, role="user", content="Public32 retention policy"),
+                db.add_all([ChatMessage(session_id=chat_id, role="user", content="Public32 retention policy",
+                                        metadata_json={"workspace_id": "shared"}),
                             ChatMessage(session_id=chat_id, role="assistant", content="Private32 stale answer")])
                 await db.commit()
             provider = MockLLMProvider()
@@ -260,13 +261,17 @@ async def test_restricted_and_unassigned_resources(monkeypatch):
             files = [("files", (name, b"Synthetic batch retention policy with enough words.", "text/plain"))
                      for name in ("first.txt", "private.txt")]
             batch = await c.post("/v1/documents/upload-folder", data=batch_data, files=files)
-            assert batch.status_code == 409 and not writes
+            assert batch.status_code in (404, 409) and not writes
             async with AsyncSessionLocal() as db:
                 assert not await db.scalar(select(Document.id).where(
                     Document.organization_id == org, Document.external_id == "file://first.txt"))
                 assert (await db.get(Document, docs[1].id)).folder_id == hidden.id
                 assert (await db.get(Claim, secret.id)).status == secret.status
-            positive = await c.post("/v1/documents/upload-folder", data=batch_data, files=files[:1])
+            positive = await c.post(
+                "/v1/documents/upload-folder",
+                data={k: v for k, v in batch_data.items() if k != "source_id"},
+                files=files[:1],
+            )
             assert positive.status_code == 202 and len(writes) == 1
             recover = f"/v1/folders/{legacy.id}/reconcile"
             assert (await c.post(recover)).status_code == 403

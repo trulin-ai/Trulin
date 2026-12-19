@@ -59,7 +59,9 @@ async def test_feature_flag_config_1_deterministic_legacy(sample_citations):
         assert contract.schema_version == "2"
         # When adaptive composition is disabled, explanation_blocks must be empty
         assert contract.explanation_blocks == []
-        assert "No license transfer is valid" in contract.bottom_line_answer
+        # Grounded non-canned output preserves the fixture's positive modality without inventing negation
+        assert "License transfer requires 30 days prior written notice and written consent." in contract.bottom_line_answer
+        assert "[Source 1]" in contract.bottom_line_answer
 
     mock_llm = MockLLMProvider()
     mock_llm.mock_completion_text = '{"statements": []}'
@@ -127,14 +129,14 @@ async def test_feature_flag_config_3_adaptive_wording_success(sample_citations):
             requested_depth="standard",
         )
 
-    # LLM returns polished wording preserving all facts, numbers (30 days), and source tags
+    # LLM returns polished wording preserving the positive fixture facts, modality, numbers (30 days), and source tags
     mock_llm = MockLLMProvider()
     mock_llm.mock_completion_text = (
         '{\n'
         '  "statements": [\n'
         '    {\n'
         '      "id": "stmt-1",\n'
-        '      "text": "No license transfer is valid unless the licensee provides 30 days prior written notice and written consent [Source 1]."\n'
+        '      "text": "Under the Commercial Licensing Agreement, license transfer requires 30 days prior written notice and written consent [Source 1]."\n'
         '    }\n'
         '  ]\n'
         '}'
@@ -151,7 +153,7 @@ async def test_feature_flag_config_3_adaptive_wording_success(sample_citations):
         assert final_contract.wording_metadata is not None
         assert final_contract.wording_metadata["applied"] is True
         assert final_contract.wording_metadata["statements_polished"] >= 1
-        assert "No license transfer is valid unless the licensee" in markdown
+        assert "30 days prior written notice and written consent" in markdown
 
 
 @pytest.mark.asyncio
@@ -205,8 +207,8 @@ async def test_feature_flag_config_4_legacy_contract_wording_polish(sample_citat
         )
         assert contract.explanation_blocks == []
 
-    # Polished single-answer text preserving negative restriction, facts, 30 days and [Source 1]
-    safe_polish = "Under the Commercial Licensing Agreement, no license transfer is valid unless the customer provides documented notice and 30 days prior written consent [Source 1]."
+    # Polished single-answer text preserving positive modality, facts, 30 days and [Source 1]
+    safe_polish = "Under the Commercial Licensing Agreement, license transfer requires 30 days prior written notice and written consent [Source 1]."
     mock_llm = MockLLMProvider()
     mock_llm.mock_completion_text = safe_polish
 

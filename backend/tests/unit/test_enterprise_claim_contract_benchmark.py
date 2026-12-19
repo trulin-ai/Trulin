@@ -180,13 +180,27 @@ async def test_fixture_6_cancellation_stages_and_resolution_paths():
     for u in table_units:
         claims.extend(DeterministicSchemaExtractor.extract_from_unit(u))
 
-    pending_c = next(c for c in claims if "Pending" in c.subject)
+    def _matches_stage(c, stage: str) -> bool:
+        sl = stage.strip().lower()
+        if (c.subject or "").strip().lower() == sl:
+            return True
+        if (c.subject or "").strip().lower() == "order":
+            for cd in (c.conditions or []):
+                if isinstance(cd, str) and cd.lower().startswith("order status:"):
+                    if cd.split(":", 1)[1].strip().lower() == sl:
+                        return True
+                elif isinstance(cd, dict) and str(cd.get("field", "")).strip().lower() == "order_status":
+                    if str(cd.get("value", "")).strip().lower() == sl:
+                        return True
+        return False
+
+    pending_c = next(c for c in claims if _matches_stage(c, "Pending processing"))
     assert pending_c.predicate == "has_cancellation_refund_outcome"
 
-    shipped_c = next(c for c in claims if "Shipped" in c.subject)
+    shipped_c = next(c for c in claims if _matches_stage(c, "Shipped in transit"))
     assert shipped_c.predicate == "has_post_shipment_resolution_path"
 
-    delivered_c = next(c for c in claims if "Delivered" in c.subject)
+    delivered_c = next(c for c in claims if _matches_stage(c, "Delivered"))
     assert delivered_c.predicate == "has_post_delivery_resolution_path"
 
 

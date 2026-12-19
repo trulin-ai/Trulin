@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
@@ -25,6 +26,13 @@ class Folder(Base):
     __tablename__ = "folders"
 
     __table_args__ = (
+        Index("ix_folder_scope", "organization_id", "workspace_id", "parent_id"),
+        Index("uq_folders_root_normalized_name", "organization_id", text("COALESCE(workspace_id, ''::text)"), text("lower(TRIM(BOTH FROM name))"),
+              unique=True, postgresql_where=text("parent_id IS NULL")),
+        Index("uq_folders_sibling_normalized_name", "organization_id", "parent_id", text("lower(TRIM(BOTH FROM name))"),
+              unique=True, postgresql_where=text("parent_id IS NOT NULL")),
+        Index("uq_folders_single_system_inbox", "organization_id", text("COALESCE(workspace_id, ''::text)"), unique=True,
+              postgresql_where=text("is_system AND folder_type = 'inbox'")),
         UniqueConstraint("organization_id", "id", name="uq_folders_org_id"),
         ForeignKeyConstraint(
             ["organization_id", "parent_id"],
@@ -53,7 +61,7 @@ class Folder(Base):
         nullable=False,
     )
 
-    workspace_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    workspace_id: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     parent_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),

@@ -93,28 +93,11 @@ class ChatService:
     ) -> list[dict[str, Any]]:
         sessions = await self.repo.list_sessions(organization_id, user_id, workspace_id, limit, visible_workspaces)
         results = []
-        needs_commit = False
-        for s in sessions:
-            title_str = (s.title or "").strip()
-            is_generic = (
-                not title_str
-                or title_str in ("New Conversation", "Untitled Conversation")
-                or title_str.endswith("New Conversation")
-                or title_str.startswith("[")
-            )
-            if is_generic and s.messages:
-                first_user_msg = next((m for m in s.messages if m.role == "user" and m.content), None)
-                if first_user_msg:
-                    smart = self.generate_smart_title(first_user_msg.content)
-                    if smart and smart != "New Conversation":
-                        s.title = smart
-                        needs_commit = True
-            results.append(s.to_dict())
-        if needs_commit:
-            try:
-                await self.session.commit()
-            except Exception:
-                pass
+        for session in sessions:
+            item = session.to_dict()
+            if not session.workspace_id or session.workspace_id == "all":
+                item["title"] = "Workspace conversation"
+            results.append(item)
         return results
 
     async def get_session(self, session_id: uuid.UUID) -> dict[str, Any] | None:
@@ -184,7 +167,7 @@ class ChatService:
                 # Prior answers may contain citations from a now-revoked workspace.
                 # Rewrite using user questions only (still within visible workspaces) and retrieve fresh authorized evidence.
                 msg_ws = (m.metadata_json or {}).get("workspace_id")
-                if msg_ws and msg_ws != "all" and msg_ws not in visible_ws:
+                if not msg_ws or msg_ws not in visible_ws or session_obj.workspace_id not in ("all", msg_ws):
                     continue
                 if m.role == "user" and m.content:
                     recent_history.append({"role": m.role, "content": m.content})
@@ -236,6 +219,7 @@ class ChatService:
         if conv_reply is not None:
             assistant_meta = {
                 "mode": "conversational",
+                "workspace_id": effective_workspace,
                 "answer_status": "CONVERSATIONAL",
                 "contract_status": "CONVERSATIONAL",
                 "decision": "CONVERSATIONAL",
@@ -272,7 +256,7 @@ class ChatService:
             await self.session.commit()
             return {
                 "session_id": str(session_id),
-                "session_title": session_obj.title if session_obj else "New Conversation",
+                "session_title": session_obj.title if session_obj and effective_workspace != "all" else "New Conversation",
                 "user_message": user_msg.to_dict(),
                 "assistant_message": assistant_msg.to_dict(),
             }
@@ -286,6 +270,7 @@ class ChatService:
             greeting_reply = input_analysis.clarification_question or "Hello! How can I help you check your organization's verified policies today?"
             assistant_meta = {
                 "mode": "conversational",
+                "workspace_id": effective_workspace,
                 "answer_status": "CLARIFICATION_NEEDED",
                 "contract_status": "CLARIFICATION_NEEDED",
                 "decision": "CLARIFY",
@@ -387,7 +372,7 @@ class ChatService:
             await self.session.commit()
             return {
                 "session_id": str(session_id),
-                "session_title": session_obj.title if session_obj else "New Conversation",
+                "session_title": session_obj.title if session_obj and effective_workspace != "all" else "New Conversation",
                 "user_message": user_msg.to_dict(),
                 "assistant_message": assistant_msg.to_dict(),
             }
@@ -490,7 +475,7 @@ class ChatService:
             decision = eval_res.decision  # ALLOW, BLOCK, REVIEW, CLARIFY
             risk_level = eval_res.risk    # LOW, MEDIUM, HIGH
             audit_id = eval_res.audit_id
-            confidence = round(max(0.70, avg_trust), 2)
+            confidence = round(avg_trust, 2)
             if decision in ("ALLOW", "BLOCK"):
                 answer_status = "ANSWERED"
             elif decision == "CLARIFY":
@@ -581,7 +566,7 @@ class ChatService:
                 citations = []
             elif answer_status == "DISPUTED":
                 decision = "REVIEW"
-                confidence = round(max(0.50, avg_trust * 0.85), 2)
+                confidence = round(avg_trust * 0.85, 2)
             elif structured_contract.status == "PARTIAL" or answer_status == "PARTIALLY_GROUNDED":
                 decision = "REVIEW"
                 confidence = round(min(0.75, avg_trust), 2)
@@ -638,25 +623,61 @@ class ChatService:
             except Exception:
                 pass
 
-        # 7. Verify synthesized answer against retrieved citations and numerical assertions
+        # 7. Verify synthesized answer against retrieved citations and numerical assertions.
+        # Abstention status must come strictly from server-controlled evidence evaluation
+        # (never from natural-language phrases in LLM output).
         t_ver0 = time.perf_counter()
-        verification_result = AnswerVerifier.verify(
-            synthesized_answer=synthesized_answer,
-            citations=citations,
-            has_conflicts=has_conflicts,
-            mode=mode,
+        is_server_abstention = (
+            mode == "document_qa"
+            and structured_contract is not None
+            and structured_contract.status in ("ABSTAINED", "CLARIFICATION_NEEDED")
+            and len(structured_contract.verified_claims_used or []) == 0
+            and not citations
+            and decision == "CLARIFY"
         )
+        if is_server_abstention:
+            abstention_status = (
+                structured_contract.verification_status
+                if structured_contract.verification_status in ("NO_VERIFIED_RULE", "CLARIFICATION_NEEDED", "ABSTAINED")
+                else "NO_VERIFIED_RULE"
+            )
+            # Emit only server-controlled synthesizer abstention text (never arbitrary provider text).
+            synthesized_answer = (
+                structured_contract.bottom_line_answer
+                or "No applicable authorized policy found for this request."
+            )
+            verification_result = AnswerVerifier.build_application_abstention(
+                status=abstention_status,
+            )
+            answer_status = abstention_status
+            confidence = 0.0
+            citations = []
+        else:
+            try:
+                verification_result = AnswerVerifier.verify(
+                    synthesized_answer=synthesized_answer,
+                    citations=citations,
+                    has_conflicts=has_conflicts,
+                    mode=mode,
+                    evaluated_action=content if mode == "action_evaluation" else None,
+                )
+            except Exception as ver_exc:
+                logger.warning("AnswerVerifier failed closed: %s", ver_exc)
+                from app.services.answer_verifier import AnswerVerificationResult
+                verification_result = AnswerVerificationResult(
+                    is_verified=False,
+                    verification_status="UNVERIFIED",
+                    grounding_score=0.0,
+                    hallucination_warnings=["Verification service failed; answer withheld."],
+                )
         verification_ms = round((time.perf_counter() - t_ver0) * 1000, 2)
 
-        if not verification_result.is_verified:
-            if verification_result.verification_status == "CITATION_MISMATCH":
-                if mode == "document_qa":
-                    answer_status = "PARTIAL"
-                    confidence = min(confidence, 0.60)
-            elif verification_result.verification_status == "PARTIALLY_GROUNDED":
-                if answer_status == "ANSWERED":
-                    answer_status = "PARTIAL"
-                    confidence = min(confidence, 0.70)
+        if not verification_result.is_verified and not is_server_abstention:
+            synthesized_answer = "I could not verify this answer against the authorized evidence."
+            answer_status = "ABSTAINED"
+            confidence = 0.0
+            decision = "CLARIFY"
+            citations = []
 
         if verification_result.hallucination_warnings:
             for hw in verification_result.hallucination_warnings:
@@ -668,6 +689,9 @@ class ChatService:
             "resolved_query": resolved_query if resolved_query != content else None,
             "answer_status": answer_status,
             "decision": decision,
+            "is_abstention": bool(is_server_abstention or not verification_result.is_verified),
+            "answer_verified": bool(verification_result.is_verified and not is_server_abstention),
+            "mcp_eligible": bool(verification_result.is_verified and not is_server_abstention and len(citations) > 0),
             "risk_level": risk_level,
             "retrieved_claim_ids": retrieved_claim_ids,
             "selected_sources": [c.get("source_title") for c in citations],
@@ -720,6 +744,12 @@ class ChatService:
             },
             "wording_outcome": structured_contract.wording_metadata if ("structured_contract" in locals() and structured_contract.wording_metadata) else None,
         }
+        if not verification_result.is_verified:
+            for field in ("structured_answer", "response_plan", "scope_summary",
+                          "action_evaluation", "wording_outcome"):
+                metadata_json[field] = None
+            metadata_json["contract_status"] = "ABSTAINED"
+
         logger.info(
             "chat_latency_spans org=%s session=%s mode=%s query_rewrite_ms=%.2f retrieval_ms=%.2f total_ms=%.2f",
             organization_id,
@@ -729,6 +759,8 @@ class ChatService:
             retrieval_ms,
             metadata_json["latency_ms"],
         )
+
+        metadata_json["workspace_id"] = effective_workspace
 
         # 8. Store assistant message in DB
         assistant_msg = await self.repo.add_message(
@@ -746,7 +778,9 @@ class ChatService:
             or current_title.endswith("New Conversation")
             or current_title.startswith("[")
         )
-        if is_generic_title and session_obj:
+        if effective_workspace == "all":
+            current_title = "Workspace conversation"
+        elif is_generic_title and session_obj:
             smart_title = self.generate_smart_title(content)
             if smart_title and smart_title != "New Conversation":
                 session_obj.title = smart_title

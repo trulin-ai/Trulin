@@ -1,3 +1,4 @@
+import { isExpectedAbort } from '../utils/apiClient.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import DocumentReader from './DocumentReader';
 import { pollDocumentIngestionStatus, formatIngestionStage } from '../utils/ingestionPolling';
@@ -503,6 +504,7 @@ export default function DocumentWorkspaceExplorer({
         }
       }
     } catch (err) {
+      if (isExpectedAbort(err)) return;
       console.error('Failed to load workspace directory:', err);
       showToast?.('Error loading directory', 'error');
     } finally {

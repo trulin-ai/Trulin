@@ -83,4 +83,4 @@ def create_refresh_token(subject: str, session_id: str) -> str:
 
 def decode_token(token: str) -> Dict[str, Any]:
     """Decode and validate a signed JWT token."""
-    return jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+    return jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM], options={"require": ["exp", "sub", "type"]})

@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "selection_policy": "Targets are selectors only. A remote run must resolve every selector against the live Automate browser API before creating any test resources.",
+  "profiles": {
+    "SMOKE": [
+      { "id": "win11-chrome", "os": "Windows", "os_version": "11", "browser": "chrome", "browser_version": "latest", "device": null },
+      { "id": "win11-edge", "os": "Windows", "os_version": "11", "browser": "edge", "browser_version": "latest", "device": null },
+      { "id": "win11-firefox", "os": "Windows", "os_version": "11", "browser": "firefox", "browser_version": "latest", "device": null },
+      { "id": "macos-safari", "os": "OS X", "os_version": "DISCOVER_LATEST", "browser": "safari", "browser_version": "latest", "device": null }
+    ],
+    "DESKTOP": [
+      { "id": "win11-chrome", "os": "Windows", "os_version": "11", "browser": "chrome", "browser_version": "latest", "device": null },
+      { "id": "win11-edge", "os": "Windows", "os_version": "11", "browser": "edge", "browser_version": "latest", "device": null },
+      { "id": "win11-firefox", "os": "Windows", "os_version": "11", "browser": "firefox", "browser_version": "latest", "device": null },
+      { "id": "macos-safari", "os": "OS X", "os_version": "DISCOVER_LATEST", "browser": "safari", "browser_version": "latest", "device": null },
+      { "id": "macos-chrome", "os": "OS X", "os_version": "DISCOVER_LATEST", "browser": "chrome", "browser_version": "latest", "device": null },
+      { "id": "win11-chrome-previous", "os": "Windows", "os_version": "11", "browser": "chrome", "browser_version": "latest-1", "device": null },
+      { "id": "win11-edge-previous", "os": "Windows", "os_version": "11", "browser": "edge", "browser_version": "latest-1", "device": null },
+      { "id": "win11-firefox-previous", "os": "Windows", "os_version": "11", "browser": "firefox", "browser_version": "latest-1", "device": null }
+    ],
+    "MOBILE": [
+      { "id": "android-chrome", "os": "android", "os_version": "DISCOVER", "browser": "chrome", "browser_version": null, "device": "DISCOVER" },
+      { "id": "iphone-safari", "os": "ios", "os_version": "DISCOVER", "browser": "safari", "browser_version": null, "device": "DISCOVER", "device_contains": "iPhone" },
+      { "id": "samsung-internet", "os": "android", "os_version": "DISCOVER", "browser": "samsung", "browser_version": null, "device": "DISCOVER" }
+    ],
+    "TABLET": [
+      { "id": "ipad-safari", "os": "ios", "os_version": "DISCOVER", "browser": "safari", "browser_version": null, "device_contains": "iPad" },
+      { "id": "android-tablet", "os": "android", "os_version": "DISCOVER", "browser": "chrome", "browser_version": null, "device_contains": "Tab" }
+    ]
+  },
+  "FULL": ["SMOKE", "DESKTOP", "MOBILE", "TABLET"],
+  "custom_target_format": "browser:os:os_version:browser_version[:device]",
+  "mobile_execution_status": "Capability discovery is required. Do not launch mobile selectors unless Selenium target capabilities have been confirmed by a dry run."
+}

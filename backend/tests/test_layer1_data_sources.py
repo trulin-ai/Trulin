@@ -152,8 +152,10 @@ async def test_connector_inventory_discovery_hooks():
 @pytest.mark.anyio
 async def test_layer1_source_creation_and_scoping_api():
     """Verify Layer 1 API accepts source_family, intent, scope_config, and discovers inventory."""
+    from tests.unit._mcp_seed import create_test_auth_headers
+    headers, _ = await create_test_auth_headers()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # Create a new data source with explicit Layer 1 classification
         payload = {
             "name": "Live HR Postgres Database",

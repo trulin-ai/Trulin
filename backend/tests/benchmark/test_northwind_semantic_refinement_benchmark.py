@@ -356,7 +356,15 @@ async def test_cancellation_all_7_stages_precision_dispatch(envelope_builder):
         claims.extend(DeterministicSchemaExtractor.extract_from_unit(u))
 
     refund_claims = [c for c in claims if c.table_binding and c.table_binding.column_header == "Refund"]
-    pred_map = {c.subject: c.predicate for c in refund_claims}
+    pred_map = {}
+    for c in refund_claims:
+        key = c.subject
+        if key == "Order":
+            for cd in (c.conditions or []):
+                if isinstance(cd, str) and cd.startswith("Order Status:"):
+                    key = cd.split(":", 1)[1].strip()
+                    break
+        pred_map[key] = c.predicate
 
     # No generic has_refund allowed
     for c in claims:

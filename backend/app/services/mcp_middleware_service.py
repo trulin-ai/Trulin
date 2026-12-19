@@ -271,6 +271,7 @@ def scan_arguments_for_threats(arguments: Dict[str, Any]) -> List[str]:
 async def intercept_tool_call(
     proposal: ToolCallProposal,
     simulated: bool = False,
+    *, advisory: bool = False,
 ) -> ToolInterceptionResult:
     """Interprets and enforces safety governance policies on a planned tool invocation before execution."""
     t0 = time.perf_counter()
@@ -353,7 +354,7 @@ async def intercept_tool_call(
 
     # Cryptographic HMAC-signed permit token generation (bound to kid, permit_id, agent, org, workspace, tool, args, expiry, simulated)
     permit_token = None
-    if verdict in ("PERMIT", "SANITIZE_AND_PERMIT"):
+    if not advisory and verdict in ("PERMIT", "SANITIZE_AND_PERMIT"):
         permit_token = issue_permit_token(
             tool_name=proposal.tool_name,
             arguments=proposal.arguments,
@@ -404,11 +405,12 @@ async def evaluate_workflow_plan(
             actor_id=plan.actor_id,
             actor_role=plan.actor_role,
             organization_id=plan.organization_id,
+            workspace_id=plan.workspace_id,
             workflow_id=plan.workflow_id,
             step_index=step.step_id,
             justification=step.description,
         )
-        res = await intercept_tool_call(proposal)
+        res = await intercept_tool_call(proposal, simulated=True, advisory=True)
         step_evals.append(res)
         total_liability += res.liability_prevented_usd
         accumulated_risk += res.risk_score

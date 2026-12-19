@@ -142,6 +142,34 @@ class UniversalConnectorDriver(BaseConnector):
         # For database / data warehouse / pipeline connections, register the schema contract
         return await self._sync_configured_target(endpoint)
 
+    async def _resolve_source_folder_id(self) -> uuid.UUID | None:
+        from sqlalchemy import select
+        from app.db.models.data_source import DataSource
+        from app.db.models.folder import Folder
+
+        source = await self.session.get(DataSource, self.source_id)
+        if source is None or source.organization_id != self.organization_id or not source.workspace_id:
+            return None
+        existing = await self.session.scalar(
+            select(Folder.id).where(
+                Folder.organization_id == source.organization_id,
+                Folder.workspace_id == source.workspace_id,
+                Folder.name == source.name,
+                Folder.parent_id.is_(None),
+            ).limit(1)
+        )
+        if existing is not None:
+            return existing
+        folder = Folder(
+            organization_id=source.organization_id,
+            workspace_id=source.workspace_id,
+            name=source.name or f"{self.meta.name} Source",
+            depth=0,
+        )
+        self.session.add(folder)
+        await self.session.flush()
+        return folder.id
+
     async def _sync_live_http_endpoint(self, endpoint: str) -> list[tuple[Document, DocumentVersion]]:
         headers = {}
         api_key = self.config.get("api_key") or self.config.get("token") or self.config.get("client_secret")
@@ -163,25 +191,27 @@ class UniversalConnectorDriver(BaseConnector):
         except Exception:
             return await self._sync_configured_target(endpoint)
 
-            title = f"{self.meta.name} API Contract: {self.config.get('database') or self.meta.id}"
-            doc_in = DocumentCreate(
-                organization_id=self.organization_id,
-                source_id=self.source_id,
-                owner_id=self.owner_id,
-                title=title,
-                content=f"# {self.meta.name} Live API Contract\n\nEndpoint: `{endpoint}`\n\n```json\n{content_text[:3000]}\n```",
-                document_type="api_contract",
-                external_id=f"{self.meta.id}://{endpoint}",
-                metadata={
-                    "connector_id": self.meta.id,
-                    "connector_name": self.meta.name,
-                    "family": self.meta.family,
-                    "category": self.meta.category,
-                    **self.config,
-                },
-            )
-            doc, ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(doc_in)
-            return [(doc, ver)]
+        folder_id = await self._resolve_source_folder_id()
+        title = f"{self.meta.name} API Contract: {self.config.get('database') or self.meta.id}"
+        doc_in = DocumentCreate(
+            organization_id=self.organization_id,
+            source_id=self.source_id,
+            folder_id=folder_id,
+            owner_id=self.owner_id,
+            title=title,
+            content=f"# {self.meta.name} Live API Contract\n\nEndpoint: `{endpoint}`\n\n```json\n{content_text[:3000]}\n```",
+            document_type="api_contract",
+            external_id=f"{self.meta.id}://{self.source_id}/{endpoint}",
+            metadata={
+                "connector_id": self.meta.id,
+                "connector_name": self.meta.name,
+                "family": self.meta.family,
+                "category": self.meta.category,
+                **self.config,
+            },
+        )
+        doc, ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(doc_in)
+        return [(doc, ver)]
 
     async def _sync_configured_target(self, endpoint: str) -> list[tuple[Document, DocumentVersion]]:
         database = self.config.get("database") or self.config.get("project") or self.config.get("workspace") or "main"
@@ -197,14 +227,16 @@ class UniversalConnectorDriver(BaseConnector):
             f"- Data Freshness: Continuous synchronization monitored by Context Trust Gate."
         )
 
+        folder_id = await self._resolve_source_folder_id()
         doc_in = DocumentCreate(
             organization_id=self.organization_id,
             source_id=self.source_id,
+            folder_id=folder_id,
             owner_id=self.owner_id,
             title=f"{self.meta.name} Contract: {database}.{schema_name}",
             content=content,
             document_type="data_contract",
-            external_id=f"{self.meta.id}://{endpoint}/{database}/{schema_name}",
+            external_id=f"{self.meta.id}://{self.source_id}/{endpoint}/{database}/{schema_name}",
             metadata={
                 "connector_id": self.meta.id,
                 "connector_name": self.meta.name,

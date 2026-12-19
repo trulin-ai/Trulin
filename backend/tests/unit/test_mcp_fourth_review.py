@@ -19,6 +19,12 @@ DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
 ADMIN_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_claude_live_9a8b7c6d5e4f"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from ._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 def test_every_user_role_enum_maps_to_mcp_role():
     for member in UserRole:
         assert member.value in USER_ROLE_TO_MCP_ROLE
@@ -65,6 +71,8 @@ async def test_inactive_user_and_unverified_operator_rejected(monkeypatch):
                 slug=f"other-op-{other_org_id.hex[:6]}",
                 status=RecordStatus.ACTIVE,
             ))
+            sid_inact = f"sess-{inactive_id.hex[:12]}"
+            sid_unver = f"sess-{unverified_op_id.hex[:12]}"
             db.add(User(
                 id=inactive_id,
                 organization_id=uuid.UUID(DEMO_ORG_ID),
@@ -72,6 +80,7 @@ async def test_inactive_user_and_unverified_operator_rejected(monkeypatch):
                 name="Inactive User",
                 role=UserRole.ADMIN,
                 status=RecordStatus.SUSPENDED,
+                active_session_id=sid_inact,
             ))
             db.add(User(
                 id=unverified_op_id,
@@ -81,20 +90,21 @@ async def test_inactive_user_and_unverified_operator_rejected(monkeypatch):
                 role=UserRole.ADMIN,
                 status=RecordStatus.ACTIVE,
                 is_verified=False,
+                active_session_id=sid_unver,
             ))
             await db.commit()
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Suspended user JWT -> 401
-            jwt_inactive = create_access_token(subject=str(inactive_id))
+            # 1. Suspended user JWT -> 403 (per app/api/deps.py active-status check)
+            jwt_inactive = create_access_token(subject=str(inactive_id), claims={"session_id": sid_inact})
             r_inact = await client.get(
                 "/v1/mcp/prompts", headers={"Authorization": f"Bearer {jwt_inactive}"}
             )
-            assert r_inact.status_code == 401
+            assert r_inact.status_code == 403
 
             # 2. Unverified user UUID in operator allow-list is NOT granted platform operator
-            jwt_unver = create_access_token(subject=str(unverified_op_id))
+            jwt_unver = create_access_token(subject=str(unverified_op_id), claims={"session_id": sid_unver})
             r_unver = await client.post(
                 "/v1/mcp/tokens",
                 headers={"Authorization": f"Bearer {jwt_unver}"},
@@ -114,6 +124,7 @@ async def test_viewer_cannot_call_steward_audit_and_ui_permit_is_simulated():
     viewer_id = uuid.uuid4()
     try:
         async with AsyncSessionLocal() as db:
+            sid_viewer = f"sess-{viewer_id.hex[:12]}"
             db.add(User(
                 id=viewer_id,
                 organization_id=uuid.UUID(DEMO_ORG_ID),
@@ -121,11 +132,12 @@ async def test_viewer_cannot_call_steward_audit_and_ui_permit_is_simulated():
                 name="Viewer User",
                 role=UserRole.VIEWER,
                 status=RecordStatus.ACTIVE,
+                active_session_id=sid_viewer,
             ))
             await db.commit()
 
-        jwt_viewer = create_access_token(subject=str(viewer_id))
-        headers = {"Authorization": f"Bearer {jwt_viewer}"}
+        jwt_viewer = create_access_token(subject=str(viewer_id), claims={"session_id": sid_viewer})
+        headers = {"Authorization": f"Bearer {jwt_viewer}", "X-Workspace-Id": "default"}
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             # 1. Viewer cannot call steward_audit

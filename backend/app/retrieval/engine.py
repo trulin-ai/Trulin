@@ -1,4 +1,5 @@
 import decimal
+from app.trust_engine.current import current_trust
 import asyncio
 import logging
 import math
@@ -700,9 +701,7 @@ class ContextRetrievalEngine:
 
         for claim in all_claims:
             # Determine latest trust score
-            latest_score = decimal.Decimal("0.5000")
-            if claim.trust_scores:
-                latest_score = max(ts.overall_score for ts in claim.trust_scores)
+            latest_score = current_trust(claim.trust_scores)
 
             score_data = scores_by_claim_id.get(claim.id, {"rrf_score": 0.0, "is_relevant": False})
             relevance_score = score_data["rrf_score"]

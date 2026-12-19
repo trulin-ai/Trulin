@@ -189,6 +189,8 @@ async def _serialize_scoped_session(
 ) -> dict[str, Any]:
     """Serialize a chat session while redacting stored messages referencing revoked context."""
     result = session.to_dict()
+    if not session.workspace_id or session.workspace_id == "all":
+        result["title"] = "Workspace conversation"
     messages = list(session.messages or [])
     if not messages:
         result["messages"] = []
@@ -238,7 +240,7 @@ async def _serialize_scoped_session(
         )
         visible_docs = set(res.scalars().all())
 
-    revoked_audits: set[str] = set()
+    revoked_audits = set(audit_ids)
     if audit_ids:
         existing_res = await db.execute(
             select(DecisionEvaluation.audit_id).where(
@@ -256,13 +258,20 @@ async def _serialize_scoped_session(
                 )
             )
             allowed_audits = set(scoped_res.scalars().all())
-            revoked_audits = existing_audits - allowed_audits
+            revoked_audits = audit_ids - allowed_audits
 
     serialized: list[dict[str, Any]] = []
     for msg, (c_refs, d_refs, a_id) in zip(messages, per_msg_refs):
         meta = msg.metadata_json or {}
         msg_ws = meta.get("workspace_id")
-        if msg_ws and msg_ws != "all" and msg_ws not in visible:
+        has_evidence_refs = bool(c_refs or d_refs or a_id)
+        is_scoped_conversation = (
+            msg.role == "assistant"
+            and meta.get("mode") == "conversational"
+            and meta.get("answer_status") in {"CONVERSATIONAL", "CLARIFICATION_NEEDED"}
+        )
+        if (not msg_ws or msg_ws not in allowed_workspaces or msg_ws not in visible
+                or (msg.role == "assistant" and not has_evidence_refs and not is_scoped_conversation)):
             serialized.append(_redact_message_dict(msg, "workspace_access_revoked"))
             continue
         if any((_parse_uuid(raw) not in visible_claims) for raw in c_refs):
@@ -276,6 +285,8 @@ async def _serialize_scoped_session(
             continue
         serialized.append(msg.to_dict())
 
+    if any((entry.get("metadata_json") or {}).get("revoked") for entry in serialized):
+        result["title"] = "Workspace conversation"
     result["messages"] = serialized
     return result
 

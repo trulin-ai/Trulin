@@ -16,7 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.core.security import decode_token
+from app.api.deps import get_current_user
+from fastapi.security import HTTPAuthorizationCredentials
+from app.services.upload_storage import LocalUploads
 from app.db.repositories.claim_repository import conflict_scope
 from app.api.resource_access import active_member, folder_scope, require_isolated_document, workspace_claim_ids
 from app.db.database import get_db
@@ -60,28 +62,24 @@ async def _authorize_ingestion_scope(
     x_user_role: str | None = None,
     require_write: bool = False,
 ) -> User | None:
-    """Enforce server-side org/role authorization when credentials or role headers are supplied."""
-    current_user: User | None = None
-    if authorization:
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not token:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authorization header")
-        try:
-            payload = decode_token(token)
-            user_id = uuid.UUID(str(payload.get("sub")))
-        except Exception:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
-        res = await db.execute(select(User).where(User.id == user_id))
-        current_user = res.scalar_one_or_none()
-        if current_user is None or not getattr(current_user, "is_active", True):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
-        if organization_id is not None and current_user.organization_id != organization_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-organization access denied")
-        if require_write and str(current_user.role or "").lower() in ("viewer", "auditor"):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for document ingestion")
-    elif require_write and x_user_role and x_user_role.lower().strip() in ("viewer", "auditor"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for document ingestion")
-    return current_user
+    from app.core.permissions import has_permission, Permission
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(401, "Authentication required")
+    user = await get_current_user(HTTPAuthorizationCredentials(scheme=scheme, credentials=token), db)
+    if user.organization_id != organization_id:
+        raise HTTPException(403, "Organization scope mismatch.")
+    if not has_permission(user.role, Permission.SOURCES_MANAGE if require_write else Permission.SOURCES_READ):
+        raise HTTPException(403, "Insufficient document permissions.")
+    return user
+
+
+async def _read_upload(upload):
+    limit = 32 * 1024 * 1024
+    data = await upload.read(limit + 1)
+    if not data or len(data) > limit:
+        raise HTTPException(413 if data else 422, "Upload must contain 1 byte to 32 MiB.")
+    return data
 
 
 async def _find_idempotent_job(
@@ -147,14 +145,19 @@ async def _enqueue_ingestion_job(
         doc_type=document_type,
     )
 
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id, scope[1])
     existing_job = await _find_idempotent_job(db, organization_id, resolved_folder_id, content_hash)
     if existing_job is not None:
         doc = await db.get(Document, existing_job.document_id)
         ver = await db.get(DocumentVersion, existing_job.document_version_id) if existing_job.document_version_id else None
-        if doc is not None and ver is not None and ver.document_id == doc.id:
+        if (doc is not None and ver is not None and ver.document_id == doc.id and ver.is_current
+                and doc.folder_id == resolved_folder_id and doc.organization_id == organization_id
+                and doc.source_id == resolved_source_id
+                and doc.status in (RecordStatus.ACTIVE, RecordStatus.PROCESSING)
+                and doc.content_hash == ver.content_hash == content_hash):
+            _persist_uploaded_file_bytes(doc.id, filename, raw_bytes)
             return existing_job, doc, ver, resolved_folder_id, True
 
-    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
     placeholder_content = f"[Queued for background ingestion: {clean_name}]"
     doc_in = DocumentCreate(
         organization_id=organization_id,
@@ -171,6 +174,7 @@ async def _enqueue_ingestion_job(
     await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
     document.status = RecordStatus.PROCESSING
     document.content_hash = content_hash
+    version.content_hash = content_hash
     if batch_id is None:
         _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
 
@@ -214,7 +218,7 @@ async def _finish_batch(db, pending_files):
     await db.flush()
     for document_id, upload, filename in pending_files:
         await upload.seek(0)
-        _persist_uploaded_file_bytes(document_id, filename, await upload.read())
+        _persist_uploaded_file_bytes(document_id, filename, await _read_upload(upload))
     await db.commit()
 
 
@@ -256,26 +260,20 @@ async def _get_claims_counts_for_documents(
     return {row[0]: int(row[1]) for row in result.all()}
 
 
-async def _ensure_source_exists(db: AsyncSession, organization_id: uuid.UUID, source_id: uuid.UUID | None) -> uuid.UUID:
-    """Finds or creates a dedicated file-upload DataSource for the organization so uploaded PDFs/files never mix with DB connectors."""
-    # Ensure organization exists
-    res_org = await db.execute(select(Organization).where(Organization.id == organization_id))
-    if not res_org.scalar_one_or_none():
-        org = Organization(id=organization_id, name="Default Org", slug=f"org-{str(organization_id)[:8]}")
-        db.add(org)
-        await db.flush()
-
-    # If source_id passed and exists, return it
+async def _ensure_source_exists(db, organization_id, source_id, workspace_id):
+    from app.api.resource_access import workspace_sources
     if source_id:
-        res_src = await db.execute(select(DataSource).where(DataSource.id == source_id, DataSource.organization_id == organization_id))
-        if res_src.scalar_one_or_none():
-            return source_id
-        raise HTTPException(404, "Source not found.")
+        allowed = workspace_sources(db, (organization_id, workspace_id))
+        if not await db.scalar(allowed.where(DataSource.id == source_id)):
+            raise HTTPException(404, "Source not found.")
+        return source_id
 
     # Find existing 'file' upload source for this specific organization
     res_file_src = await db.execute(
         select(DataSource).where(
             DataSource.organization_id == organization_id,
+            DataSource.workspace_id == workspace_id,
+            DataSource.status == RecordStatus.ACTIVE,
             DataSource.source_type == "file",
         ).limit(1)
     )
@@ -287,12 +285,13 @@ async def _ensure_source_exists(db: AsyncSession, organization_id: uuid.UUID, so
     new_src_id = uuid.uuid4()
     new_source = DataSource(
         id=new_src_id,
+        workspace_id=workspace_id,
         organization_id=organization_id,
         name="Direct Document Upload",
         source_type="file",
         source_family=SourceFamily.DOCUMENT,
         source_intent=SourceIntent.GOVERNANCE_POLICY,
-        external_id=f"file-upload-{str(organization_id)[:8]}",
+        external_id=f"file-upload-{new_src_id}",
         authority_level=85,
         status=RecordStatus.ACTIVE,
         scope_config={"include_all_uploads": True},
@@ -444,16 +443,10 @@ async def _resolve_folder_path(
 
 
 def _persist_uploaded_file_bytes(doc_id: uuid.UUID, filename: str, raw_bytes: bytes) -> None:
-    """Saves the exact raw uploaded file bytes on disk so it can be viewed directly as uploaded."""
     try:
-        doc_dir = STORAGE_UPLOADS_DIR / str(doc_id)
-        doc_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = os.path.basename((filename or "document.pdf").replace("\\", "/"))
-        (doc_dir / safe_name).write_bytes(raw_bytes)
-        if safe_name.lower().endswith(".pdf"):
-            (STORAGE_UPLOADS_DIR / f"{doc_id}.pdf").write_bytes(raw_bytes)
-    except Exception as exc:
-        print(f"Warning: Could not persist raw upload file for {doc_id}: {exc}")
+        LocalUploads(STORAGE_UPLOADS_DIR).put(doc_id, raw_bytes)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "Upload storage unavailable.") from exc
 
 
 def _escape_pdf_text(text: str) -> str:
@@ -754,7 +747,7 @@ async def create_document(
     if doc_in.document_type:
         doc_in.document_type = doc_in.document_type.replace("\x00", "")
 
-    doc_in.source_id = await _ensure_source_exists(db, doc_in.organization_id, doc_in.source_id)
+    doc_in.source_id = await _ensure_source_exists(db, doc_in.organization_id, doc_in.source_id, scope[1])
     doc_in.folder_id = await _ensure_folder_exists(scope, db, doc_in.organization_id, doc_in.folder_id)
 
     ingestion_service = DocumentIngestionService(db)
@@ -821,7 +814,7 @@ async def upload_document_file(
     current_user = await _authorize_ingestion_scope(
         db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
     )
-    raw_bytes = await file.read()
+    raw_bytes = await _read_upload(file)
     filename = file.filename or "uploaded_doc.txt"
 
     if settings.enable_async_ingestion and not sync:
@@ -853,7 +846,7 @@ async def upload_document_file(
             },
         )
 
-    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id, scope[1])
     clean_name = os.path.basename((filename or "uploaded_doc.txt").replace("\\", "/"))
     doc_title = title or clean_name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
     doc_title = doc_title.replace("\x00", "").strip()
@@ -910,14 +903,14 @@ async def upload_document_file(
     try:
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
         await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
+        _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
+        document.content_hash = version.content_hash = hashlib.sha256(raw_bytes).hexdigest()
         await db.commit()
     except DocumentValidationError as err:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(err),
         )
-
-    _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
 
     version_response = DocumentVersionResponse.model_validate(version)
     doc_response = DocumentResponse(
@@ -973,7 +966,7 @@ async def upload_and_extract_document(
     current_user = await _authorize_ingestion_scope(
         db, organization_id, authorization=authorization, x_user_role=x_user_role, require_write=True
     )
-    raw_bytes = await file.read()
+    raw_bytes = await _read_upload(file)
     filename = file.filename or "uploaded_doc.txt"
 
     if settings.enable_async_ingestion and not sync:
@@ -1021,7 +1014,7 @@ async def upload_and_extract_document(
             },
         )
 
-    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id, scope[1])
     import io
     import time
     from app.llm.factory import get_llm_provider
@@ -1067,11 +1060,11 @@ async def upload_and_extract_document(
     try:
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
         await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
+        _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
+        document.content_hash = version.content_hash = hashlib.sha256(raw_bytes).hexdigest()
         await db.commit()
     except DocumentValidationError as err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err))
-
-    _persist_uploaded_file_bytes(document.id, filename, raw_bytes)
 
     # Run conflict detection and trust scoring services
     target_prov = provider
@@ -1279,7 +1272,7 @@ async def upload_folder_batch(
         results = []
         for idx, file in enumerate(files):
             rel_path = paths[idx] if idx < len(paths) else (file.filename or "doc.txt")
-            raw_bytes = await file.read()
+            raw_bytes = await _read_upload(file)
             filename = file.filename or "uploaded_doc.txt"
             job, document, _, resolved_folder_id, deduplicated = await _enqueue_ingestion_job(
                 scope,
@@ -1330,12 +1323,12 @@ async def upload_folder_batch(
             },
         )
 
-    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id)
+    resolved_source_id = await _ensure_source_exists(db, organization_id, source_id, scope[1])
     results = []
 
     for idx, file in enumerate(files):
         rel_path = paths[idx] if idx < len(paths) else (file.filename or "doc.txt")
-        raw_bytes = await file.read()
+        raw_bytes = await _read_upload(file)
         filename = file.filename or "uploaded_doc.txt"
         doc_title = filename.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
 
@@ -1366,6 +1359,7 @@ async def upload_folder_batch(
         ingestion_service = DocumentIngestionService(db)
         document, version, normalized = await ingestion_service.ingest_document(doc_in)
         await require_isolated_document(db, document.id, await workspace_claim_ids(scope, db))
+        document.content_hash = version.content_hash = hashlib.sha256(raw_bytes).hexdigest()
         pending_files.append((document.id, file, filename))
 
         folder_res = await db.execute(select(Folder).where(Folder.id == resolved_folder_id))
@@ -1667,33 +1661,17 @@ async def get_document_original_file(
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    # 1. If the exact uploaded binary exists on disk, serve it directly
-    for base_dir in (STORAGE_UPLOADS_DIR, Path(__file__).resolve().parents[2] / "storage" / "uploads"):
-        pdf_path = base_dir / f"{document_id}.pdf"
-        if pdf_path.exists():
-            safe_filename = f"{document.title or 'document'}.pdf".replace('"', "")
-            return Response(
-                content=pdf_path.read_bytes(),
-                media_type="application/pdf",
-                headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
-            )
-
-        doc_dir = base_dir / str(document_id)
-        if doc_dir.exists():
-            for child in sorted(doc_dir.iterdir()):
-                if not child.is_file():
-                    continue
-                ext = child.suffix.lower()
-                guessed_mime, _ = mimetypes.guess_type(child.name)
-                media_type = guessed_mime or "application/octet-stream"
-                safe_name = child.name.replace('"', "")
-                is_inline = ext in {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".md", ".html", ".htm"}
-                disp = "inline" if is_inline else "attachment"
-                return Response(
-                    content=child.read_bytes(),
-                    media_type=media_type,
-                    headers={"Content-Disposition": f'{disp}; filename="{safe_name}"'},
-                )
+    if document.content_hash:
+        try:
+            data = LocalUploads(STORAGE_UPLOADS_DIR).load(document_id, document.content_hash)
+        except (OSError, ValueError):
+            raise HTTPException(409, "Original upload unavailable or integrity check failed.")
+        is_pdf = data.startswith(b"%PDF-")
+        return Response(
+            content=data, media_type="application/pdf" if is_pdf else "application/octet-stream",
+            headers={"Content-Disposition": 'inline; filename="document.pdf"' if is_pdf else "attachment",
+                     "X-Content-Type-Options": "nosniff"},
+        )
 
     # 2. Fallback if no original binary was persisted on disk
     full_content = document.content_uri or ""

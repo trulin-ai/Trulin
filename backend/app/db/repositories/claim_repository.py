@@ -99,7 +99,7 @@ class ClaimRepository(BaseRepository[Claim]):
             stmt = stmt.where(Claim.status == status)
         if canonical_only:
             stmt = stmt.where(Claim.claim_type != "derived_summary")
-        stmt = stmt.offset(offset).limit(limit).options(
+        stmt = stmt.order_by(Claim.created_at.desc(), Claim.id).offset(offset).limit(limit).options(
             selectinload(Claim.evidence),
             selectinload(Claim.validity_records),
             selectinload(Claim.trust_scores),

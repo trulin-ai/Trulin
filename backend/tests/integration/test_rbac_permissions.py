@@ -22,7 +22,7 @@ async def authenticated(monkeypatch):
     org, _, uid, _, _, sid = ids[:6]
     try:
         async with AsyncSessionLocal() as db:
-            source = DataSource(organization_id=org, source_type="file", name="Synthetic")
+            source = DataSource(organization_id=org, workspace_id=ids[7], source_type="file", name="Synthetic")
             db.add(source)
             await db.commit()
         sync = AsyncMock(return_value=SyncResult(

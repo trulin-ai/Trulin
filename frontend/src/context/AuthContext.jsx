@@ -111,7 +111,7 @@ export function AuthProvider({ children }) {
   });
   const [isNewUser, setIsNewUser] = useState(false);
 
-  const [personas, setPersonas] = useState(DEFAULT_ENTERPRISE_PERSONAS);
+  const [personas, setPersonas] = useState([]);
   const [ssoProviders, setSsoProviders] = useState([]);
   const [rbacMatrix, setRbacMatrix] = useState(null);
   const [permissions, setPermissions] = useState([]);
@@ -203,6 +203,7 @@ export function AuthProvider({ children }) {
 
   // 1. Fetch available personas, SSO providers, and RBAC matrix
   const refreshPersonas = async () => {
+    if (!import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEV_IDENTITIES !== 'true') return [];
     try {
       const res = await fetch('/v1/auth/personas');
       if (res.ok) {

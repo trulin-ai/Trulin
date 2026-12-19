@@ -8,14 +8,29 @@ logger = logging.getLogger(__name__)
 _provider_instance: BaseLLMProvider | None = None
 
 
+def validate_provider(name: str) -> None:
+    if settings.is_dev_env():
+        return
+    target = (name or "").strip().lower()
+    if target == "ollama" and settings.ollama_base_url:
+        return
+    if target == "openai" and (settings.openai_api_key or "").strip():
+        return
+    if target == "openrouter" and (settings.openrouter_api_key or "").strip():
+        return
+    raise RuntimeError("A configured production model provider is required.")
+
+
 def get_llm_provider(provider_name: str | None = None) -> BaseLLMProvider:
     """Factory function to get or instantiate the configured LLM provider."""
     global _provider_instance
 
     target_provider = (provider_name or settings.llm_provider or "mock").lower().strip()
 
+    validate_provider(target_provider)
+
     # If no override and cached instance matches target, return cached
-    if provider_name is None and _provider_instance is not None:
+    if provider_name is None and _provider_instance is not None and settings.is_dev_env():
         return _provider_instance
 
     if target_provider in ("openrouter", "ox-alpha", "ox_alpha", "oxalpha"):

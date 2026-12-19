@@ -4,63 +4,14 @@ import App from './App.jsx'
 import './index.css'
 import { AuthProvider } from './context/AuthContext'
 
-// Inject Bearer auth token into all /v1/* API requests.
-// NOTE: Never prepend a base URL here — the browser cannot resolve the Docker-internal
-// hostname 'backend'. Vite's dev-server proxy (vite.config.js) transparently forwards
-// relative /v1/* requests to http://backend:8000 inside the Docker network.
-const originalFetch = window.fetch;
-window.fetch = async (input, init = {}) => {
-  const token = localStorage.getItem('ctl_token');
-  const deviceId = localStorage.getItem('ctl_device_id') || 'dev_client';
+import { applicationFetch } from './utils/apiClient.js'
 
-  if (!init.headers) {
-    init.headers = {};
-  }
-  if (init.headers instanceof Headers) {
-    if (token && !init.headers.has('Authorization')) {
-      init.headers.set('Authorization', `Bearer ${token}`);
-    }
-    if (!init.headers.has('X-Device-Id')) {
-      init.headers.set('X-Device-Id', deviceId);
-    }
-  } else if (Array.isArray(init.headers)) {
-    if (token) init.headers.push(['Authorization', `Bearer ${token}`]);
-    init.headers.push(['X-Device-Id', deviceId]);
-  } else {
-    if (token && !init.headers['Authorization']) {
-      init.headers['Authorization'] = `Bearer ${token}`;
-    }
-    if (!init.headers['X-Device-Id']) {
-      init.headers['X-Device-Id'] = deviceId;
-    }
-  }
+window.__trulinUnloading = false
+window.addEventListener('beforeunload', () => { window.__trulinUnloading = true })
+window.addEventListener('pagehide', () => { window.__trulinUnloading = true })
+window.addEventListener('pageshow', () => { window.__trulinUnloading = false })
 
-  if (window.trulinWorkspaceId && typeof input === 'string' &&
-      /^\/v1\/(?:documents|folders|document-batches|claims|conflicts|lineage|review|sources|audit|decisions|hitl|monitoring|steward|users|webhooks|red-team|merkle)(?:[/?]|$)/.test(input)) {
-    const headers = new Headers(init.headers);
-    if (!headers.has('X-Workspace-Id') && !new URL(input, window.location.origin).searchParams.has('workspace_id')) {
-      headers.set('X-Workspace-Id', window.trulinWorkspaceId);
-    }
-    init = { ...init, headers };
-  }
-
-  const response = await originalFetch(input, init);
-  if (response.status === 401) {
-    try {
-      const clone = response.clone();
-      const err = await clone.json();
-      if (err?.detail && typeof err.detail === 'string' && err.detail.includes('SESSION_SUPERSEDED')) {
-        localStorage.removeItem('ctl_token');
-        if (typeof BroadcastChannel !== 'undefined') {
-          const bc = new BroadcastChannel('ctl_sync_channel');
-          bc.postMessage({ type: 'SESSION_SUPERSEDED' });
-          bc.close();
-        }
-      }
-    } catch {}
-  }
-  return response;
-};
+window.fetch = applicationFetch(window.fetch.bind(window), window)
 
 class ErrorBoundary extends React.Component {
   constructor(props) {

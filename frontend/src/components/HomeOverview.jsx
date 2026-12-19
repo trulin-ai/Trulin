@@ -196,7 +196,7 @@ export default function HomeOverview({
         safeFetchJson('/v1/hitl/escalations?status=pending'),
         safeFetchJson('/v1/mcp/telemetry?limit=6'),
         safeFetchJson(`/v1/audit/summary?organization_id=${orgQuery}`),
-        safeFetchJson(`/v1/drift?organization_id=${orgQuery}`),
+        safeFetchJson(`/v1/steward/drift?organization_id=${orgQuery}`),
         safeFetchJson(`/v1/monitoring/quality?organization_id=${orgQuery}`),
       ]);
 

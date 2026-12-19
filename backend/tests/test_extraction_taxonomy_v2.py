@@ -148,18 +148,17 @@ async def test_openai_provider_caps_max_tokens_detects_truncation_and_tracks_402
     assert captured_kwargs["max_tokens"] == 2048
     assert get_provider_telemetry()["truncated"] == 1
 
-    # 402 budget exhaustion increments provider_402 and fallback telemetry
+    # 402 budget exhaustion fails closed (raises instead of silent mock fallback) and increments provider_402
     async def _fake_402_create(**kwargs):
         raise RuntimeError("Error code: 402 - in_flight_budget_exhausted")
 
     provider.client = SimpleNamespace(
         chat=SimpleNamespace(completions=SimpleNamespace(create=_fake_402_create))
     )
-    res = await provider.extract_claims("Doc", "Sec", "Customer must pay within 30 days.")
-    assert res is not None
+    with pytest.raises(RuntimeError, match="402"):
+        await provider.extract_claims("Doc", "Sec", "Customer must pay within 30 days.")
     tel = get_provider_telemetry()
     assert tel["provider_402"] == 1
-    assert tel["fallback"] == 1
 
     # LLMSemanticExtractor marks fallback claims from truncated extraction as ambiguous/review
     unit = ParsedEvidenceUnit(

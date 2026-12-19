@@ -1,3 +1,4 @@
+from sqlalchemy.dialects.postgresql import JSONB
 import uuid
 from datetime import datetime
 
@@ -7,7 +8,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    JSON,
     String,
     Text,
     text,
@@ -104,7 +104,7 @@ class Claim(Base):
         Enum(
             ClaimStatus,
             name="claim_status",
-            native_enum=False,
+            native_enum=True,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -119,7 +119,7 @@ class Claim(Base):
     )
 
     embedding: Mapped[list[float] | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
     )
 

@@ -405,9 +405,12 @@ async def test_logout_revokes_access_and_refresh_session():
         access_token = create_access_token(subject=str(user_id), claims={"session_id": session_id})
         refresh_token = create_refresh_token(subject=str(user_id), session_id=session_id)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = {"Authorization": f"Bearer {access_token}"}
+            assert (await client.get("/v1/mcp/prompts", headers=headers)).status_code == 200
             logout_response = await client.post(
                 "/v1/auth/logout", headers={"Authorization": f"Bearer {access_token}"}
             )
+            assert (await client.get("/v1/mcp/prompts", headers=headers)).status_code == 401
             access_after_logout = await client.get(
                 "/v1/auth/me", headers={"Authorization": f"Bearer {access_token}"}
             )

@@ -63,7 +63,7 @@ class DocumentRepository(BaseRepository[Document]):
         if source_id and isinstance(source_id, uuid.UUID):
             stmt = stmt.where(Document.source_id == source_id)
         stmt = (
-            stmt.offset(offset)
+            stmt.order_by(Document.created_at.desc(), Document.id).offset(offset)
             .limit(limit)
             .options(selectinload(Document.versions))
         )
@@ -98,27 +98,16 @@ class DocumentRepository(BaseRepository[Document]):
                 external_id=external_id,
             )
 
-        # 2. Match by (organization_id, external_id) across sources
-        if not document and external_id:
-            stmt = (
-                select(Document)
-                .where(
-                    Document.organization_id == organization_id,
-                    Document.external_id == external_id,
-                )
-                .order_by(Document.created_at.asc())
-                .limit(1)
-            )
-            res = await self.session.execute(stmt)
-            document = res.scalar_one_or_none()
-
-        # 3. Match within target folder by normalized title or content_hash
+        # 2. Match within same source and target folder by normalized title or content_hash.
+        # Scoping deduplication to source_id prevents distinct or reconnected connectors
+        # with identical boilerplate content from colliding on document ownership.
         if not document and folder_id:
             if title:
                 stmt = (
                     select(Document)
                     .where(
                         Document.organization_id == organization_id,
+                        Document.source_id == source_id,
                         Document.folder_id == folder_id,
                         func.lower(func.trim(Document.title)) == title.strip().lower(),
                     )
@@ -133,6 +122,7 @@ class DocumentRepository(BaseRepository[Document]):
                     select(Document)
                     .where(
                         Document.organization_id == organization_id,
+                        Document.source_id == source_id,
                         Document.folder_id == folder_id,
                         Document.content_hash == content_hash,
                     )
@@ -142,12 +132,13 @@ class DocumentRepository(BaseRepository[Document]):
                 res = await self.session.execute(stmt)
                 document = res.scalar_one_or_none()
 
-        # 4. Organization-wide match by title and content_hash
+        # 3. Same-source match by title and content_hash
         if not document and title and content_hash:
             stmt = (
                 select(Document)
                 .where(
                     Document.organization_id == organization_id,
+                    Document.source_id == source_id,
                     func.lower(func.trim(Document.title)) == title.strip().lower(),
                     Document.content_hash == content_hash,
                 )
@@ -157,12 +148,13 @@ class DocumentRepository(BaseRepository[Document]):
             res = await self.session.execute(stmt)
             document = res.scalar_one_or_none()
 
-        # 5. Organization-wide match by content_hash alone
+        # 4. Same-source match by content_hash alone
         if not document and content_hash:
             stmt = (
                 select(Document)
                 .where(
                     Document.organization_id == organization_id,
+                    Document.source_id == source_id,
                     Document.content_hash == content_hash,
                 )
                 .order_by(Document.created_at.asc())
@@ -332,7 +324,7 @@ class DocumentRepository(BaseRepository[Document]):
                 Document.status.notin_([RecordStatus.INACTIVE, RecordStatus.DELETED])
             )
         stmt = (
-            stmt.order_by(Document.updated_at.desc())
+            stmt.order_by(Document.updated_at.desc(), Document.id)
             .offset(offset)
             .limit(limit)
             .options(selectinload(Document.versions))

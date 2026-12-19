@@ -97,6 +97,24 @@ async def create_user(
     return user
 
 
+async def _lock_membership(db, actor):
+    """Serialize the last-admin count and recheck the actor after waiting."""
+    from app.db.models.organization import Organization
+    from app.db.enums import OrganizationStatus
+    from app.core.permissions import has_permission
+
+    tenant = actor.organization_id
+    locked = await db.scalar(select(Organization.id).where(
+        Organization.id == tenant, Organization.status == OrganizationStatus.ACTIVE
+    ).with_for_update())
+    session = actor.active_session_id
+    await db.refresh(actor)
+    if (not locked or actor.organization_id != tenant or actor.status != RecordStatus.ACTIVE
+            or not session or actor.active_session_id != session
+            or not has_permission(actor.role, Permission.ORG_MEMBERS_MANAGE)):
+        raise HTTPException(403, "Active administrator required.")
+
+
 @router.patch("/{user_id}", response_model=UserResponse)
 async def update_user(
     user_id: uuid.UUID,
@@ -105,6 +123,7 @@ async def update_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Update user role, title, department, or lifecycle status with SoD & last-admin guards."""
+    await _lock_membership(db, current_user)
     user_repo = UserRepository(db)
     activity_service = ActivityService(db)
 
@@ -143,6 +162,7 @@ async def update_user(
     if user_in.role is not None and user_in.role != user.role:
         old_role = _role_str(user.role)
         user.role = user_in.role
+        user.active_session_id = None
         await activity_service.log_activity(
             organization_id=user.organization_id,
             user_id=current_user.id,
@@ -208,6 +228,7 @@ async def delete_user(
     db: AsyncSession = Depends(get_db),
 ):
     """Safely deactivate a team member, revoking active sessions while preserving audit history."""
+    await _lock_membership(db, current_user)
     user_repo = UserRepository(db)
     activity_service = ActivityService(db)
 

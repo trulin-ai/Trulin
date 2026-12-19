@@ -66,11 +66,14 @@ class DataSource(Base):
         nullable=False,
     )
 
+    workspace_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
     source_family: Mapped[SourceFamily] = mapped_column(
         Enum(
             SourceFamily,
             name="source_family",
             native_enum=False,
+            length=50,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -83,6 +86,7 @@ class DataSource(Base):
             SourceIntent,
             name="source_intent",
             native_enum=False,
+            length=50,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -144,7 +148,7 @@ class DataSource(Base):
         Enum(
             RecordStatus,
             name="record_status",
-            native_enum=False,
+            native_enum=True,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,

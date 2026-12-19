@@ -46,7 +46,7 @@ async def worker_env(client):
             f_shared = Folder(organization_id=org, name="Shared3C", workspace_id="shared")
             f_private = Folder(organization_id=org, name="Private3C", workspace_id="private")
             f_other = Folder(organization_id=other, name="Other3C", workspace_id=ids[8])
-            src = DataSource(organization_id=org, source_type="github", name="SharedRepo3C")
+            src = DataSource(organization_id=org, workspace_id="shared", owner_id=uid, source_type="github", name="SharedRepo3C")
             src_other = DataSource(organization_id=other, source_type="github", name="OtherRepo3C")
             db.add_all([f_shared, f_private, f_other, src, src_other])
             await db.flush()
@@ -56,7 +56,9 @@ async def worker_env(client):
             db.add_all([doc_shared, doc_other])
             await db.flush()
 
-            ver_shared = DocumentVersion(document_id=doc_shared.id, version_number=1)
+            doc_shared.content_hash = "h3"
+            ver_shared = DocumentVersion(document_id=doc_shared.id, version_number=1,
+                                         is_current=True, content_hash="h3")
             db.add(ver_shared)
             await db.commit()
 

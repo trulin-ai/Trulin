@@ -40,6 +40,7 @@ async def test_end_to_end_flow():
             print("[PASS] Health endpoint /v1/health (DB + pgcrypto + vector verified)")
 
             # 2. Seed Organization & DataSource
+            from tests.unit._mcp_seed import create_test_auth_headers
             async with AsyncSessionLocal() as session:
                 org_repo = OrganizationRepository(session)
                 ds_repo = DataSourceRepository(session)
@@ -47,8 +48,10 @@ async def test_end_to_end_flow():
                     name=f"Demo Corp {test_suffix}",
                     slug=f"demo-corp-{test_suffix}",
                 )
+                org.governance_config = {"workspaces": [{"id": "default", "name": "Default"}]}
                 ds = await ds_repo.get_or_create(
                     organization_id=org.id,
+                    workspace_id="default",
                     name="Confluence HR Space",
                     source_type="confluence",
                     external_id=f"hr-wiki-{test_suffix}",
@@ -58,6 +61,8 @@ async def test_end_to_end_flow():
                 org_id = str(org.id)
                 ds_id = str(ds.id)
                 print(f"[PASS] Organization ({org.name}) and DataSource ({ds.name}) ready")
+            auth_headers, _ = await create_test_auth_headers(organization_id=uuid.UUID(org_id))
+            client.headers.update(auth_headers)
 
             # 3. Ingest Version 1 of Document
             ext_doc_id = f"policy-hr-annual-leave-{test_suffix}"

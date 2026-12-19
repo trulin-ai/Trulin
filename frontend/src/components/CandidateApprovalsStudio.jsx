@@ -1,3 +1,4 @@
+import { fetchPages } from '../utils/apiClient.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ShieldCheck,
@@ -89,19 +90,16 @@ export default function CandidateApprovalsStudio({
         queueUrl += `&document_id=${selectedDocFilter}`;
       }
 
-      const [queueRes, sumRes, docsRes, foldersRes] = await Promise.all([
-        fetch(queueUrl, { headers }),
+      const [queueData, sumRes, docsData, foldersRes] = await Promise.all([
+        fetchPages(queueUrl, { headers }),
         fetch(`/v1/review/summary?organization_id=${orgId}`, { headers }),
-        fetch(`/v1/documents?organization_id=${orgId}&limit=500`, { headers }),
+        fetchPages(`/v1/documents?organization_id=${orgId}&limit=500`, { headers }),
         fetch(`/v1/folders?organization_id=${orgId}&tree=false`, { headers }).catch(() => null)
       ]);
 
-      if (queueRes.ok) {
-        const queueData = await queueRes.json();
-        setCandidates(queueData);
-        if (queueData.length > 0 && !selectedClaimId) {
-          setSelectedClaimId(queueData[0].id);
-        }
+      setCandidates(queueData);
+      if (queueData.length > 0 && !selectedClaimId) {
+        setSelectedClaimId(queueData[0].id);
       }
 
       if (sumRes.ok) {
@@ -109,10 +107,7 @@ export default function CandidateApprovalsStudio({
         setSummary(sumData);
       }
 
-      if (docsRes.ok) {
-        const docsData = await docsRes.json();
-        setDocuments(Array.isArray(docsData) ? docsData : []);
-      }
+      setDocuments(docsData);
 
       if (foldersRes && foldersRes.ok) {
         const foldersData = await foldersRes.json();

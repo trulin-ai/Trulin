@@ -124,7 +124,7 @@ async def require_isolated_document(db, document_id, visible_ids):
 def workspace_access(permission: Permission):
     async def authorize(scope=Depends(workspace_membership), user=Depends(active_member)):
         if not has_permission(user.role, permission):
-            raise HTTPException(403, "Insufficient operation permissions.")
+            raise HTTPException(403, "Insufficient operation permissions. Separation of Duties enforced.")
         return scope
 
     return authorize
@@ -144,7 +144,10 @@ def workspace_sources(db, scope):
             ~Document.folder_id.in_(folders)),
     ).correlate(DataSource)
     return select(DataSource.id).where(
-        DataSource.organization_id == scope[0], ~outside.exists()
+        DataSource.organization_id == scope[0],
+        DataSource.workspace_id == scope[1],
+        DataSource.status == RecordStatus.ACTIVE,
+        ~outside.exists()
     ).correlate(None)
 
 

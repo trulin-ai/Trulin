@@ -42,9 +42,11 @@ class LineageService:
         self,
         organization_id: uuid.UUID,
         workspace_id: Optional[uuid.UUID] = None,
+        allowed_folder_ids: Optional[Set[uuid.UUID]] = None,
     ) -> Dict[str, Any]:
         """Builds a scoped DAG representing sources -> documents -> evidence -> claims -> conflicts -> decisions."""
-        allowed_folder_ids = await self._resolve_workspace_folder_ids(organization_id, workspace_id)
+        if allowed_folder_ids is None:
+            allowed_folder_ids = await self._resolve_workspace_folder_ids(organization_id, workspace_id)
 
         # 1. Fetch Data Sources
         stmt_sources = select(DataSource).where(DataSource.organization_id == organization_id)
@@ -425,12 +427,15 @@ class LineageService:
         claim_id: uuid.UUID,
         organization_id: Optional[uuid.UUID] = None,
         workspace_id: Optional[uuid.UUID] = None,
+        allowed_folder_ids: Optional[Set[uuid.UUID]] = None,
     ) -> Dict[str, Any]:
         """Calculates downstream blast radius of deprecating or updating an authorized claim."""
+        if allowed_folder_ids is None:
+            allowed_folder_ids = await self._resolve_workspace_folder_ids(organization_id, workspace_id)
         stmt = (
             select(Claim)
             .where(Claim.id == claim_id, Claim.id.in_(scoped_claim_ids(
-                organization_id, await self._resolve_workspace_folder_ids(organization_id, workspace_id)
+                organization_id, allowed_folder_ids
             )))
             .options(
                 selectinload(Claim.trust_scores),
@@ -447,7 +452,8 @@ class LineageService:
         if not claim:
             return {"error": "Claim not found in authorized scope", "claim_id": str(claim_id)}
 
-        allowed_folder_ids = await self._resolve_workspace_folder_ids(claim.organization_id, workspace_id)
+        if allowed_folder_ids is None:
+            allowed_folder_ids = await self._resolve_workspace_folder_ids(claim.organization_id, workspace_id)
         if allowed_folder_ids is not None:
             in_ws = any(
                 ev.document and ev.document.folder_id in allowed_folder_ids

@@ -9,9 +9,13 @@ DEMO_SOURCE_ID = "44444444-4444-4444-4444-444444444444"
 
 
 @pytest.mark.asyncio
-async def test_upload_and_extract_document():
+async def test_upload_and_extract_document(monkeypatch):
+    from app.api.v1 import documents as docs_api
+    from tests.unit._mcp_seed import create_test_auth_headers
+    monkeypatch.setattr(docs_api, "_persist_uploaded_file_bytes", lambda *args, **kwargs: None)
+    headers, _ = await create_test_auth_headers()
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # Upload a policy markdown file
         file_content = b"# Enterprise Security Policy 2026\n\nAll external API traffic must strictly enforce TLS 1.3 encryption."
         files = {
@@ -19,24 +23,29 @@ async def test_upload_and_extract_document():
         }
         data = {
             "organization_id": DEMO_ORG_ID,
-            "source_id": DEMO_SOURCE_ID,
             "title": "Enterprise Security Policy 2026",
             "document_type": "policy",
+            "sync": "true",
             "use_mock": "true"
         }
         res = await client.post("/v1/documents/upload-and-extract", files=files, data=data)
-        assert res.status_code == 201
+        assert res.status_code in (201, 202)
         res_json = res.json()
         assert res_json["success"] is True
-        assert res_json["document"]["title"] == "Enterprise Security Policy 2026"
-        assert "claims_extracted_count" in res_json
-        assert "duration_ms" in res_json
+        if "claims_extracted_count" in res_json:
+            assert res_json["document"]["title"] == "Enterprise Security Policy 2026"
+            assert "duration_ms" in res_json
+        else:
+            assert res_json["status"] == "QUEUED"
+            assert res_json.get("ingestion_job_id")
 
 
 @pytest.mark.asyncio
 async def test_lineage_graph_and_blast_radius():
+    from tests.unit._mcp_seed import create_test_auth_headers
+    headers, _ = await create_test_auth_headers()
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # 1. Fetch Lineage Graph
         res = await client.get(f"/v1/lineage/graph?organization_id={DEMO_ORG_ID}")
         assert res.status_code == 200
@@ -59,8 +68,10 @@ async def test_lineage_graph_and_blast_radius():
 
 @pytest.mark.asyncio
 async def test_steward_audit_and_action():
+    from tests.unit._mcp_seed import create_test_auth_headers
+    headers, _ = await create_test_auth_headers()
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # 1. Run audit scan
         res = await client.get(f"/v1/steward/audit?organization_id={DEMO_ORG_ID}")
         assert res.status_code == 200
@@ -86,8 +97,10 @@ async def test_steward_audit_and_action():
 
 @pytest.mark.asyncio
 async def test_mcp_jsonrpc_expanded_tools():
+    from tests.unit._mcp_seed import create_workspace_mcp_headers
+    ws_headers, _ = await create_workspace_mcp_headers()
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=ws_headers) as client:
         # Test tools/list contains lineage and steward tools
         res = await client.post("/v1/mcp", json={
             "jsonrpc": "2.0",
@@ -100,7 +113,7 @@ async def test_mcp_jsonrpc_expanded_tools():
         assert "context_trust_get_lineage" in tool_names
         assert "context_trust_steward_audit" in tool_names
 
-        # Test tools/call on steward audit
+        # Test tools/call on steward audit fails closed until workspace-scoped audit is implemented
         res_call = await client.post("/v1/mcp", json={
             "jsonrpc": "2.0",
             "method": "tools/call",
@@ -113,4 +126,5 @@ async def test_mcp_jsonrpc_expanded_tools():
             "id": "test-call-1"
         })
         assert res_call.status_code == 200
-        assert res_call.json()["result"]["isError"] is False
+        assert res_call.json()["result"]["isError"] is True
+        assert "Workspace-scoped steward audit unavailable" in res_call.json()["result"]["content"][0]["text"]

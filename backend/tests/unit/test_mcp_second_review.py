@@ -26,6 +26,12 @@ ADMIN_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_claude_live_9a8b7c6d5e4
 VERIFIER_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_verifier_dev_88aa12cc34ee"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from ._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 @pytest.mark.asyncio
 async def test_empty_allowed_tools_denies_all_endpoints():
     tok_id = None
@@ -99,6 +105,7 @@ async def test_tokens_manage_scope_required_for_mcp_tokens():
     user_id = uuid.uuid4()
     created_by_ui_id = None
     try:
+        sid = f"sess-{user_id.hex[:12]}"
         async with AsyncSessionLocal() as db:
             # Admin MCP token WITHOUT tokens:manage scope
             created = await mcp_token_service.create_token(
@@ -122,11 +129,12 @@ async def test_tokens_manage_scope_required_for_mcp_tokens():
                 name="UI Admin",
                 role=UserRole.ADMIN,
                 status=RecordStatus.ACTIVE,
+                active_session_id=sid,
             )
             db.add(user)
             await db.commit()
 
-        ui_jwt = create_access_token(subject=str(user_id))
+        ui_jwt = create_access_token(subject=str(user_id), claims={"session_id": sid})
         ui_headers = {"Authorization": f"Bearer {ui_jwt}"}
 
         transport = ASGITransport(app=app)

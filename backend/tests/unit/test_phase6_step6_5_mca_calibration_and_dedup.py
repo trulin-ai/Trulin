@@ -300,3 +300,24 @@ async def test_e2e_mca_pdf_calibrated_claims():
     sublicense_claims = [c for c in res.candidates if c.predicate == "sublicense"]
     assert len(sublicense_claims) == 1
     assert sublicense_claims[0].object != "these rights"
+
+
+def test_sublicense_polarity_preserved_across_positive_negative_conditional():
+    """Ensure normalizer never flips explicit PROHIBITION sublicense clauses into PERMISSION."""
+    pos_text = "Customer may sublicense its rights in Services Deliverables to its Affiliates."
+    neg_text = "Customer's Affiliates may not sublicense those rights to third parties."
+    cond_text = "Customer may sublicense the Software only if Microsoft approves in writing."
+
+    pos_cand = _make_candidate(pos_text, "Customer", "sublicense", "its rights in Services Deliverables to its Affiliates", modality="PERMISSION")
+    neg_cand = _make_candidate(neg_text, "Affiliate", "sublicense", "those rights to third parties", modality="PROHIBITION")
+    cond_cand = _make_candidate(cond_text, "Customer", "sublicense", "the Software", modality="PERMISSION")
+    cond_cand.conditions = ["only if Microsoft approves in writing"]
+
+    pos_norm = ClaimQualityNormalizer.normalize_candidate_claim(pos_cand)
+    neg_norm = ClaimQualityNormalizer.normalize_candidate_claim(neg_cand)
+    cond_norm = ClaimQualityNormalizer.normalize_candidate_claim(cond_cand)
+
+    assert pos_norm is not None and pos_norm.modality == "PERMISSION"
+    assert neg_norm is not None and neg_norm.modality == "PROHIBITION"
+    assert cond_norm is not None and cond_norm.modality == "PERMISSION"
+    assert cond_norm.conditions == ["only if Microsoft approves in writing"]
