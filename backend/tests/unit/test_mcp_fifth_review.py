@@ -20,6 +20,12 @@ DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
 ADMIN_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_claude_live_9a8b7c6d5e4f"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from ._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 def test_admin_capable_roles_is_strictly_admin_only():
     assert ADMIN_CAPABLE_ROLES == frozenset({"admin"})
     assert "data_owner" not in ADMIN_CAPABLE_ROLES
@@ -30,6 +36,7 @@ async def test_data_owner_does_not_get_tokens_manage():
     owner_id = uuid.uuid4()
     try:
         async with AsyncSessionLocal() as db:
+            sid_owner = f"sess-{owner_id.hex[:12]}"
             db.add(User(
                 id=owner_id,
                 organization_id=uuid.UUID(DEMO_ORG_ID),
@@ -37,10 +44,11 @@ async def test_data_owner_does_not_get_tokens_manage():
                 name="Data Owner",
                 role=UserRole.DATA_OWNER,
                 status=RecordStatus.ACTIVE,
+                active_session_id=sid_owner,
             ))
             await db.commit()
 
-        jwt_tok = create_access_token(subject=str(owner_id))
+        jwt_tok = create_access_token(subject=str(owner_id), claims={"session_id": sid_owner})
         headers = {"Authorization": f"Bearer {jwt_tok}"}
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -99,6 +107,7 @@ async def test_register_cannot_join_existing_org_or_spoof_role():
 )
 async def test_non_admin_user_roles_cannot_call_steward_audit(role):
     uid = uuid.uuid4()
+    sid = f"sess-{uid.hex[:12]}"
     try:
         async with AsyncSessionLocal() as db:
             db.add(User(
@@ -108,15 +117,16 @@ async def test_non_admin_user_roles_cannot_call_steward_audit(role):
                 name=f"User {role.value}",
                 role=role,
                 status=RecordStatus.ACTIVE,
+                active_session_id=sid,
             ))
             await db.commit()
 
-        jwt_tok = create_access_token(subject=str(uid))
+        jwt_tok = create_access_token(subject=str(uid), claims={"session_id": sid})
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             res = await client.post(
                 "/v1/mcp/invoke",
-                headers={"Authorization": f"Bearer {jwt_tok}"},
+                headers={"Authorization": f"Bearer {jwt_tok}", "X-Workspace-Id": "default"},
                 json={"tool": "context_trust_steward_audit", "arguments": {}},
             )
             assert res.status_code == 403
@@ -226,6 +236,7 @@ async def test_verified_platform_operator_positive_case_and_audit_flag(monkeypat
                 slug=f"op-target-{other_org_id.hex[:6]}",
                 status=OrganizationStatus.ACTIVE,
             ))
+            sid_op = f"sess-{op_id.hex[:12]}"
             db.add(User(
                 id=op_id,
                 organization_id=uuid.UUID(DEMO_ORG_ID),
@@ -234,10 +245,11 @@ async def test_verified_platform_operator_positive_case_and_audit_flag(monkeypat
                 role=UserRole.ADMIN,
                 status=RecordStatus.ACTIVE,
                 is_verified=True,
+                active_session_id=sid_op,
             ))
             await db.commit()
 
-        jwt_op = create_access_token(subject=str(op_id))
+        jwt_op = create_access_token(subject=str(op_id), claims={"session_id": sid_op})
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             # Operator CAN mint token in another org

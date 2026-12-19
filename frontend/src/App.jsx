@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { isExpectedAbort } from './utils/apiClient.js';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { pollDocumentIngestionStatus, formatIngestionStage } from './utils/ingestionPolling';
 import {
   Home,
@@ -48,21 +49,21 @@ import {
   BookOpen
 } from 'lucide-react';
 import AuthLandingView from './components/AuthLandingView';
-import UserProfileStudio from './components/UserProfileStudio';
-import TeamAndActivityHub from './components/TeamAndActivityHub';
-import AgentChatPlayground from './components/AgentChatPlayground';
-import LiveIngestionStudio from './components/LiveIngestionStudio';
-import VisualLineageGraph from './components/VisualLineageGraph';
-import ContextCuratorStudio from './components/ContextCuratorStudio';
-import McpIntegrationStudio from './components/McpIntegrationStudio';
-import ConnectDataSourceWizard from './components/ConnectDataSourceWizard';
-import TrulinDocsCenter from './components/TrulinDocsCenter';
+const UserProfileStudio = lazy(() => import('./components/UserProfileStudio'));
+const TeamAndActivityHub = lazy(() => import('./components/TeamAndActivityHub'));
+const AgentChatPlayground = lazy(() => import('./components/AgentChatPlayground'));
+const LiveIngestionStudio = lazy(() => import('./components/LiveIngestionStudio'));
+const VisualLineageGraph = lazy(() => import('./components/VisualLineageGraph'));
+const ContextCuratorStudio = lazy(() => import('./components/ContextCuratorStudio'));
+const McpIntegrationStudio = lazy(() => import('./components/McpIntegrationStudio'));
+const ConnectDataSourceWizard = lazy(() => import('./components/ConnectDataSourceWizard'));
+const TrulinDocsCenter = lazy(() => import('./components/TrulinDocsCenter'));
 import SignInModal from './components/SignInModal';
 import OrganizationSettingsModal from './components/OrganizationSettingsModal';
 import OrganizationSetupWizardModal from './components/OrganizationSetupWizardModal';
 import HomeOverview from './components/HomeOverview';
-import LiveConnectorsHub from './components/LiveConnectorsHub';
-import WorkspaceSettingsStudio from './components/WorkspaceSettingsStudio';
+const LiveConnectorsHub = lazy(() => import('./components/LiveConnectorsHub'));
+const WorkspaceSettingsStudio = lazy(() => import('./components/WorkspaceSettingsStudio'));
 import RbacMatrixModal from './components/RbacMatrixModal';
 import ExecutiveRoiModal from './components/ExecutiveRoiModal';
 import ComplianceDossierModal from './components/ComplianceDossierModal';
@@ -71,8 +72,8 @@ import HitlEscalationModal from './components/HitlEscalationModal';
 import RedTeamModal from './components/RedTeamModal';
 import MerkleVerificationModal from './components/MerkleVerificationModal';
 import AssetInspectorDrawer from './components/AssetInspectorDrawer';
-import MillionScaleClaimsGrid from './components/MillionScaleClaimsGrid';
-import DocumentWorkspaceExplorer from './components/DocumentWorkspaceExplorer';
+const MillionScaleClaimsGrid = lazy(() => import('./components/MillionScaleClaimsGrid'));
+const DocumentWorkspaceExplorer = lazy(() => import('./components/DocumentWorkspaceExplorer'));
 import { useAuth, DEFAULT_ENTERPRISE_PERSONAS } from './context/AuthContext';
 import { ENTERPRISE_CONNECTORS, CATALOG_CATEGORIES, getConnectorById } from './utils/connectorsCatalog';
 
@@ -1090,6 +1091,11 @@ export default function App() {
   // -------------------------------------------------------------
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspace, setActiveWorkspace] = useState(null);
+  React.useLayoutEffect(() => {
+    // Tab-local selection for shared document clients. The server validates every request.
+    window.trulinWorkspaceId = activeWorkspace?.id === 'all' ? null : activeWorkspace?.id;
+    return () => { delete window.trulinWorkspaceId; };
+  }, [activeWorkspace?.id]);
   const [showNewWorkspaceModal, setShowNewWorkspaceModal] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [newWorkspaceDomain, setNewWorkspaceDomain] = useState('governance');
@@ -1098,7 +1104,7 @@ export default function App() {
   const [docExplorerView, setDocExplorerView] = useState(getInitialDocViewFromUrl); // 'connectors' | 'ingest' | 'documents' | 'claims'
   const [docSourceFilter, setDocSourceFilter] = useState('all'); // 'all' | source_id
 
-  // Load organization-specific workspaces from backend database (with local/config cache fallback)
+  // Load workspaces for the current authenticated membership.
   useEffect(() => {
     if (!activeOrg?.id) {
       setWorkspaces([]);
@@ -1108,28 +1114,10 @@ export default function App() {
 
     let isMounted = true;
 
-    // 1. Initial cache check for instant paint
-    try {
-      const saved = localStorage.getItem(`ctl_workspaces_${activeOrg.id}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setWorkspaces(parsed);
-          if (!activeWorkspace || !parsed.some(w => w.id === activeWorkspace.id)) {
-            setActiveWorkspace(parsed[0]);
-          }
-        }
-      } else if (activeOrg.governance_config?.workspaces && Array.isArray(activeOrg.governance_config.workspaces) && activeOrg.governance_config.workspaces.length > 0) {
-        const orgWs = activeOrg.governance_config.workspaces;
-        setWorkspaces(orgWs);
-        setActiveWorkspace(orgWs[0]);
-        localStorage.setItem(`ctl_workspaces_${activeOrg.id}`, JSON.stringify(orgWs));
-      }
-    } catch (e) {
-      console.warn('Error reading workspace cache:', e);
-    }
-
-    // 2. Fetch live source-of-truth from backend
+    // Only the authenticated list can establish current membership.
+    setWorkspaces([]);
+    setActiveWorkspace(null);
+    localStorage.removeItem(`ctl_workspaces_${activeOrg.id}`);
     async function fetchOrgWorkspaces() {
       try {
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -1138,7 +1126,6 @@ export default function App() {
           const remoteWs = await res.json();
           if (Array.isArray(remoteWs) && remoteWs.length > 0) {
             setWorkspaces(remoteWs);
-            localStorage.setItem(`ctl_workspaces_${activeOrg.id}`, JSON.stringify(remoteWs));
             setActiveWorkspace(prev => {
               if (prev && remoteWs.some(w => w.id === prev.id)) {
                 return prev;
@@ -1168,14 +1155,14 @@ export default function App() {
         channel.onmessage = (event) => {
           const { type, payload } = event.data || {};
           if (type === 'WORKSPACE_CHANGED' && payload?.orgId === activeOrg?.id) {
-            if (payload.activeWorkspace) {
-              setActiveWorkspace(payload.activeWorkspace);
-            }
             if (activeOrg?.id) {
               fetch(`/v1/organizations/${activeOrg.id}/workspaces`)
                 .then(r => r.json())
                 .then(data => {
-                  if (Array.isArray(data)) setWorkspaces(data);
+                  if (Array.isArray(data)) {
+                    setWorkspaces(data);
+                    setActiveWorkspace(data.find(w => w.id === payload.activeWorkspace?.id) || data[0] || null);
+                  }
                 })
                 .catch(() => {});
             }
@@ -1193,9 +1180,13 @@ export default function App() {
   const [activeChatSessionId, setActiveChatSessionId] = useState(() => initialUrlState?.chatSession || null);
 
   const fetchChatSessions = async () => {
+    if (!token || !activeOrg?.id) {
+      setChatSessions([]);
+      return;
+    }
     try {
       const workspaceParam = activeWorkspace?.id && activeWorkspace.id !== 'all' ? `&workspace_id=${activeWorkspace.id}` : '';
-      const res = await fetch(`/v1/chat/sessions?organization_id=${activeOrg?.id || '11111111-1111-1111-1111-111111111111'}${workspaceParam}`);
+      const res = await fetch(`/v1/chat/sessions?organization_id=${activeOrg.id}${workspaceParam}`);
       if (res.ok) {
         const data = await res.json();
         setChatSessions(data);
@@ -1206,6 +1197,7 @@ export default function App() {
         }
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load chat sessions for sidebar", e);
     }
   };
@@ -1240,7 +1232,7 @@ export default function App() {
 
   useEffect(() => {
     fetchChatSessions();
-  }, [activeOrg?.id, activeWorkspace?.id]);
+  }, [token, activeOrg?.id, activeWorkspace?.id]);
 
   // -------------------------------------------------------------
   // Browser URL Routing & History Sync Engine
@@ -1269,7 +1261,9 @@ export default function App() {
     const currentUrl = window.location.pathname + window.location.search;
 
     if (currentUrl !== targetUrl) {
-      window.history.pushState(
+      const targetPathname = targetUrl.split('?')[0];
+      const historyMethod = window.location.pathname === targetPathname ? 'replaceState' : 'pushState';
+      window.history[historyMethod](
         {
           tab: activeTab,
           vaultSubTab,
@@ -1455,29 +1449,6 @@ export default function App() {
     const desc = newWorkspaceDescription.trim() || 'Custom department workspace';
     const icon = domain === 'secops' ? '🛡️' : domain === 'hr' ? '👥' : domain === 'finance' ? '💳' : domain === 'staging' ? '🧪' : domain === 'governance' ? '⚖️' : '📁';
 
-    const tempId = `ws_${Date.now()}`;
-    const newWs = {
-      id: tempId,
-      name,
-      icon,
-      domain,
-      description: desc
-    };
-
-    // Optimistic local update
-    setWorkspaces(prev => {
-      const updated = [...prev, newWs];
-      const targetOrgId = activeOrg?.id || 'demo';
-      localStorage.setItem(`ctl_workspaces_${targetOrgId}`, JSON.stringify(updated));
-      return updated;
-    });
-    setActiveWorkspace(newWs);
-    setShowNewWorkspaceModal(false);
-    setNewWorkspaceName('');
-    setNewWorkspaceDescription('');
-    closeDropdowns();
-    showToast(`Created and switched to workspace '${newWs.name}'!`);
-
     // Persist to backend database!
     if (activeOrg?.id) {
       try {
@@ -1495,11 +1466,11 @@ export default function App() {
         });
         if (res.ok) {
           const persistedWs = await res.json();
-          setWorkspaces(prev => {
-            const updated = prev.map(w => w.id === tempId ? persistedWs : w);
-            localStorage.setItem(`ctl_workspaces_${activeOrg.id}`, JSON.stringify(updated));
-            return updated;
-          });
+          setWorkspaces(prev => [...prev, persistedWs]);
+          setShowNewWorkspaceModal(false);
+          setNewWorkspaceName('');
+          setNewWorkspaceDescription('');
+          closeDropdowns();
           setActiveWorkspace(persistedWs);
           broadcastSyncEvent?.('WORKSPACE_CHANGED', {
             orgId: activeOrg.id,
@@ -1526,8 +1497,13 @@ export default function App() {
   // Organization Management & Dynamic Data Fetching
   // -------------------------------------------------------------
   const fetchOrganizations = async () => {
+    if (!token) {
+      setOrganizations([]);
+      setActiveOrg(null);
+      return;
+    }
     try {
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch('/v1/organizations/my-organizations', { headers });
       if (res.ok) {
         const orgs = await res.json();
@@ -1573,7 +1549,8 @@ export default function App() {
   }, [isAuthenticated, myOrganizations, authUser]);
 
   const fetchLiveDatabaseRecords = async (orgId = activeOrg?.id) => {
-    if (!orgId) return;
+    const selectedId = window.trulinWorkspaceId;
+    if (!orgId || !selectedId || orgId !== activeOrg?.id) return;
     try {
       setDbLoading(true);
       const [resDocs, resClaims, resSources, resCatalog] = await Promise.all([
@@ -1589,6 +1566,7 @@ export default function App() {
         setCatalogCategories(catData.categories || []);
       }
 
+      if (window.trulinWorkspaceId !== selectedId) return;
       if (resDocs.ok) {
         const docsData = await resDocs.json();
         setDbDocuments(docsData);
@@ -1638,6 +1616,7 @@ export default function App() {
         }
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load personas:", e);
     }
   };
@@ -2137,14 +2116,19 @@ export default function App() {
 
   useEffect(() => {
     fetchOrganizations();
-  }, []);
+  }, [token]);
 
   useEffect(() => {
-    if (activeOrg?.id) {
+    setDbDocuments([]);
+    setDbClaims([]);
+    setAuditLogs([]);
+    setAuditTotal(0);
+    setSelectedAuditLineage(null);
+    if (activeOrg?.id && activeWorkspace?.id && activeWorkspace.id !== 'all') {
       fetchHealthAndConflicts(activeOrg.id);
       fetchAuditLogs(activeOrg.id);
     }
-  }, [activeOrg?.id]);
+  }, [activeOrg?.id, activeWorkspace?.id]);
 
   useEffect(() => {
     if (activeTab === 'audit' && activeOrg?.id) {
@@ -2399,7 +2383,7 @@ export default function App() {
   };
 
   const fetchAuditLogs = async (orgId = activeOrg?.id, verdict = auditFilterVerdict, risk = auditFilterRisk, search = auditSearchQuery) => {
-    if (!orgId) return;
+    if (!orgId || !window.trulinWorkspaceId) return;
     try {
       setAuditLoading(true);
       let url = `/v1/audit/logs?organization_id=${orgId}&limit=100`;
@@ -2449,11 +2433,22 @@ export default function App() {
     }
   };
 
-  const handleExportAuditLogs = (format = 'json') => {
-    const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
-    const exportUrl = `/v1/audit/export?organization_id=${orgId}&format=${format}`;
-    window.open(exportUrl, '_blank');
-    showToast(`Exporting ${format.toUpperCase()} compliance audit bundle...`);
+  const handleExportAuditLogs = async (format = 'json') => {
+    if (!activeOrg?.id || !window.trulinWorkspaceId) {
+      showToast('Select a workspace to export audit records', 'error');
+      return;
+    }
+    try {
+      const response = await fetch(`/v1/audit/export?organization_id=${activeOrg.id}&format=${format}`);
+      if (!response.ok) throw new Error('Export unavailable');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = `audit.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch {
+      showToast('Unable to export audit records', 'error');
+    }
   };
 
   const handleCopyAuditToken = (token) => {
@@ -3713,6 +3708,7 @@ export default function App() {
           />
         )}
 
+        <Suspense fallback={<div style={{ padding: '2rem', color: '#64748b', fontSize: '13px' }}>Loading workspace view...</div>}>
         {/* ========================================================= */}
         {/* TAB 2: INTERACTIVE AGENT PLAYGROUND & AI COPILOT CHAT     */}
         {/* ========================================================= */}
@@ -4488,6 +4484,8 @@ export default function App() {
             {(docExplorerView === 'folders' || docExplorerView === 'documents') && (
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', width: '100%', height: '100%', maxHeight: '100%', overflow: 'hidden', boxSizing: 'border-box' }}>
                 <DocumentWorkspaceExplorer
+                  key={JSON.stringify([activeOrg?.id, activeWorkspace?.id])}
+                  activeWorkspace={activeWorkspace}
                   activeOrg={activeOrg}
                   token={authToken}
                   user={authUser}
@@ -5082,9 +5080,9 @@ export default function App() {
         {/* ========================================================= */}
         {/* TAB 7: TEAM, PERSONAS & GOVERNANCE ACTIVITY HUB           */}
         {/* ========================================================= */}
-        {activeTab === 'team' && (
+        {activeTab === 'team' && activeWorkspace?.id && activeWorkspace.id !== 'all' && (
           <div>
-            <TeamAndActivityHub
+            <TeamAndActivityHub key={activeWorkspace.id}
               activeOrg={activeOrg}
               showToast={showToast}
               initialSubTab={teamSubTab}
@@ -5153,6 +5151,7 @@ export default function App() {
             />
           </div>
         )}
+        </Suspense>
         </div>
       </main>
       </div>

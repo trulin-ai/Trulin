@@ -905,7 +905,11 @@ class ClaimQualityNormalizer:
             return NormalizedClaimCategory.RESPONSIBILITY, NormativeModality.OBLIGATION
 
         # 6. Policy Claims (Normative legal duties, permissions, prohibitions, entitlements, and eligibility)
-        if any(w in obj_lower for w in ("must not", "may not", "cannot", "prohibited", "is not licensed")):
+        pred_lower = (predicate or "").strip().lower()
+        if (
+            pred_lower.startswith(("prohibit", "cannot", "must_not", "may_not", "is_not_"))
+            or any(w in obj_lower for w in ("must not", "may not", "cannot", "prohibited", "is not licensed"))
+        ):
             return NormalizedClaimCategory.POLICY_CLAIM, NormativeModality.PROHIBITION
         if any(w in obj_lower for w in ("must", "shall", "will pay", "required to", "agrees to")):
             return NormalizedClaimCategory.POLICY_CLAIM, NormativeModality.OBLIGATION
@@ -1314,9 +1318,16 @@ class ClaimQualityNormalizer:
 
         candidate.subject = norm_subj
         candidate.predicate = norm_pred
-        if not verb_mapped and not (
+        raw_modality = str(getattr(candidate, "modality", "") or "").upper()
+        # Never invert an explicit prohibition or negation-backed clause into PERMISSION.
+        preserve_prohibition = (
+            raw_modality == "PROHIBITION"
+            and cat == NormalizedClaimCategory.POLICY_CLAIM
+            and modality == NormativeModality.PERMISSION
+        )
+        if not verb_mapped and not preserve_prohibition and not (
             getattr(settings, "enable_extraction_taxonomy_v2", False)
-            and getattr(candidate, "modality", None) in ("PROHIBITION", "OBLIGATION")
+            and raw_modality in ("PROHIBITION", "OBLIGATION")
             and norm_pred in ("prohibits", "requires")
         ):
             candidate.modality = modality.value

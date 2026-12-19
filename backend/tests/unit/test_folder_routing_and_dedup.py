@@ -119,6 +119,7 @@ async def test_repository_deduplication_updates_folder_if_changed():
 
     mock_result = MagicMock()
     mock_result.scalar_one_or_none.return_value = existing_doc
+    mock_result.all.return_value = [(old_folder_id, "same"), (new_folder_id, "same")]
     session.execute.return_value = mock_result
     repo.get_current_version = AsyncMock(return_value=existing_ver)
 

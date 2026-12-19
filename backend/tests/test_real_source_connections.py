@@ -59,8 +59,10 @@ def test_connector_registry_105_connectors_and_github():
 @pytest.mark.anyio
 async def test_sources_catalog_api_search_and_filter():
     """Verify the /v1/sources/catalog API returns all 105 connectors and responds to search queries."""
+    from tests.unit._mcp_seed import create_test_auth_headers
+    headers, _ = await create_test_auth_headers()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # Full catalog
         res = await client.get("/v1/sources/catalog")
         assert res.status_code == 200
@@ -86,8 +88,10 @@ async def test_sources_catalog_api_search_and_filter():
 @pytest.mark.anyio
 async def test_preflight_connection_diagnostics():
     """Verify test-connection preflight diagnostics for GitHub, PostgreSQL, and Snowflake."""
+    from tests.unit._mcp_seed import create_test_auth_headers
+    headers, _ = await create_test_auth_headers()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
         # 1. GitHub preflight test with mock httpx response
         mock_response = MagicMock()
         mock_response.status_code = 200
@@ -143,18 +147,21 @@ async def test_create_and_sync_source_with_owner_id_attribution():
         org = await org_repo.get_or_create(name="MultiTenant Test Org", slug=f"mt-test-{uuid.uuid4().hex[:6]}")
 
         # Create a test user with data_owner role
+        sid = f"sess-{uuid.uuid4().hex[:12]}"
         test_user = User(
             organization_id=org.id,
             email=f"data_owner_{uuid.uuid4().hex[:6]}@example.com",
             name="Elena Rostova",
             role="data_owner",
+            active_session_id=sid,
         )
+        org.governance_config = {"workspaces": [{"id": "default", "name": "Default"}]}
         session.add(test_user)
         await session.commit()
         await session.refresh(test_user)
 
-        auth_token = create_access_token(subject=str(test_user.id))
-        auth_headers = {"Authorization": f"Bearer {auth_token}"}
+        auth_token = create_access_token(subject=str(test_user.id), claims={"session_id": sid})
+        auth_headers = {"Authorization": f"Bearer {auth_token}", "X-Workspace-Id": "default"}
 
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

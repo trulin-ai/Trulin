@@ -40,6 +40,7 @@ class ConflictRepository(BaseRepository[ClaimConflict]):
         organization_id: uuid.UUID | None = None,
         limit: int = 50,
         offset: int = 0,
+        visible_ids=None,
     ) -> Sequence[ClaimConflict]:
         stmt = (
             select(ClaimConflict)
@@ -48,6 +49,9 @@ class ConflictRepository(BaseRepository[ClaimConflict]):
                 == ConflictStatus.HUMAN_REVIEW_REQUIRED
             )
         )
+        if visible_ids is not None:
+            from app.db.repositories.claim_repository import conflict_scope
+            stmt = stmt.where(conflict_scope(visible_ids))
         if organization_id:
             stmt = stmt.join(ClaimConflict.claim_a).where(
                 Claim.organization_id == organization_id

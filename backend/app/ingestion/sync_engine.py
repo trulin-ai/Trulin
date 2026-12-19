@@ -172,7 +172,38 @@ class SyncEngine:
                 **common_layer1,
             )
 
-    async def sync_data_source(
+    async def sync_data_source(self, source_id, use_mock_llm=True, user_id=None):
+        from sqlalchemy import text
+        from app.db.database import AsyncSessionLocal
+
+        # Keep coordination separate from connector commits.
+        async with AsyncSessionLocal() as guard:
+            if not await guard.scalar(text(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended(:source, 0))"
+            ), {"source": "sync:" + str(source_id)}):
+                raise ValueError("Synchronization already in progress.")
+            return await self._sync_owned(source_id, use_mock_llm, user_id)
+
+    async def _authorize_source(self, source, user_id):
+        from app.core.permissions import has_permission, Permission
+        from app.core.workspace_scope import visible_workspaces
+        from app.db.enums import RecordStatus, OrganizationStatus
+        from app.db.models.organization import Organization
+        from app.db.models.user import User
+
+        actor = user_id or source.owner_id
+        if not actor or not source.workspace_id:
+            raise PermissionError("Source delegation required.")
+        user = await self.session.get(User, actor, populate_existing=True)
+        org = await self.session.get(Organization, source.organization_id, populate_existing=True)
+        if not (user and org and user.organization_id == org.id
+                and org.status == OrganizationStatus.ACTIVE and user.status == RecordStatus.ACTIVE
+                and source.status == RecordStatus.ACTIVE
+                and has_permission(user.role, Permission.SOURCES_MANAGE)
+                and source.workspace_id in visible_workspaces(org.governance_config, user.id)):
+            raise PermissionError("Source delegation no longer valid.")
+
+    async def _sync_owned(
         self,
         source_id: uuid.UUID,
         use_mock_llm: bool = True,
@@ -184,6 +215,7 @@ class SyncEngine:
         if not source:
             raise ValueError(f"Data source {source_id} not found.")
 
+        await self._authorize_source(source, user_id)
         source_id_val = source.id
         source_name_val = source.name
         source_type_val = source.source_type
@@ -253,6 +285,19 @@ class SyncEngine:
                         existing_claims = await claim_repo.list_by_version(version.id)
                         is_changed = len(existing_claims) == 0
 
+                    if doc.organization_id != source.organization_id:
+                        raise ValueError("Cross-tenant document returned by connector.")
+
+                    from app.db.models.folder import Folder
+                    from app.db.models.document_version import DocumentVersion
+                    folder = await self.session.get(Folder, doc.folder_id) if doc.folder_id else None
+                    persisted = await self.session.get(DocumentVersion, version.id)
+                    if not (doc.source_id == source.id and folder
+                            and folder.organization_id == source.organization_id
+                            and folder.workspace_id == source.workspace_id
+                            and persisted and persisted.document_id == doc.id and persisted.is_current):
+                        raise ValueError("Connector document ownership mismatch.")
+                    await self._authorize_source(source, user_id)
                     if not is_changed:
                         documents_skipped_count += 1
                         continue
@@ -318,11 +363,12 @@ class SyncEngine:
                     message=msg,
                 )
             except Exception as err:
-                import traceback
-                traceback.print_exc()
                 await self.session.rollback()
                 exec_ms = max(1, int((time.perf_counter() - start_time) * 1000))
-                error_msg = str(err)
+                error_msg = str(err) if str(err) in {
+                    "Cross-tenant document returned by connector.",
+                    "Connector document ownership mismatch.",
+                } else "Connector synchronization failed."
 
                 # Persist failed status and error message
                 try:

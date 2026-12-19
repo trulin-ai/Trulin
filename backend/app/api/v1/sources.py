@@ -8,9 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-from app.api.deps import require_permission
+from sqlalchemy import select
+from app.api.resource_access import workspace_access, workspace_sources
 from app.core.encryption import EncryptionService
 from app.core.permissions import Permission
+from app.api.resource_access import active_member, folder_scope, require_isolated_document, workspace_claim_ids
+from app.core.permissions import normalize_role_str
+from app.services.folder_service import FolderService
+from app.db.repositories.claim_repository import conflict_scope
 from app.db.database import get_db
 from app.db.enums import SourceFamily, SourceIntent
 from app.db.models.data_source import DataSource
@@ -194,10 +199,25 @@ def _secure_and_validate_config(source_type: str, raw_config: dict[str, Any], te
     return persisted_config, EncryptionService.redact_credentials(persisted_config)
 
 
+def source_access(permission):
+    async def authorize(
+        source_id: uuid.UUID,
+        scope=Depends(workspace_access(permission)),
+        user=Depends(active_member),
+        db: AsyncSession = Depends(get_db),
+    ):
+        if not await db.scalar(workspace_sources(db, scope).where(DataSource.id == source_id)):
+            raise HTTPException(404, "Data source not found.")
+        return user
+
+    return authorize
+
+
 @router.get("/catalog")
 async def get_connector_catalog(
     category: str | None = Query(None, description="Optional category filter"),
     search: str | None = Query(None, description="Optional search term matching connector name, description, or id"),
+    scope=Depends(workspace_access(Permission.SOURCES_READ)),
 ):
     """
     Get the complete catalog of supported enterprise data source connectors,
@@ -234,6 +254,7 @@ async def get_connector_catalog(
 @router.post("/test-connection", response_model=ConnectionTestResult)
 async def test_source_connection(
     data: ConnectionTestRequest,
+    scope=Depends(workspace_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -362,6 +383,7 @@ async def test_source_connection(
 @router.post("/discover", response_model=ResourceDiscoveryResponse)
 async def discover_source_resources(
     data: ResourceDiscoveryRequest,
+    scope=Depends(workspace_access(Permission.SOURCES_MANAGE)),
 ):
     """
     Discover available resources (repositories, databases, collections, projects, spaces, schemas, tables)
@@ -434,19 +456,17 @@ async def discover_source_resources(
 
 @router.get("", response_model=list[DataSourceResponse])
 async def list_data_sources(
-    organization_id: uuid.UUID = Query(uuid.UUID("11111111-1111-1111-1111-111111111111")),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     include_archived: bool = Query(False, description="Whether to include decommissioned/archived sources"),
+    scope=Depends(workspace_access(Permission.SOURCES_READ)),
     db: AsyncSession = Depends(get_db),
 ):
     """List all configured external data source connections with credentials safely redacted."""
-    repo = DataSourceRepository(db)
-    sources = await repo.list_by_organization(
-        organization_id=organization_id,
-        limit=limit,
-        offset=offset,
-    )
+    sources = (await db.scalars(
+        select(DataSource).where(DataSource.id.in_(workspace_sources(db, scope)))
+        .order_by(DataSource.created_at.desc(), DataSource.id).offset(offset).limit(limit)
+    )).all()
     external_connectors = [
         s for s in sources
         if (s.source_type or "").lower().strip() not in ("file", "upload", "local_file")
@@ -460,6 +480,7 @@ async def list_data_sources(
 @router.get("/{source_id}", response_model=DataSourceResponse)
 async def get_data_source(
     source_id: uuid.UUID,
+    actor=Depends(source_access(Permission.SOURCES_READ)),
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieve details for a single data source connection with credentials safely redacted."""
@@ -473,10 +494,8 @@ async def get_data_source(
 @router.post("", response_model=DataSourceResponse, status_code=status.HTTP_201_CREATED)
 async def create_data_source(
     data: DataSourceCreate,
-    user_name: str = Query(default="Alex Rivera", description="Name of acting user"),
-    user_role: str = Query(default="data_owner", description="Role of acting user"),
-    user_id: uuid.UUID | None = Query(default=None),
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_MANAGE)),
+    _authorized_user: Optional[User] = Depends(active_member),
+    scope=Depends(workspace_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -486,7 +505,12 @@ async def create_data_source(
     """
     repo = DataSourceRepository(db)
     activity_service = ActivityService(db)
-    effective_owner_id = user_id or data.owner_id or data.user_id or (_authorized_user.id if _authorized_user else None)
+    if "organization_id" in data.model_fields_set and data.organization_id != scope[0]:
+        raise HTTPException(403, "Organization mismatch.")
+    if any(v and v != _authorized_user.id for v in (data.owner_id, data.user_id)):
+        raise HTTPException(403, "Owner mismatch.")
+    effective_owner_id = _authorized_user.id
+    user_name, user_role = _authorized_user.name, _authorized_user.role.value
 
     # 1. State transition & credential security
     test_passed = bool((data.connection_config or {}).get("test_passed", False))
@@ -513,10 +537,11 @@ async def create_data_source(
     fam = data.source_family or resolve_source_family(data.source_type)
     intent = data.source_intent or get_default_intent(data.source_type)
     caps = data.capabilities or get_default_capabilities(data.source_type)
-    scope = data.scope_config or {}
+    scope_cfg = data.scope_config or {}
 
     source = await repo.get_or_create(
-        organization_id=data.organization_id,
+        workspace_id=scope[1],
+        organization_id=scope[0],
         name=data.name.strip(),
         source_type=data.source_type,
         external_id=ext_id,
@@ -525,12 +550,12 @@ async def create_data_source(
         owner_id=effective_owner_id,
         source_family=fam,
         source_intent=intent,
-        scope_config=scope,
+        scope_config=scope_cfg,
         capabilities=caps,
     )
 
     await activity_service.log_activity(
-        organization_id=data.organization_id,
+        organization_id=scope[0],
         user_id=effective_owner_id,
         user_name=user_name,
         user_role=user_role,
@@ -556,7 +581,7 @@ async def create_data_source(
 async def update_data_source(
     source_id: uuid.UUID,
     data: DataSourceUpdate,
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_MANAGE)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Updates configuration, authority level, or display name for an existing connection."""
@@ -595,7 +620,7 @@ async def update_data_source(
 @router.get("/{source_id}/inventory", response_model=SourceInventoryResponse)
 async def get_source_inventory(
     source_id: uuid.UUID,
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_READ)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_READ)),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -704,7 +729,7 @@ async def get_source_inventory(
 async def update_source_scope(
     source_id: uuid.UUID,
     scope_config: dict[str, Any],
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_MANAGE)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -734,7 +759,7 @@ async def update_source_scope(
 @router.get("/{source_id}/discover-assets")
 async def discover_source_assets(
     source_id: uuid.UUID,
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_READ)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_READ)),
     db: AsyncSession = Depends(get_db),
 ):
     """Layer 2 endpoint: Discovers assets within a data source."""
@@ -763,7 +788,7 @@ async def discover_source_assets(
 async def select_source_assets(
     source_id: uuid.UUID,
     data: dict[str, Any],
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_MANAGE)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Layer 2 endpoint: Selects specific assets/entities for sync."""
@@ -792,7 +817,7 @@ async def select_source_assets(
 async def update_source_schedule(
     source_id: uuid.UUID,
     data: ScheduleUpdateRequest,
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_MANAGE)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Updates the synchronization schedule ('off', '1m', '10m') for a connection."""
@@ -823,7 +848,7 @@ async def update_source_schedule(
 @router.post("/{source_id}/disconnect", response_model=DataSourceResponse)
 async def disconnect_source(
     source_id: uuid.UUID,
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_MANAGE)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Disconnects a connector, setting its status to 'disconnected' and disabling automatic schedules."""
@@ -848,10 +873,7 @@ async def disconnect_source(
 async def sync_single_source(
     source_id: uuid.UUID,
     use_mock_llm: bool = Query(True, description="Use fast deterministic rule-based LLM for extraction"),
-    user_name: str = Query(default="Alex Rivera", description="Name of acting user"),
-    user_role: str = Query(default="data_owner", description="Role of acting user"),
-    user_id: uuid.UUID | None = Query(default=None),
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.SOURCES_SYNC)),
+    _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_SYNC)),
     db: AsyncSession = Depends(get_db),
 ):
     """Trigger an immediate live sync for a specific connector. Automatically extracts claims and detects conflicts."""
@@ -862,6 +884,8 @@ async def sync_single_source(
     if not source:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Data source {source_id} not found.")
 
+    user_id = _authorized_user.id
+    user_name, user_role = _authorized_user.name, _authorized_user.role.value
     source_org_id = source.organization_id
     source_name = source.name
     source_id_str = str(source.id)
@@ -897,11 +921,17 @@ async def sync_single_source(
 
 @router.post("/sync-all", response_model=list[SyncResult])
 async def sync_all_sources(
-    organization_id: uuid.UUID = Query(uuid.UUID("11111111-1111-1111-1111-111111111111")),
     use_mock_llm: bool = Query(True, description="Use fast deterministic rule-based LLM for extraction"),
+    scope=Depends(workspace_access(Permission.SOURCES_SYNC)),
     db: AsyncSession = Depends(get_db),
 ):
     """Trigger synchronization across all registered connectors for an organization."""
+    organization_id = scope[0]
+    if await db.scalar(select(DataSource.id).where(
+        DataSource.organization_id == organization_id,
+        ~DataSource.id.in_(workspace_sources(db, scope)),
+    )):
+        raise HTTPException(403, "Bulk sync requires access to every source.")
     sync_engine = SyncEngine(db)
     try:
         results = await sync_engine.sync_all_organization_sources(
@@ -916,6 +946,8 @@ async def sync_all_sources(
 @router.get("/{source_id}/artifacts")
 async def get_source_artifacts(
     source_id: uuid.UUID,
+    visible_ids=Depends(workspace_claim_ids),
+    scope=Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -932,16 +964,19 @@ async def get_source_artifacts(
     from app.db.models.document import Document
 
     src = await db.get(DataSource, source_id)
-    if not src:
+    if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data source connector not found")
 
     doc_stmt = (
         select(Document)
-        .where(Document.source_id == source_id)
+        .where(Document.source_id == source_id, Document.organization_id == scope[0],
+               Document.folder_id.in_(FolderService(db, scope[1]).folder_ids(scope[0])))
         .options(selectinload(Document.versions))
     )
     res_docs = await db.execute(doc_stmt)
     docs = res_docs.scalars().all()
+    if not docs:
+        raise HTTPException(404, "Source not found.")
 
     version_ids = []
     docs_output = []
@@ -963,7 +998,7 @@ async def get_source_artifacts(
 
     if version_ids:
         claims_stmt = (
-            select(Claim)
+            select(Claim).where(Claim.id.in_(visible_ids))
             .where(Claim.document_version_id.in_(version_ids))
             .options(
                 selectinload(Claim.evidence),
@@ -977,7 +1012,7 @@ async def get_source_artifacts(
 
         if claim_ids:
             conflicts_stmt = (
-                select(ClaimConflict)
+                select(ClaimConflict).where(conflict_scope(visible_ids))
                 .where(
                     or_(
                         ClaimConflict.claim_a_id.in_(claim_ids),
@@ -1083,6 +1118,8 @@ async def get_source_artifacts(
 @router.get("/{source_id}/blast-radius")
 async def get_source_blast_radius(
     source_id: uuid.UUID,
+    visible_ids=Depends(workspace_claim_ids),
+    scope=Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Calculate the blast radius of deleting or decommissioning a connector."""
@@ -1093,11 +1130,14 @@ async def get_source_blast_radius(
     from app.db.models.document import Document
 
     src = await db.get(DataSource, source_id)
-    if not src:
+    if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector source not found.")
 
-    res_docs = await db.execute(select(Document).where(Document.source_id == source_id).options(selectinload(Document.versions)))
+    res_docs = await db.execute(select(Document).where(Document.source_id == source_id, Document.organization_id == scope[0],
+               Document.folder_id.in_(FolderService(db, scope[1]).folder_ids(scope[0]))).options(selectinload(Document.versions)))
     docs = res_docs.scalars().all()
+    if not docs:
+        raise HTTPException(404, "Source not found.")
 
     version_ids = []
     for d in docs:
@@ -1109,7 +1149,7 @@ async def get_source_blast_radius(
     conflicts_count = 0
 
     if version_ids:
-        res_claims = await db.execute(select(Claim).where(Claim.document_version_id.in_(version_ids)))
+        res_claims = await db.execute(select(Claim).where(Claim.id.in_(visible_ids)).where(Claim.document_version_id.in_(version_ids)))
         claims = res_claims.scalars().all()
         claims_count = len(claims)
         sample_claims = [c.claim_text for c in claims[:3]]
@@ -1117,7 +1157,7 @@ async def get_source_blast_radius(
 
         if claim_ids:
             res_conflicts = await db.execute(
-                select(ClaimConflict).where(
+                select(ClaimConflict).where(conflict_scope(visible_ids)).where(
                     or_(
                         ClaimConflict.claim_a_id.in_(claim_ids),
                         ClaimConflict.claim_b_id.in_(claim_ids),
@@ -1144,9 +1184,9 @@ async def get_source_blast_radius(
 async def delete_or_decommission_source(
     source_id: uuid.UUID,
     mode: str = Query("archive", description="'archive' (soft decommission) or 'permanent' (hard purge)"),
-    user_name: str = Query("Sarah Chen", description="Name of acting CEO / Administrator"),
-    user_role: str = Query("admin", description="Role of acting user"),
-    user_id: uuid.UUID | None = Query(None),
+    actor=Depends(active_member),
+    visible_ids=Depends(workspace_claim_ids),
+    scope=Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -1161,6 +1201,7 @@ async def delete_or_decommission_source(
     from app.db.models.claim_conflict import ClaimConflict
     from app.db.models.document import Document
 
+    user_name, user_role, user_id = actor.name, normalize_role_str(actor.role), actor.id
     mode_clean = (mode or "archive").lower().strip()
     if mode_clean not in ("archive", "permanent"):
         raise HTTPException(
@@ -1175,7 +1216,7 @@ async def delete_or_decommission_source(
         )
 
     src = await db.get(DataSource, source_id)
-    if not src:
+    if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector source not found.")
 
     activity_service = ActivityService(db)
@@ -1184,6 +1225,11 @@ async def delete_or_decommission_source(
 
     res_docs = await db.execute(select(Document).where(Document.source_id == source_id).options(selectinload(Document.versions)))
     docs = res_docs.scalars().all()
+    folders = set(await db.scalars(FolderService(db, scope[1]).folder_ids(scope[0])))
+    if not docs or any(d.organization_id != scope[0] or d.folder_id not in folders for d in docs):
+        raise HTTPException(404, "Source not found.")
+    for doc in docs:
+        await require_isolated_document(db, doc.id, visible_ids)
     version_ids = [v.id for d in docs for v in (d.versions or [])]
 
     claims = []
@@ -1274,7 +1320,7 @@ async def delete_or_decommission_source(
 async def test_existing_source_connection_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_READ)),
 ):
     """Layer 2 Connectivity Verification: Verifies live connection to an already registered data source."""
     engine = SyncEngine(db)
@@ -1308,47 +1354,11 @@ async def test_existing_source_connection_endpoint(
         )
 
 
-@router.get("/{source_id}/discover-assets", response_model=list[DiscoveredAsset])
-async def discover_source_assets_endpoint(
-    source_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
-):
-    """Layer 2 Asset Discovery: Dynamically inspects tables, collections, files, or spaces from source."""
-    engine = SyncEngine(db)
-    try:
-        return await engine.discover_source_assets(source_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
-        logger.error("Asset discovery failed for %s: %s", source_id, str(e))
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Discovery failed: {str(e)}")
-
-
-@router.post("/{source_id}/select-assets", response_model=DataSourceResponse)
-async def select_source_assets_endpoint(
-    source_id: uuid.UUID,
-    payload: dict[str, Any],
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_MANAGE)),
-):
-    """Layer 2 Scope Selection: Persists the user's targeted asset IDs for scoped synchronization."""
-    selected_assets = payload.get("selected_assets", [])
-    engine = SyncEngine(db)
-    try:
-        updated_source = await engine.update_selected_assets(source_id, selected_assets)
-        return _mask_source_response(updated_source)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
 @router.get("/{source_id}/native-assets", response_model=list[RawSourceAsset])
 async def fetch_native_assets_preview(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_READ)),
 ):
     """Layer 2 Native Payload Extraction: Retrieves un-flattened raw assets with locators."""
     engine = SyncEngine(db)
@@ -1364,7 +1374,7 @@ async def fetch_native_assets_preview(
 async def fetch_canonical_envelopes_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_READ)),
 ):
     """Layer 3 Canonical Source Envelopes: Retrieves standardized, sealed multi-tenant envelopes."""
     engine = SyncEngine(db)
@@ -1381,7 +1391,7 @@ async def fetch_canonical_envelopes_endpoint(
 async def fetch_envelopes_routing_preview(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_READ)),
 ):
     """Layer 3 Routing Preview: Evaluates type detection and resolves Layer 4 target parsers."""
     from app.ingestion.dispatcher import global_envelope_router
@@ -1397,18 +1407,17 @@ async def fetch_envelopes_routing_preview(
 
 @router.get("/router/telemetry")
 async def get_router_telemetry_endpoint(
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    scope=Depends(workspace_access(Permission.SOURCES_READ)),
 ):
-    """Layer 3 Telemetry: Returns routing dispatch metrics and dead-letter registry statistics."""
-    from app.ingestion.dispatcher import global_envelope_router
-    return global_envelope_router.get_telemetry()
+    # Process telemetry has no tenant ownership.
+    raise HTTPException(404, "Workspace telemetry unavailable.")
 
 
 @router.get("/{source_id}/parsed-evidence")
 async def fetch_parsed_evidence_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_READ)),
 ):
     """Layer 4 Parsed Evidence Extraction: Routes canonical envelopes to specialized parsers and returns structured evidence."""
     from app.ingestion.dispatcher import global_envelope_router
@@ -1433,7 +1442,7 @@ async def fetch_parsed_evidence_endpoint(
 async def extract_and_verify_candidates_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_READ)),
 ):
     """Layer 5 Candidate Extraction & Source-Aware Verification: Extracts and validates candidate claims across evidence plugins."""
     from app.ingestion.dispatcher import global_envelope_router

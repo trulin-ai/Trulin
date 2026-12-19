@@ -209,6 +209,7 @@ class MCPTelemetryService:
             await db.commit()
         except Exception:
             await db.rollback()
+            raise
         return evt
 
     async def get_events_db(

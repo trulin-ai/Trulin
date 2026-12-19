@@ -14,6 +14,9 @@ from app.schemas.decision import (
 from app.services.webhook_service import dispatch_decision_event
 from app.services.hitl_service import record_hitl_escalation_if_needed
 
+from app.api.resource_access import active_member, workspace_access, workspace_claim_ids, decision_scope
+from app.core.permissions import Permission
+
 router = APIRouter(prefix="/decisions", tags=["decisions"])
 
 
@@ -21,10 +24,31 @@ router = APIRouter(prefix="/decisions", tags=["decisions"])
 async def evaluate_decision(
     req: DecisionEvaluateRequest,
     background_tasks: BackgroundTasks,
+    scope=Depends(workspace_access(Permission.DECISIONS_EVALUATE)),
+    actor=Depends(active_member),
     db: AsyncSession = Depends(get_db),
 ):
     """Evaluate an AI agent's intended decision and candidate evidence for validity, risk, and policy compliance."""
+    if req.organization_id is not None and req.organization_id != scope[0]:
+        raise HTTPException(403, "Organization mismatch.")
+    req.organization_id = scope[0]
+    req.actor.id, req.actor.role = str(actor.id), actor.role.value
+    visible = await workspace_claim_ids(scope, db)
     evaluator = DecisionEvaluator(session=db)
+    if req.context:
+        try:
+            requested = {uuid.UUID(item.claim_id or "") for item in req.context}
+        except ValueError:
+            raise HTTPException(422, "Explicit claim references required.")
+        # Only use server-derived, gate-eligible evidence, never caller text or authority.
+        req.context = await evaluator._retrieve_candidate_claims(
+            req.decision, scope[0], db, visible, requested
+        )
+        if {uuid.UUID(item.claim_id) for item in req.context} != requested:
+            raise HTTPException(404, "Evidence unavailable.")
+    else:
+        req.context = await evaluator._retrieve_candidate_claims(req.decision, scope[0], db, visible)
+
     response = await evaluator.evaluate(req, session=db)
 
     # Dispatch incident alert if action was intercepted by policy gate
@@ -38,7 +62,7 @@ async def evaluate_decision(
 
     # Queue Human-in-the-Loop escalation for human oversight under EU AI Act Article 14
     if response.verdict.upper() in ("REQUIRE_REVIEW", "REVIEW"):
-        audit_id_str = response.audit_token[:16] if response.audit_token else f"audit-{uuid.uuid4().hex[:8]}"
+        audit_id_str = response.audit_id
         background_tasks.add_task(
             record_hitl_escalation_if_needed,
             req=req,
@@ -52,14 +76,14 @@ async def evaluate_decision(
 
 @router.get("/stream", response_model=list[DecisionStreamItemResponse])
 async def get_decision_stream(
-    organization_id: uuid.UUID = Query(default=uuid.UUID("11111111-1111-1111-1111-111111111111")),
     limit: int = Query(default=20, ge=1, le=100),
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Fetch the real-time stream of recent agent decisions evaluated by the gateway."""
     stmt = (
         select(DecisionEvaluation)
-        .where(DecisionEvaluation.organization_id == organization_id)
+        .where(decision_scope(scope, await workspace_claim_ids(scope, db)))
         .order_by(DecisionEvaluation.created_at.desc())
         .limit(limit)
     )

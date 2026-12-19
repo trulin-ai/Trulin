@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.db.database import AsyncSessionLocal
 from app.db.enums import ClaimStatus, ReviewDecision
 from app.db.models.claim import Claim
+from app.db.models.claim_evidence import ClaimEvidence
 from app.db.models.claim_trust_score import ClaimTrustScore
 from app.db.models.document import Document
 from app.db.models.human_review import HumanReview
@@ -120,6 +121,7 @@ def _seed_drift_claims_if_empty(org_id: uuid.UUID):
 async def analyze_context_drift(
     organization_id: uuid.UUID,
     session: Optional[AsyncSession] = None,
+    visible=None,
 ) -> DriftAnalysisResponse:
     """Calculates temporal decay, stale claims, and context freshness index.
 
@@ -137,14 +139,17 @@ async def analyze_context_drift(
             stmt = (
                 select(Claim)
                 .where(Claim.organization_id == organization_id)
+                .where(Claim.id.in_(visible) if visible is not None else True)
                 .options(
                     selectinload(Claim.trust_scores),
-                    selectinload(Claim.evidence),
+                    selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
                 )
             )
             res = await session.execute(stmt)
             db_claims = res.scalars().all()
         except Exception as e:
+            if visible is not None:
+                raise
             logger.debug(f"DB load failed for drift analysis, using fallback: {e}")
 
     if db_claims:
@@ -179,7 +184,7 @@ async def analyze_context_drift(
                     recommended_action=rec_act,
                 )
             )
-    else:
+    elif visible is None:
         _seed_drift_claims_if_empty(organization_id)
         org_key = str(organization_id)
         raw_items = [c for c in _IN_MEMORY_DRIFT_CLAIMS.values() if c["organization_id"] == org_key]
@@ -265,6 +270,7 @@ def _normalize_version_str(v: Any) -> str:
 async def remediate_claim_decay(
     req: ClaimRemediateRequest,
     session: Optional[AsyncSession] = None,
+    *, actor=None,
 ) -> ClaimRemediateResponse:
     """Remediates a decayed claim via explicit Data Owner Re-Attestation or Retirement.
 
@@ -420,8 +426,8 @@ async def remediate_claim_decay(
                 activity_log = UserActivityLog(
                     organization_id=org_id,
                     user_id=attester_id,
-                    user_name="Data Owner Attester",
-                    user_role="data_owner",
+                    user_name=actor.name if actor else "Data Owner Attester",
+                    user_role=actor.role.value if actor else "data_owner",
                     action_type="CLAIM_RE_ATTESTED" if action_clean == "RE_ATTEST" else "CLAIM_RETIRED",
                     target_type="claim",
                     target_id=str(req.claim_id),
@@ -434,12 +440,13 @@ async def remediate_claim_decay(
                         "expires_at": expires_at.isoformat(),
                         "reason": reason,
                     },
-                    timestamp=now,
+                    created_at=now,
                 )
                 session.add(activity_log)
                 await session.commit()
         except Exception as e:
-            logger.warning(f"DB update/audit logging failed during claim remediation: {e}")
+            await session.rollback()
+            raise
 
     return ClaimRemediateResponse(
         claim_id=req.claim_id,

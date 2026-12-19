@@ -40,6 +40,7 @@ class DataSourceRepository(BaseRepository[DataSource]):
         source_intent: Any = None,
         scope_config: dict | None = None,
         capabilities: dict | None = None,
+        workspace_id: str | None = None,
     ) -> DataSource:
         ext_id = external_id or f"{source_type}-{uuid.uuid4().hex[:8]}"
         existing = await self.get_by_external_id(
@@ -48,6 +49,9 @@ class DataSourceRepository(BaseRepository[DataSource]):
             external_id=ext_id,
         )
         if existing:
+            if workspace_id is not None or existing.workspace_id is not None:
+                from fastapi import HTTPException
+                raise HTTPException(409, "Source identifier unavailable.")
             if connection_config:
                 existing.connection_config = connection_config
             if scope_config:
@@ -64,6 +68,7 @@ class DataSourceRepository(BaseRepository[DataSource]):
             return existing
 
         source = DataSource(
+            workspace_id=workspace_id,
             organization_id=organization_id,
             name=name,
             source_type=source_type,

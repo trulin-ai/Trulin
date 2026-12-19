@@ -7,12 +7,37 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined
+            if (id.includes('pdfjs-dist')) return 'pdf-vendor'
+            if (id.includes('docx-preview') || id.includes('jszip')) return 'docx-vendor'
+            if (id.includes('lucide-react')) return 'icons-vendor'
+            if (id.includes('react-dom') || id.includes('/react/')) return 'react-vendor'
+            return undefined
+          },
+        },
+      },
+    },
     server: {
       host: '0.0.0.0',
       port: 4000,
       watch: {
         usePolling: true,
       },
+      proxy: {
+        '/v1': {
+          target: backendTarget,
+          changeOrigin: true,
+          secure: false,
+        }
+      }
+    },
+    preview: {
+      host: '127.0.0.1',
+      port: 4173,
       proxy: {
         '/v1': {
           target: backendTarget,

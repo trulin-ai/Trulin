@@ -1457,8 +1457,19 @@ class UniversalGateEvaluator:
 
         # Enforce ClaimQualityGate (reject/quarantine malformed or interleaved multi-column PDF text)
         from app.services.claim_quality_gate import ClaimQualityGate
+        prior_text_integrity = is_text_integrity
+        is_non_rule_classification = (
+            ct_clean in NON_RULE_TYPES
+            or content_role_clean in {"definition", "contact_info", "example", "revision_history", "non_rule_context"}
+        )
         cq_res = ClaimQualityGate.validate(repaired_text or claim_text)
-        if not cq_res.is_coherent:
+        cq_blocks = (not cq_res.is_coherent) and not (
+            (is_non_rule_classification or is_table_rule)
+            and cq_res.reason == "missing_finite_or_modal_verb"
+        ) and not (
+            missing_table_context and cq_res.reason == "too_short_fragment"
+        )
+        if cq_blocks:
             is_text_integrity = False
             gates["text_integrity"] = False
             cq_reason = f"claim_quality_failed:{cq_res.reason}"
@@ -1473,7 +1484,12 @@ class UniversalGateEvaluator:
             state = ClaimLifecycleState.AUTOMATED_CERTIFIED
             is_canon = True
             agent_acc = True
-        elif not cq_res.is_coherent:
+        elif not is_evidence_exists or not is_evidence_located or not prior_text_integrity:
+            tier = "REJECTED"
+            state = ClaimLifecycleState.REJECTED
+            is_canon = False
+            agent_acc = False
+        elif cq_blocks:
             tier = "QUARANTINED"
             state = ClaimLifecycleState.QUARANTINED
             is_canon = False

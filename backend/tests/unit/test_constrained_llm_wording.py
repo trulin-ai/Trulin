@@ -107,6 +107,7 @@ async def test_valid_wording_polish_updates_contract(sample_verified_contract, s
         citations=sample_citations,
         has_conflicts=False,
         llm_provider=provider,
+        enabled=True,
     )
 
     assert contract.bottom_line_answer == polished_text
@@ -129,6 +130,7 @@ async def test_ungrounded_number_injection_triggers_deterministic_fallback(sampl
         citations=sample_citations,
         has_conflicts=False,
         llm_provider=provider,
+        enabled=True,
     )
 
     # Contract must remain completely untouched with the original deterministic answer
@@ -151,6 +153,7 @@ async def test_missing_citations_triggers_deterministic_fallback(sample_verified
         citations=sample_citations,
         has_conflicts=False,
         llm_provider=provider,
+        enabled=True,
     )
 
     assert contract.bottom_line_answer == deterministic_original
@@ -171,6 +174,7 @@ async def test_invalid_source_index_triggers_deterministic_fallback(sample_verif
         citations=sample_citations,
         has_conflicts=False,
         llm_provider=provider,
+        enabled=True,
     )
 
     assert contract.bottom_line_answer == deterministic_original
@@ -215,6 +219,7 @@ async def test_provider_timeout_safely_falls_back(sample_verified_contract, samp
         citations=sample_citations,
         has_conflicts=False,
         llm_provider=provider,
+        enabled=True,
     )
 
     assert contract.bottom_line_answer == deterministic_original

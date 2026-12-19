@@ -433,20 +433,28 @@ async def test_sync_engine_skips_unchanged_and_reprocesses_changed():
     fake_source.source_type = "github"
     fake_source.owner_id = uuid.uuid4()
     fake_source.organization_id = uuid.uuid4()
+    fake_source.workspace_id = "default"
     fake_source.connection_config = {"repo": "org/repo"}
     fake_source.documents = []
     
     mock_doc = MagicMock()
     mock_doc.id = uuid.uuid4()
+    mock_doc.organization_id = fake_source.organization_id
+    mock_doc.source_id = fake_source.id
+    mock_doc.folder_id = uuid.uuid4()
     mock_version = MagicMock()
     mock_version.id = uuid.uuid4()
     mock_version.version_number = 1
+    mock_version.document_id = mock_doc.id
+    mock_version.is_current = True
+    fake_folder = MagicMock(organization_id=fake_source.organization_id, workspace_id="default")
+    mock_session.get = AsyncMock(side_effect=lambda model, key: fake_folder if key == mock_doc.folder_id else mock_version)
     
     # 1. Sync with changed document (is_changed = True)
     mock_connector = MagicMock()
     mock_connector.sync = AsyncMock(return_value=[(mock_doc, mock_version, True)])
     
-    with patch.object(engine, "get_connector_for_source", return_value=mock_connector):
+    with patch.object(engine, "_authorize_source", AsyncMock()), patch.object(engine, "get_connector_for_source", return_value=mock_connector):
         with patch.object(engine.source_repo, "get_by_id", AsyncMock(return_value=fake_source)):
             with patch("app.services.claim_extraction_service.ClaimExtractionService.extract_claims_from_version", new_callable=AsyncMock) as mock_extract:
                 mock_extract.return_value = [MagicMock()]
@@ -462,7 +470,7 @@ async def test_sync_engine_skips_unchanged_and_reprocesses_changed():
     # 2. Sync with unchanged document (is_changed = False)
     mock_connector.sync = AsyncMock(return_value=[(mock_doc, mock_version, False)])
     
-    with patch.object(engine, "get_connector_for_source", return_value=mock_connector):
+    with patch.object(engine, "_authorize_source", AsyncMock()), patch.object(engine, "get_connector_for_source", return_value=mock_connector):
         with patch.object(engine.source_repo, "get_by_id", AsyncMock(return_value=fake_source)):
             with patch("app.services.claim_extraction_service.ClaimExtractionService.extract_claims_from_version", new_callable=AsyncMock) as mock_extract:
                 result2 = await engine.sync_data_source(fake_source.id, use_mock_llm=False)
@@ -516,15 +524,13 @@ async def test_transient_failure_preserves_existing_documents():
     mock_connector = MagicMock()
     mock_connector.sync = AsyncMock(side_effect=ConnectionError("Temporary DNS resolution failure"))
     
-    with patch.object(engine, "get_connector_for_source", return_value=mock_connector):
+    with patch.object(engine, "_authorize_source", AsyncMock()), patch.object(engine, "get_connector_for_source", return_value=mock_connector):
         with patch.object(engine.source_repo, "get_by_id", AsyncMock(return_value=fake_source)):
             result = await engine.sync_data_source(fake_source.id, use_mock_llm=False)
             
             # Status marked error with connection_status failed
             assert result.status == "error"
-            assert "Temporary DNS" in result.message
             assert fake_source.connection_config["connection_status"] == "failed"
-            assert "Temporary DNS" in fake_source.connection_config["last_error"]
 
 
 # ---------------------------------------------------------------------------

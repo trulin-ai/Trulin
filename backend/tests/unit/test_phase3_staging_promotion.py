@@ -8,14 +8,124 @@ Tests:
 4. Read-only production baseline comparison and zero-mutation enforcement.
 """
 
+import json
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
 import pytest
-from sqlalchemy import text
+import pytest_asyncio
+from sqlalchemy import delete, text
 
 from app.db.database import AsyncSessionLocal
+from app.db.models.claim import Claim
+from app.db.models.data_source import DataSource
+from app.db.models.document import Document
+from app.db.models.document_version import DocumentVersion
+from app.db.models.organization import Organization
 from app.services.staging_promotion_service import StagingPromotionService
+from tests.unit.disposable_db import require_disposable_db
 
 NORTHWIND_DOC_ID = uuid.UUID("e3cdd194-1a9b-4f01-9031-13e6b027d3d2")
+_BASELINE_DIR = Path(__file__).resolve().parents[2] / "scripts" / "baseline"
+
+
+@pytest_asyncio.fixture(scope="module", autouse=True)
+async def _seed_disposable_staging_environment():
+    """Bootstrap isolated Northwind public snapshot + staging schema strictly on a disposable test DB."""
+    await require_disposable_db()
+    frozen_claims = json.loads((_BASELINE_DIR / "db_224_claims_frozen.json").read_text(encoding="utf-8"))
+    org_id = uuid.uuid4()
+    source_id = uuid.uuid4()
+    dv_id = uuid.uuid4()
+    ws_key = f"ws_stg_{org_id.hex[:8]}"
+    now = datetime.now(timezone.utc)
+
+    async with AsyncSessionLocal() as session:
+        already = await session.scalar(text("SELECT 1 FROM public.documents WHERE id = :id"), {"id": NORTHWIND_DOC_ID})
+        if already:
+            yield
+            return
+
+        session.add(Organization(id=org_id, name="Staging Test Org", slug=f"stg-{org_id.hex[:8]}"))
+        await session.flush()
+        session.add(
+            DataSource(
+                id=source_id,
+                organization_id=org_id,
+                workspace_id=ws_key,
+                name="Synthetic Staging Source",
+                source_type="manual_upload",
+                authority_level=90,
+                status="active",
+            )
+        )
+        await session.flush()
+        session.add(
+            Document(
+                id=NORTHWIND_DOC_ID,
+                organization_id=org_id,
+                source_id=source_id,
+                external_id=f"nw-{NORTHWIND_DOC_ID.hex[:8]}",
+                title="Northwind Refund Policy",
+                document_type="policy",
+            )
+        )
+        await session.flush()
+        session.add(
+            DocumentVersion(
+                id=dv_id,
+                document_id=NORTHWIND_DOC_ID,
+                version_number=1,
+                is_current=True,
+                content_hash=f"sha-{NORTHWIND_DOC_ID.hex}",
+            )
+        )
+        await session.flush()
+        for c in frozen_claims:
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO public.claims (
+                        id, organization_id, document_version_id, claim_text,
+                        subject, predicate, object, claim_type, extraction_method,
+                        extraction_model, status, created_at, updated_at
+                    ) VALUES (
+                        :id, :org_id, :dv_id, :claim_text,
+                        :subject, :predicate, :object, :claim_type, :extraction_method,
+                        :extraction_model, CAST(:status AS claim_status), :now, :now
+                    )
+                    """
+                ),
+                {
+                    "id": uuid.UUID(c["id"]),
+                    "org_id": org_id,
+                    "dv_id": dv_id,
+                    "claim_text": c["claim_text"],
+                    "subject": c.get("subject"),
+                    "predicate": c.get("predicate"),
+                    "object": c.get("object"),
+                    "claim_type": c.get("claim_type") or "rule",
+                    "extraction_method": c.get("extraction_method") or "baseline_seed",
+                    "extraction_model": c.get("extraction_model") or "frozen_v1",
+                    "status": c["status"],
+                    "now": now,
+                },
+            )
+        await session.commit()
+
+    await StagingPromotionService().promote_to_staging(NORTHWIND_DOC_ID)
+    try:
+        yield
+    finally:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("DROP SCHEMA IF EXISTS staging CASCADE;"))
+            await session.execute(delete(Claim).where(Claim.organization_id == org_id))
+            await session.execute(delete(DocumentVersion).where(DocumentVersion.document_id == NORTHWIND_DOC_ID))
+            await session.execute(delete(Document).where(Document.id == NORTHWIND_DOC_ID))
+            await session.execute(delete(DataSource).where(DataSource.id == source_id))
+            await session.execute(delete(Organization).where(Organization.id == org_id))
+            await session.commit()
 
 
 @pytest.mark.anyio

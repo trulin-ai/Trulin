@@ -2,7 +2,7 @@ import logging
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,7 +16,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.database import get_db
-from app.db.enums import RecordStatus, UserRole
+from app.db.enums import OrganizationStatus, RecordStatus, UserRole
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.schemas.auth import (
@@ -63,7 +63,7 @@ def _build_user_response(user: User) -> UserResponse:
 async def _get_user_organizations(db: AsyncSession, email: str) -> list[dict]:
     stmt = (
         select(User)
-        .where(User.email.ilike(email))
+        .where(func.lower(User.email) == email.lower())
         .options(selectinload(User.organization))
         .order_by(User.created_at.desc())
     )
@@ -76,7 +76,7 @@ async def _get_user_organizations(db: AsyncSession, email: str) -> list[dict]:
             "slug": m.organization.slug,
             "role": m.role.value if hasattr(m.role, "value") else str(m.role),
             "setup_completed": bool(getattr(m.organization, "setup_completed", False)),
-            "governance_config": m.organization.governance_config or {},
+            "governance_config": {k: v for k, v in (m.organization.governance_config or {}).items() if k != "workspaces"},
             "domain_whitelist": m.organization.domain_whitelist or [],
         }
         for m in memberships
@@ -95,7 +95,7 @@ async def register_user(
     name_clean = req.name.strip()
 
     # 1. Check if email already registered
-    user_stmt = select(User).where(User.email.ilike(email_clean)).limit(1)
+    user_stmt = select(User).where(func.lower(User.email) == email_clean.lower()).limit(1)
     res_user = await db.execute(user_stmt)
     existing_user = res_user.scalar_one_or_none()
     if existing_user:
@@ -186,7 +186,7 @@ async def register_user(
             "session_id": session_id,
         }
     )
-    refresh_token = create_refresh_token(subject=str(new_user.id))
+    refresh_token = create_refresh_token(subject=str(new_user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, new_user.email)
 
     new_user.organization = org
@@ -207,7 +207,7 @@ async def login_user(
     """Authenticate with corporate email and password."""
     stmt = (
         select(User)
-        .where(User.email.ilike(req.email.strip()))
+        .where(func.lower(User.email) == req.email.strip().lower())
         .options(selectinload(User.organization))
         .limit(1)
     )
@@ -228,7 +228,7 @@ async def login_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if user.status != RecordStatus.ACTIVE:
+    if user.status != RecordStatus.ACTIVE or not user.organization or user.organization.status != OrganizationStatus.ACTIVE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account has been deactivated. Please contact your organization administrator.",
@@ -251,7 +251,7 @@ async def login_user(
             "session_id": session_id,
         }
     )
-    refresh_token = create_refresh_token(subject=str(user.id))
+    refresh_token = create_refresh_token(subject=str(user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, user.email)
 
     return TokenResponse(
@@ -269,7 +269,7 @@ async def persona_quick_login(
 ):
     """One-click instant authentication for pre-seeded enterprise personas (dev environments only)."""
     from app.core.config import settings
-    if not settings.is_dev_env():
+    if not settings.is_dev_env() or not settings.enable_dev_identities:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Persona login is disabled outside development environments.",
@@ -279,7 +279,7 @@ async def persona_quick_login(
     if req.user_id:
         stmt = stmt.where(User.id == req.user_id)
     elif req.email:
-        stmt = stmt.where(User.email.ilike(req.email.strip()))
+        stmt = stmt.where(func.lower(User.email) == req.email.strip().lower())
     elif req.role:
         try:
             r_enum = UserRole(req.role.lower())
@@ -337,7 +337,7 @@ async def persona_quick_login(
             "session_id": session_id,
         }
     )
-    refresh_token = create_refresh_token(subject=str(user.id))
+    refresh_token = create_refresh_token(subject=str(user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, user.email)
 
     return TokenResponse(
@@ -353,84 +353,12 @@ async def list_available_personas(
     db: AsyncSession = Depends(get_db),
 ):
     """List all available enterprise personas for quick-switch and testing."""
-    try:
-        stmt = (
-            select(User)
-            .where(User.status == RecordStatus.ACTIVE)
-            .options(selectinload(User.organization))
-            .order_by(User.name)
-        )
-        res = await db.execute(stmt)
-        users = res.scalars().all()
-        if users:
-            return [_build_user_response(u) for u in users]
-    except Exception as e:
-        logger.warning(f"Database query for personas failed, returning fallback personas: {e}")
-
-    # Fallback personas so the frontend never crashes if DB is waking up or initializing
-    fallback_org_id = uuid.UUID("11111111-1111-1111-1111-111111111111")
-    return [
-        UserResponse(
-            id=uuid.UUID("11111111-1111-1111-1111-000000000001"),
-            organization_id=fallback_org_id,
-            organization_name="Enterprise Organization",
-            name="Sarah Chen",
-            email="sarah.chen@google.com",
-            role=UserRole.ADMIN,
-            title="Chief Data Officer",
-            department="Executive",
-            avatar_url="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
-            status="active",
-        ),
-        UserResponse(
-            id=uuid.UUID("11111111-1111-1111-1111-000000000002"),
-            organization_id=fallback_org_id,
-            organization_name="Enterprise Organization",
-            name="Marcus Vance",
-            email="marcus.vance@microsoft.com",
-            role=UserRole.AUDITOR,
-            title="Lead Compliance Auditor",
-            department="Governance & Risk",
-            avatar_url="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150",
-            status="active",
-        ),
-        UserResponse(
-            id=uuid.UUID("11111111-1111-1111-1111-000000000003"),
-            organization_id=fallback_org_id,
-            organization_name="Enterprise Organization",
-            name="Aisha Patel",
-            email="aisha.patel@enterprise.internal",
-            role=UserRole.DEVELOPER,
-            title="Principal AI Architect",
-            department="Engineering",
-            avatar_url="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150",
-            status="active",
-        ),
-        UserResponse(
-            id=uuid.UUID("11111111-1111-1111-1111-000000000004"),
-            organization_id=fallback_org_id,
-            organization_name="Enterprise Organization",
-            name="David Kim",
-            email="david.kim@enterprise.internal",
-            role=UserRole.REVIEWER,
-            title="Senior Policy Curator",
-            department="Legal Operations",
-            avatar_url="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150",
-            status="active",
-        ),
-        UserResponse(
-            id=uuid.UUID("11111111-1111-1111-1111-000000000005"),
-            organization_id=fallback_org_id,
-            organization_name="Enterprise Organization",
-            name="Elena Rostova",
-            email="elena.rostova@enterprise.internal",
-            role=UserRole.VIEWER,
-            title="Data Governance Analyst",
-            department="Analytics",
-            avatar_url="https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150",
-            status="active",
-        ),
-    ]
+    from app.core.config import settings
+    if not settings.is_dev_env() or not settings.enable_dev_identities:
+        raise HTTPException(403, "Development identities disabled.")
+    users = await db.scalars(select(User).options(selectinload(User.organization))
+                             .where(User.status == RecordStatus.ACTIVE).limit(100))
+    return [_build_user_response(user) for user in users]
 
 
 @router.get("/me", response_model=UserResponse)
@@ -439,6 +367,17 @@ async def get_current_user_profile(
 ):
     """Retrieve the currently authenticated user's profile and active organization context."""
     return _build_user_response(current_user)
+
+
+@router.post("/logout")
+async def logout_user(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke the current interactive session, including its access and refresh tokens."""
+    current_user.active_session_id = None
+    await db.commit()
+    return {"status": "logged_out"}
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -450,32 +389,34 @@ async def refresh_access_token(
     try:
         payload = decode_token(req.refresh_token)
         if payload.get("type") != "refresh":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token type for refresh.",
-            )
+            raise ValueError("Invalid token type")
+        session_id = payload.get("session_id")
+        if not session_id:
+            raise ValueError("Missing session identifier")
         user_id = uuid.UUID(payload.get("sub"))
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Expired or invalid refresh token: {str(e)}",
+            detail="Invalid or expired refresh token.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     stmt = select(User).where(User.id == user_id).options(selectinload(User.organization))
     res = await db.execute(stmt)
     user = res.scalar_one_or_none()
 
-    if not user or user.status != RecordStatus.ACTIVE:
+    if (
+        not user
+        or user.status != RecordStatus.ACTIVE
+        or not user.organization or user.organization.status != OrganizationStatus.ACTIVE
+        or not user.active_session_id
+        or user.active_session_id != session_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account inactive or not found.",
+            detail="Refresh session is no longer active. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-
-    session_id = user.active_session_id or str(uuid.uuid4())
-    if not user.active_session_id:
-        user.active_session_id = session_id
-        await db.commit()
-        await db.refresh(user)
 
     access_token = create_access_token(
         subject=str(user.id),
@@ -487,7 +428,7 @@ async def refresh_access_token(
             "session_id": session_id,
         }
     )
-    new_refresh = create_refresh_token(subject=str(user.id))
+    new_refresh = create_refresh_token(subject=str(user.id), session_id=session_id)
     org_list = await _get_user_organizations(db, user.email)
 
     return TokenResponse(
@@ -533,7 +474,7 @@ async def sso_sandbox_login(
 ):
     """Instant corporate domain SSO login for developer testing (dev environments only)."""
     from app.core.config import settings
-    if not settings.is_dev_env():
+    if not settings.is_dev_env() or not settings.enable_dev_identities:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="SSO sandbox login is disabled outside development environments.",

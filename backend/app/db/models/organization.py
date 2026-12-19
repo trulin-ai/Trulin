@@ -1,7 +1,8 @@
+from sqlalchemy.dialects.postgresql import JSONB
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, JSON, String, text
+from sqlalchemy import Boolean, DateTime, Enum, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,7 +34,7 @@ class Organization(Base):
         Enum(
             OrganizationStatus,
             name="organization_status",
-            native_enum=False,
+            native_enum=True,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -42,19 +43,19 @@ class Organization(Base):
     )
 
     domain_whitelist: Mapped[list[str] | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=list,
     )
 
     allowed_auth_methods: Mapped[list[str] | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=lambda: ["password", "google", "microsoft", "okta"],
     )
 
     governance_config: Mapped[dict | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=dict,
     )

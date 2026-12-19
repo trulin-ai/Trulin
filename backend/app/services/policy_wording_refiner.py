@@ -51,11 +51,18 @@ class PolicyWordingRefiner:
         required_terms: Optional[List[str]] = None,
     ) -> List[str]:
         """Detect required terms, proper nouns, negations, numbers, or key policy terms omitted in rewritten_text."""
-        orig_ents = PolicyAnswerSynthesizer._extract_material_entities(original_text)
-        orig_lower = (original_text or "").lower()
+        # Strip non-substantive synthesizer framing prefix so boilerplate words are not treated as policy terms
+        orig_clean = re.sub(
+            r"^\s*Based on the authorized evidence reviewed:\s*",
+            "",
+            original_text or "",
+            flags=re.IGNORECASE,
+        )
+        orig_ents = PolicyAnswerSynthesizer._extract_material_entities(orig_clean)
+        orig_lower = orig_clean.lower()
         rew_lower = (rewritten_text or "").lower()
-        proper = re.findall(r"\b[A-Z][a-z]{2,}\b", original_text or "")
-        numbers = re.findall(r"\b\d+(?:\.\d+)?%?\b", original_text or "")
+        proper = re.findall(r"\b[A-Z][a-z]{2,}\b", orig_clean)
+        numbers = re.findall(r"\b\d+(?:\.\d+)?%?\b", orig_clean)
         negations = [n for n in ("not", "cannot", "never", "unless", "except", "prohibited") if re.search(rf"\b{n}\b", orig_lower)]
         explicit_req = [t for t in (required_terms or []) if t and t.lower() in orig_lower]
         candidates = sorted(
@@ -215,8 +222,9 @@ class PolicyWordingRefiner:
                             if stmt.id == "stmt-1":
                                 contract.bottom_line_answer = new_text
                         else:
-                            fallback_reasons.append(f"{stmt.id}: {reason}")
-                            logger.warning("Statement %s rejected: %s", stmt.id, reason)
+                            fail_detail = reason if not is_safe else f"omitted_key_terms: {omitted}"
+                            fallback_reasons.append(f"{stmt.id}: {fail_detail}")
+                            logger.warning("Statement %s rejected: %s", stmt.id, fail_detail)
 
                     if applied_count > 0:
                         contract.wording_metadata = {

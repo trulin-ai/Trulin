@@ -1,3 +1,4 @@
+from sqlalchemy.dialects.postgresql import JSONB
 import decimal
 import uuid
 from datetime import datetime
@@ -8,7 +9,6 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
-    JSON,
     Numeric,
     String,
     Text,
@@ -98,7 +98,7 @@ class ClaimConflict(Base):
         Enum(
             ConflictStatus,
             name="conflict_status",
-            native_enum=False,
+            native_enum=True,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -133,31 +133,31 @@ class ClaimConflict(Base):
 
     # Master Plan Structured Conflict Contract Fields
     conflicting_fields: Mapped[list[str] | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=list,
     )
 
     supporting_evidence: Mapped[dict | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=dict,
     )
 
     source_authority: Mapped[dict | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=dict,
     )
 
     applicable_scope: Mapped[dict | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=dict,
     )
 
     effective_dates: Mapped[dict | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=dict,
     )

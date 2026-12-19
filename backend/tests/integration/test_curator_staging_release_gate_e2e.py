@@ -313,7 +313,14 @@ async def test_staging_gate_4_policy_driven_attestation_and_source_revision(stag
        grants a 30-day review horizon with mandatory reattestation.
     """
     async with AsyncSessionLocal() as session:
-        # Revise source document: create DocumentVersion v2
+        # Revise source document: retire current v1 before inserting DocumentVersion v2
+        from sqlalchemy import update
+        await session.execute(
+            update(DocumentVersion)
+            .where(DocumentVersion.document_id == staging_env["doc_id"], DocumentVersion.is_current.is_(True))
+            .values(is_current=False)
+        )
+        await session.flush()
         doc_v2 = DocumentVersion(
             document_id=staging_env["doc_id"],
             version_number=2,

@@ -154,11 +154,10 @@ async def test_canonical_isolation_excludes_summaries():
         canonical_only=True,
     )
     
-    # Verify execute was called and captured the where clause
+    # Verify execute was called and at least one executed claim query filters by claim_type
     await engine.query_context(req)
-    executed_stmt = mock_session.execute.call_args[0][0]
-    stmt_str = str(executed_stmt)
-    assert "claims.claim_type !=" in stmt_str or "claim_type" in stmt_str, "Query must filter by claim_type"
+    executed_stmts = [str(c.args[0]) for c in mock_session.execute.call_args_list if c.args]
+    assert any("claims.claim_type !=" in s or "claim_type" in s for s in executed_stmts), "Query must filter by claim_type"
 
 
 @pytest.mark.asyncio

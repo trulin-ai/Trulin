@@ -9,7 +9,9 @@ from app.core.permissions import Permission
 from app.db.database import get_db
 from app.db.enums import ClaimStatus
 from app.db.models.user import User
-from app.db.repositories.claim_repository import ClaimRepository
+from app.db.repositories.claim_repository import ClaimRepository, claim_folder_scope
+from app.api.resource_access import folder_scope, require_isolated_document, workspace_claim_ids
+from app.services.folder_service import FolderService
 from app.db.repositories.document_repository import DocumentRepository
 from app.schemas.claim import ClaimResponse
 from app.services.claim_extraction_service import ClaimExtractionService
@@ -35,6 +37,7 @@ async def extract_and_score_claims(
     ),
     user_role: str = Query(default="data_owner", description="Role of acting user"),
     _authorized_user: Optional[User] = Depends(require_permission(Permission.CLAIMS_EXTRACT)),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Extract claims from a document version, calculate trust scores, and run conflict checks.
@@ -52,7 +55,8 @@ async def extract_and_score_claims(
 
     extraction_service = ClaimExtractionService(db, llm_provider=llm_provider)
     trust_service = TrustService(db)
-    conflict_service = ConflictService(db, llm_provider=llm_provider)
+    visible_ids = await workspace_claim_ids(scope, db)
+    conflict_service = ConflictService(db, llm_provider=llm_provider, visible_ids=visible_ids)
     claim_repo = ClaimRepository(db)
 
     from app.db.models.document_version import DocumentVersion
@@ -64,6 +68,16 @@ async def extract_and_score_claims(
         cur_ver = await doc_repo.get_current_version(document_version_id)
         if cur_ver:
             document_version_id = cur_ver.id
+
+    from sqlalchemy import select
+    from app.db.models.document import Document
+    allowed = FolderService(db, scope[1]).folder_ids(scope[0])
+    if not await db.scalar(select(DocumentVersion.id).join(Document, DocumentVersion.document_id == Document.id).where(
+        DocumentVersion.id == document_version_id, Document.organization_id == scope[0], Document.folder_id.in_(allowed)
+    )):
+        raise HTTPException(404, "Document version not found.")
+
+    await require_isolated_document(db, (await db.get(DocumentVersion, document_version_id)).document_id, visible_ids)
 
     # 1. Extract claims (parallel across sections)
     try:
@@ -84,13 +98,15 @@ async def extract_and_score_claims(
     return [ClaimResponse.model_validate(c) for c in full_claims]
 
 
-@router.get("/{claim_id}", response_model=ClaimResponse)
+@router.get("/{claim_id:uuid}", response_model=ClaimResponse)
 async def get_claim(
     claim_id: uuid.UUID,
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     repo = ClaimRepository(db)
-    claim = await repo.get_with_details(claim_id)
+    allowed = FolderService(db, scope[1]).folder_ids(scope[0])
+    claim = await repo.get_with_details(claim_id, scope_filter=claim_folder_scope(scope[0], allowed))
     if not claim:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Claim not found")
     return ClaimResponse.model_validate(claim)
@@ -103,6 +119,7 @@ async def list_claims(
     canonical_only: bool = Query(False, description="Filter to return only canonical operative rules, excluding summaries"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     repo = ClaimRepository(db)
@@ -110,6 +127,7 @@ async def list_claims(
         organization_id=organization_id,
         status=status,
         canonical_only=canonical_only,
+        scope_filter=claim_folder_scope(scope[0], FolderService(db, scope[1]).folder_ids(scope[0])),
         limit=limit,
         offset=offset,
     )
@@ -119,6 +137,7 @@ async def list_claims(
 @router.get("/lifecycle-summary", status_code=status.HTTP_200_OK)
 async def get_claims_lifecycle_summary(
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
+    scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
     """Layer 6: Returns enterprise claim lifecycle status breakdown and trust metrics."""
@@ -128,7 +147,7 @@ async def get_claims_lifecycle_summary(
 
     status_counts_stmt = (
         select(Claim.status, func.count(Claim.id))
-        .where(Claim.organization_id == organization_id)
+        .where(claim_folder_scope(scope[0], FolderService(db, scope[1]).folder_ids(scope[0])))
         .group_by(Claim.status)
     )
     status_counts_res = await db.execute(status_counts_stmt)
@@ -137,7 +156,7 @@ async def get_claims_lifecycle_summary(
     avg_score_stmt = (
         select(func.avg(ClaimTrustScore.overall_score))
         .join(Claim, Claim.id == ClaimTrustScore.claim_id)
-        .where(Claim.organization_id == organization_id)
+        .where(claim_folder_scope(scope[0], FolderService(db, scope[1]).folder_ids(scope[0])))
     )
     avg_score = (await db.execute(avg_score_stmt)).scalar() or 0.0
 

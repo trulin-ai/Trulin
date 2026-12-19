@@ -1,3 +1,4 @@
+from sqlalchemy.dialects.postgresql import JSONB
 import uuid
 from datetime import datetime
 
@@ -7,7 +8,6 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
-    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -65,7 +65,7 @@ class User(Base):
         Enum(
             UserRole,
             name="user_role",
-            native_enum=False,
+            native_enum=True,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -77,7 +77,7 @@ class User(Base):
         Enum(
             RecordStatus,
             name="record_status",
-            native_enum=False,
+            native_enum=True,
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
@@ -128,7 +128,7 @@ class User(Base):
     )
 
     user_preferences: Mapped[dict | None] = mapped_column(
-        JSON,
+        JSONB,
         nullable=True,
         default=dict,
     )

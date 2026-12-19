@@ -104,7 +104,9 @@ class CandidateDiscoveryEngine:
             skip_reason = cls._is_non_operative_boilerplate(text)
             if skip_reason and not cls.MODAL_PATTERN.search(text) and not cls._is_policy_relevant_descriptive_prose(text):
                 return False, ExtractionStrategyType.LLM_SEMANTIC, skip_reason
-            if len(text.strip()) < 30 and not cls.MODAL_PATTERN.search(text) and not cls.THRESHOLD_PATTERN.search(text):
+            from app.core.multilingual import is_multilingual_enabled as _is_ml_en
+            has_cjk_zh = _is_ml_en("zh-CN") and any("\u4e00" <= ch <= "\u9fff" for ch in text)
+            if len(text.strip()) < 30 and not has_cjk_zh and not cls.MODAL_PATTERN.search(text) and not cls.THRESHOLD_PATTERN.search(text):
                 return False, ExtractionStrategyType.LLM_SEMANTIC, "Early triage: short non-policy fragment."
 
         # 1. Structured Database & BSON Records -> Deterministic Schema Extraction

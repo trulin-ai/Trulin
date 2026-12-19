@@ -40,10 +40,16 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
     """
     async with AsyncSessionLocal() as session:
         uid = uuid.uuid4().hex[:6]
-        org = Organization(name=f"E2E API Conflict Org {uid}", slug=f"e2e-api-org-{uid}")
+        org = Organization(
+            name=f"E2E API Conflict Org {uid}",
+            slug=f"e2e-api-org-{uid}",
+            governance_config={"workspaces": [{"id": "default", "name": "Default"}]},
+        )
         session.add(org)
         await session.flush()
 
+        rev_sid = f"sess-rev-{uid}"
+        op_sid = f"sess-op-{uid}"
         # Reviewer User (Authorized for conflicts:resolve)
         reviewer = User(
             email=f"reviewer-{uid}@enterprise.com",
@@ -51,6 +57,7 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
             role=UserRole.REVIEWER,
             organization_id=org.id,
             status=RecordStatus.ACTIVE,
+            active_session_id=rev_sid,
         )
         # Operator User (Unauthorized for conflicts:resolve)
         operator = User(
@@ -59,13 +66,20 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
             role=UserRole.DEVELOPER,
             organization_id=org.id,
             status=RecordStatus.ACTIVE,
+            active_session_id=op_sid,
         )
         session.add_all([reviewer, operator])
+        await session.flush()
+
+        from app.db.models.folder import Folder
+        ws_folder = Folder(organization_id=org.id, workspace_id="default", name=f"ConflictWS {uid}", depth=0)
+        session.add(ws_folder)
         await session.flush()
 
         ds_repo = DataSourceRepository(session)
         ds = await ds_repo.get_or_create(
             organization_id=org.id,
+            workspace_id="default",
             name="HR Governance Portal",
             source_type="file_upload",
             external_id=f"hr-{uid}",
@@ -74,6 +88,7 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
 
         doc = Document(
             organization_id=org.id,
+            folder_id=ws_folder.id,
             source_id=ds.id,
             title="Employee Handbook 2026",
             document_type="policy",
@@ -154,8 +169,17 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
         session.add_all([conflict1, conflict2])
         await session.commit()
 
+        from app.core.security import create_access_token
+        rev_headers = {
+            "Authorization": f"Bearer {create_access_token(str(reviewer.id), claims={'session_id': rev_sid})}",
+            "X-Workspace-Id": "default",
+        }
+        op_headers = {
+            "Authorization": f"Bearer {create_access_token(str(operator.id), claims={'session_id': op_sid})}",
+            "X-Workspace-Id": "default",
+        }
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url=BASE_URL) as client:
+        async with httpx.AsyncClient(transport=transport, base_url=BASE_URL, headers=rev_headers) as client:
             # ------------------------------------------------------------------
             # 1. GET /v1/conflicts/pending & Safety Check: Read-Time Immutability
             # ------------------------------------------------------------------
@@ -229,6 +253,7 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
             # Unauthorized operator attempt -> 403 Forbidden
             resp_unauth = await client.post(
                 f"/v1/conflicts/issues/{target_issue_id}/resolve?user_role=developer",
+                headers=op_headers,
                 json={
                     "reviewer_id": str(operator.id),
                     "decision": "approve",
@@ -237,7 +262,7 @@ async def test_conflict_endpoints_full_lifecycle_and_audit():
                 },
             )
             assert resp_unauth.status_code == 403
-            assert "Separation of Duties" in resp_unauth.json()["detail"]
+            assert any(k in resp_unauth.json()["detail"] for k in ("Separation of Duties", "Insufficient governance permissions"))
 
             # Authorized reviewer attempt -> 200 OK
             resp_auth = await client.post(

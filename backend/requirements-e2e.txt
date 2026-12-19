@@ -1,0 +1,5 @@
+# Optional browser-test dependencies. Keep outside the production/runtime requirements.
+-r requirements.txt
+selenium==4.55.0
+browserstack-local==1.2.16
+pytest-xdist==3.9.0

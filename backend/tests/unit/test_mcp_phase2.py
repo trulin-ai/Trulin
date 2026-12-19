@@ -36,6 +36,7 @@ async def test_every_advertised_resource_and_prompt_resolves():
     principal = McpPrincipal(
         token_id="tok-reg",
         agent_id="reg-bot",
+        workspace_id=str(uuid.uuid4()),
         role="admin",
         effective_role="admin",
         organization_id=DEMO_ORG_ID,
@@ -81,19 +82,32 @@ async def test_telemetry_persists_in_postgres_and_org_admin_cannot_delete():
         # Wipe in-memory ring buffer to prove GET reads from Postgres
         mcp_telemetry_service.clear(DEMO_ORG_ID)
 
+        from unittest.mock import AsyncMock, patch
+        admin_principal = McpPrincipal(
+            token_id="tok-p2-admin",
+            agent_id="p2-admin",
+            workspace_id=str(uuid.uuid4()),
+            role="admin",
+            effective_role="admin",
+            organization_id=DEMO_ORG_ID,
+            allowed_tools=["*"],
+            scopes=["mcp:tools"],
+            is_platform_operator=False,
+        )
         transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            res = await client.get(f"/v1/mcp/telemetry?filter={tool_tag}", headers=ADMIN_MCP_HEADERS)
-            assert res.status_code == 200
-            events = res.json()["events"]
-            assert len(events) == 1
-            assert events[0]["tool_name"] == tool_tag
-            assert "secret" not in str(events[0]["arguments"])
-            assert "args_hash" in events[0]["arguments"]
+        with patch("app.api.v1.mcp.require_mcp_or_ui_auth", AsyncMock(return_value=admin_principal)):
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.get(f"/v1/mcp/telemetry?filter={tool_tag}", headers=ADMIN_MCP_HEADERS)
+                assert res.status_code == 200
+                events = res.json()["events"]
+                assert len(events) == 1
+                assert events[0]["tool_name"] == tool_tag
+                assert "secret" not in str(events[0]["arguments"])
+                assert "args_hash" in events[0]["arguments"]
 
-            # Org admin (non-platform-operator) cannot delete telemetry
-            res_del = await client.delete("/v1/mcp/telemetry", headers=ADMIN_MCP_HEADERS)
-            assert res_del.status_code == 403
+                # Org admin (non-platform-operator) cannot delete telemetry
+                res_del = await client.delete("/v1/mcp/telemetry", headers=ADMIN_MCP_HEADERS)
+                assert res_del.status_code == 403
     finally:
         async with AsyncSessionLocal() as db:
             await db.execute(delete(McpTelemetryEventRow).where(McpTelemetryEventRow.tool_name == tool_tag))

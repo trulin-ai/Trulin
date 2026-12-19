@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from app.api.resource_access import folder_scope
 from app.api.v1 import documents as docs_api
 from app.core.security import create_access_token
 from app.db.database import get_db
@@ -94,6 +95,9 @@ class _FakeAsyncSession:
     async def commit(self):
         return None
 
+    async def flush(self):
+        return None
+
     async def rollback(self):
         return None
 
@@ -106,6 +110,9 @@ class _FakeAsyncSession:
         if model is Document:
             return self.store.docs.get(key)
         return None
+
+    async def scalar(self, stmt, params=None):
+        return True
 
     async def execute(self, stmt):
         sql = str(stmt)
@@ -148,7 +155,7 @@ async def test_upload_and_batch_return_202_and_enforce_idempotency(tmp_path):
     async def _override_db():
         yield _FakeAsyncSession(store)
 
-    async def _fake_enqueue(db, **kwargs):
+    async def _fake_enqueue(scope, db, **kwargs):
         import hashlib
         content_hash = hashlib.sha256(kwargs["raw_bytes"]).hexdigest()
         for existing in store.jobs.values():
@@ -196,10 +203,17 @@ async def test_upload_and_batch_return_202_and_enforce_idempotency(tmp_path):
         return job, doc, SimpleNamespace(id=ver_id, version_number=1), FOLDER_ID, False
 
     app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[folder_scope] = lambda: (ORG_A, "shared")
+    admin_user = SimpleNamespace(id=uuid.uuid4(), organization_id=ORG_A, role="admin")
     try:
-        with patch.object(docs_api, "_enqueue_ingestion_job", side_effect=_fake_enqueue):
+        with (
+            patch.object(docs_api, "_enqueue_ingestion_job", side_effect=_fake_enqueue),
+            patch.object(docs_api, "get_current_user", AsyncMock(return_value=admin_user)),
+            patch.object(docs_api, "_persist_uploaded_file_bytes", lambda *args, **kwargs: None),
+        ):
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            headers = {"Authorization": "Bearer test-admin-token"}
+            async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=headers) as client:
                 # 1. Single upload returns 202
                 r1 = await client.post(
                     "/v1/documents/upload",
@@ -279,23 +293,29 @@ async def test_authorization_denies_viewer_upload_and_cross_org_status():
         yield _FakeAsyncSession(store)
 
     app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[folder_scope] = lambda: (ORG_A, "shared")
+    viewer_user = SimpleNamespace(id=uuid.uuid4(), organization_id=ORG_A, role="viewer")
+    admin_user = SimpleNamespace(id=uuid.uuid4(), organization_id=ORG_A, role="admin")
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             # Viewer role denied on upload
-            r_viewer = await client.post(
-                "/v1/documents/upload",
-                headers={"x-user-role": "viewer"},
-                data={"organization_id": str(ORG_A)},
-                files={"file": ("p.txt", b"hello", "text/plain")},
-            )
+            with patch.object(docs_api, "get_current_user", AsyncMock(return_value=viewer_user)):
+                r_viewer = await client.post(
+                    "/v1/documents/upload",
+                    headers={"Authorization": "Bearer test-viewer-token"},
+                    data={"organization_id": str(ORG_A)},
+                    files={"file": ("p.txt", b"hello", "text/plain")},
+                )
             assert r_viewer.status_code == 403
 
             # Cross-org query param denied on status
-            r_cross = await client.get(
-                f"/v1/documents/{doc_id}/ingestion-status",
-                params={"organization_id": str(ORG_B)},
-            )
+            with patch.object(docs_api, "get_current_user", AsyncMock(return_value=admin_user)):
+                r_cross = await client.get(
+                    f"/v1/documents/{doc_id}/ingestion-status",
+                    headers={"Authorization": "Bearer test-admin-token"},
+                    params={"organization_id": str(ORG_B)},
+                )
             assert r_cross.status_code == 403
 
             # Invalid bearer token denied
@@ -365,7 +385,12 @@ async def test_checkpoint_resume_and_failed_chunk_isolation():
 
 
 @pytest.mark.asyncio
-async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path):
+async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path, monkeypatch):
+    # Isolate the retry state machine. Real authority and lock checks live in
+    # test_connector_worker_isolation against disposable PostgreSQL.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr("app.workers.ingestion_worker._own_job", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.workers.ingestion_worker._authorized", AsyncMock(return_value=True))
     store = _InMemoryStore()
     worker = IngestionWorker(session_factory=_FakeSessionFactory(store))
 
@@ -453,6 +478,7 @@ async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path):
         await worker.process_job(job_f.id)
         assert store.jobs[job_f.id].status == IngestionJobStatus.QUEUED.value
         assert store.jobs[job_f.id].retry_count == 1
+        store.jobs[job_f.id].status = IngestionJobStatus.PARSING.value
         await worker.process_job(job_f.id)
         assert store.jobs[job_f.id].status == IngestionJobStatus.FAILED.value
         assert store.jobs[job_f.id].retry_count == 2

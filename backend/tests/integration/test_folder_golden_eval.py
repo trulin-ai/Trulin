@@ -23,7 +23,7 @@ import pytest
 from sqlalchemy import delete
 
 from app.db.database import AsyncSessionLocal
-from app.db.enums import ClaimStatus, ConflictStatus
+from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus, UserRole
 from app.db.models.claim import Claim
 from app.db.models.claim_conflict import ClaimConflict
 from app.db.models.claim_evidence import ClaimEvidence
@@ -31,7 +31,9 @@ from app.db.models.claim_trust_score import ClaimTrustScore
 from app.db.models.data_source import DataSource
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
+from app.db.models.folder import Folder
 from app.db.models.organization import Organization
+from app.db.models.user import User
 from app.llm.mock_provider import MockLLMProvider
 from app.services.chat_service import ChatService
 from tests.eval.folder_golden_eval import evaluate_folder_golden_set
@@ -286,16 +288,38 @@ async def test_google_cloud_folder_golden_evaluation():
 
     async with AsyncSessionLocal() as session:
         try:
+            ws_key = f"ws_gcp_{uid}"
             org = Organization(
                 name=f"Golden Eval Org {uid}",
                 slug=f"golden-eval-{uid}",
+                governance_config={"workspaces": [{"id": ws_key, "name": "GCP Golden"}]},
             )
             session.add(org)
             await session.flush()
             org_id = org.id
 
+            folder = Folder(
+                organization_id=org.id,
+                workspace_id=ws_key,
+                name="GCP Golden Folder",
+                depth=0,
+            )
+            session.add(folder)
+            eval_user = User(
+                organization_id=org.id,
+                email=f"gcp-eval-{uid}@trulin.test",
+                name="GoldenEval",
+                role=UserRole.ADMIN,
+                status=RecordStatus.ACTIVE,
+                is_verified=True,
+                active_session_id=f"sess-gcp-{uid}",
+            )
+            session.add(eval_user)
+            await session.flush()
+
             ds = DataSource(
                 organization_id=org.id,
+                workspace_id=ws_key,
                 name="Google Cloud Corpus",
                 source_type="file_upload",
                 external_id=f"gcp-golden-{uid}",
@@ -310,6 +334,7 @@ async def test_google_cloud_folder_golden_evaluation():
                     continue
                 doc = Document(
                     organization_id=org.id,
+                    folder_id=folder.id,
                     source_id=ds.id,
                     title=doc_title,
                     document_type="policy",
@@ -378,6 +403,8 @@ async def test_google_cloud_folder_golden_evaluation():
                 organization_id=org.id,
                 golden_path=GOLDEN_PATH,
                 llm_provider=provider,
+                workspace_id=ws_key,
+                user_id=eval_user.id,
             )
 
             print("\n=== Google Cloud Golden Evaluation Report ===")
@@ -437,13 +464,38 @@ async def test_maps_governing_law_does_not_treat_liability_caps_as_dispute():
 
     async with AsyncSessionLocal() as session:
         try:
-            org = Organization(name=f"Maps GovLaw Org {uid}", slug=f"maps-govlaw-{uid}")
+            ws_key = f"ws_maps_{uid}"
+            org = Organization(
+                name=f"Maps GovLaw Org {uid}",
+                slug=f"maps-govlaw-{uid}",
+                governance_config={"workspaces": [{"id": ws_key, "name": "Maps WS"}]},
+            )
             session.add(org)
             await session.flush()
             org_id = org.id
 
+            folder = Folder(
+                organization_id=org.id,
+                workspace_id=ws_key,
+                name="Maps Folder",
+                depth=0,
+            )
+            session.add(folder)
+            maps_user = User(
+                organization_id=org.id,
+                email=f"maps-eval-{uid}@trulin.test",
+                name="MapsTest",
+                role=UserRole.ADMIN,
+                status=RecordStatus.ACTIVE,
+                is_verified=True,
+                active_session_id=f"sess-maps-{uid}",
+            )
+            session.add(maps_user)
+            await session.flush()
+
             ds = DataSource(
                 organization_id=org.id,
+                workspace_id=ws_key,
                 name="Maps Regression Corpus",
                 source_type="file_upload",
                 external_id=f"maps-reg-{uid}",
@@ -455,6 +507,7 @@ async def test_maps_governing_law_does_not_treat_liability_caps_as_dispute():
             async def _add_doc_and_claim(doc_title: str, section: str, subject: str, predicate: str, text: str) -> Claim:
                 doc = Document(
                     organization_id=org.id,
+                    folder_id=folder.id,
                     source_id=ds.id,
                     title=doc_title,
                     document_type="policy",
@@ -541,17 +594,20 @@ async def test_maps_governing_law_does_not_treat_liability_caps_as_dispute():
                 chat.llm = provider
                 sess1 = await chat.create_session(
                     organization_id=org.id,
-                    user_id=None,
+                    user_id=maps_user.id,
                     user_name="MapsTest",
                     user_role="admin",
                     title="Maps GovLaw Abstain",
+                    workspace_id=ws_key,
                 )
                 r1 = await chat.process_user_message(
                     session_id=uuid.UUID(sess1["id"]),
                     organization_id=org.id,
                     content=query,
+                    user_id=maps_user.id,
                     user_name="MapsTest",
                     user_role="admin",
+                    workspace_id=ws_key,
                 )
                 am1 = r1["assistant_message"]
                 meta1 = am1["metadata_json"]
@@ -584,8 +640,10 @@ async def test_maps_governing_law_does_not_treat_liability_caps_as_dispute():
                     session_id=uuid.UUID(sess2["id"]),
                     organization_id=org.id,
                     content=query,
+                    user_id=maps_user.id,
                     user_name="MapsTest",
                     user_role="admin",
+                    workspace_id=ws_key,
                 )
                 am2 = r2["assistant_message"]
                 meta2 = am2["metadata_json"]

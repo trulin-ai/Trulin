@@ -137,13 +137,14 @@ class MCPProxyService:
             self._tools[t.id] = t
 
     def list_proxy_tools(self, organization_id: str) -> List[ThirdPartyToolDefinition]:
+        org_str = str(organization_id)
         return [
             t for t in self._tools.values()
-            if t.organization_id == organization_id
+            if str(t.organization_id) == org_str
         ]
 
     def register_tool(self, tool: ThirdPartyToolDefinition, organization_id: str) -> ThirdPartyToolDefinition:
-        scoped = tool.model_copy(update={"organization_id": organization_id})
+        scoped = tool.model_copy(update={"organization_id": str(organization_id)})
         self._tools[scoped.id] = scoped
         return scoped
 
@@ -156,14 +157,15 @@ class MCPProxyService:
         workspace_id: Optional[str] = None,
         simulated: bool = False,
     ) -> ProxyToolExecuteResponse:
+        org_str = str(organization_id)
         tool_def = self._tools.get(req.tool_id)
         if not tool_def:
             for t in self._tools.values():
-                if t.name == req.tool_id and t.organization_id == organization_id:
+                if t.name == req.tool_id and str(t.organization_id) == org_str:
                     tool_def = t
                     break
 
-        if not tool_def or tool_def.organization_id != organization_id:
+        if not tool_def or str(tool_def.organization_id) != org_str:
             raise ValueError(f"Third-party tool '{req.tool_id}' not found in organization proxy registry")
 
         proposal = ToolCallProposal(
@@ -178,10 +180,33 @@ class MCPProxyService:
 
         guardrail_res: ToolInterceptionResult = await intercept_tool_call(proposal, simulated=simulated)
 
+        # IA-03: Never fabricate real external provider results for non-simulated execution.
+        # Real third-party execution is unavailable in this environment and must fail closed,
+        # while preserving the genuine guardrail policy verdict for audit/display.
+        if not simulated:
+            return ProxyToolExecuteResponse(
+                success=False,
+                tool_id=tool_def.id,
+                tool_name=tool_def.name,
+                provider=tool_def.provider,
+                guardrail_verdict=guardrail_res.verdict,
+                permit_token=None,
+                simulated=False,
+                reasons=list(guardrail_res.reasons or []) + [
+                    "Real external execution is unavailable in this environment (fail-closed). "
+                    "Use explicit simulation mode (simulated=True) for sandbox preview."
+                ],
+                risk_score=guardrail_res.risk_score,
+                liability_prevented_usd=guardrail_res.liability_prevented_usd,
+                simulated_output=None,
+                execution_ms=guardrail_res.execution_ms,
+            )
+
         simulated_output = None
         if guardrail_res.verdict == "PERMIT":
             if tool_def.provider == "PostgreSQL":
                 simulated_output = {
+                    "simulated": True,
                     "rows_returned": 3,
                     "columns": ["user_id", "email", "status"],
                     "data": [
@@ -193,29 +218,34 @@ class MCPProxyService:
                 }
             elif tool_def.provider == "Stripe":
                 simulated_output = {
+                    "simulated": True,
                     "id": "re_3MtwL24JyNd9_sub",
                     "object": "refund",
                     "amount": req.arguments.get("amount_cents", 450000),
                     "currency": "usd",
-                    "status": "succeeded",
-                    "receipt_number": "REC-991204"
+                    "status": "simulated_preview",
+                    "receipt_number": "REC-SIM-991204"
                 }
             elif tool_def.provider == "GitHub":
                 simulated_output = {
+                    "simulated": True,
                     "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
-                    "merged": True,
-                    "message": "Pull Request successfully merged and verified."
+                    "merged": False,
+                    "status": "simulated_preview",
+                    "message": "SIMULATION ONLY: Pull request merge was not executed externally."
                 }
             elif tool_def.provider == "Slack":
                 simulated_output = {
+                    "simulated": True,
                     "ok": True,
                     "channel": req.arguments.get("channel", "#general"),
                     "ts": "1728284912.001900",
-                    "message": {"text": req.arguments.get("text", "Announcement broadcasted")}
+                    "message": {"text": req.arguments.get("text", "Announcement preview")}
                 }
             else:
                 simulated_output = {
-                    "status": "executed",
+                    "simulated": True,
+                    "status": "simulated_preview",
                     "provider": tool_def.provider,
                     "timestamp": datetime.now(timezone.utc).isoformat()
                 }
@@ -227,7 +257,7 @@ class MCPProxyService:
             provider=tool_def.provider,
             guardrail_verdict=guardrail_res.verdict,
             permit_token=guardrail_res.permit_token,
-            simulated=guardrail_res.simulated,
+            simulated=True,
             reasons=guardrail_res.reasons,
             risk_score=guardrail_res.risk_score,
             liability_prevented_usd=guardrail_res.liability_prevented_usd,

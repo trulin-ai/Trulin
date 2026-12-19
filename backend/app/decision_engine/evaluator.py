@@ -131,13 +131,8 @@ class DecisionEvaluator:
                 now_utc=now_utc,
             )
 
-        # 2. Candidate Context Check & Auto-Retrieval from Database
-        if not req.context and db_session:
-            org_id = req.organization_id or uuid.UUID("11111111-1111-1111-1111-111111111111")
-            auto_claims = await self._retrieve_candidate_claims(req.decision, org_id, db_session)
-            if auto_claims:
-                req.context = auto_claims
-
+        # HTTP callers select evidence within their own scope. Never retry an
+        # empty authorized retrieval against the entire organization.
         if not req.context:
             return await self._finalize_response(
                 req=req,
@@ -410,12 +405,15 @@ class DecisionEvaluator:
         decision_query: str,
         organization_id: uuid.UUID,
         session: AsyncSession,
+        visible_ids,
+        requested=None,
     ) -> list[DecisionContextItem]:
         """Automatically retrieve relevant atomic claims from PostgreSQL for grounding."""
         try:
             stmt = (
                 select(Claim)
-                .where(Claim.organization_id == organization_id)
+                .where(Claim.organization_id == organization_id, Claim.id.in_(visible_ids))
+                .where(Claim.id.in_(requested) if requested is not None else True)
                 .options(
                     selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
                     selectinload(Claim.document_version).selectinload(DocumentVersion.document),
@@ -469,6 +467,8 @@ class DecisionEvaluator:
                         overlap,
                         DecisionContextItem(
                             claim=c.claim_text,
+                            claim_id=str(c.id),
+                            claim_version=str(c.document_version_id) if c.document_version_id else None,
                             source=doc_name,
                             updated_at=updated_at_str,
                             authority_level=authority,

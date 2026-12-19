@@ -275,20 +275,24 @@ class TestBenchmarkMatcherInvariants:
             assert doc_code in documents, f"Missing document {doc_code} in manifest"
             meta = documents[doc_code]
 
-            # 1. Source PDF exists & matches hash
-            src_path = Path(meta["source_file_path"])
+            # 1. Source PDF exists & matches hash (portable across Windows/POSIX manifests)
+            raw_src = str(meta["source_file_path"])
+            src_name = raw_src.replace("\\", "/").rsplit("/", 1)[-1]
+            src_path = Path(raw_src)
             if not src_path.exists():
-                src_path = repo_root / "docs" / src_path.name
+                src_path = repo_root / "docs" / src_name
             assert src_path.exists(), f"Source file does not exist: {src_path}"
             src_bytes = src_path.read_bytes()
             assert len(src_bytes) == meta["source_size_bytes"]
             computed_src_sha = hashlib.sha256(src_bytes).hexdigest()
             assert computed_src_sha == meta["source_sha256"], f"SHA256 mismatch for source {src_path}"
 
-            # 2. Gold label exists & matches hash
-            gold_path = Path(meta["gold_label_path"])
+            # 2. Gold label exists & matches hash (portable across Windows/POSIX manifests)
+            raw_gold = str(meta["gold_label_path"])
+            gold_name = raw_gold.replace("\\", "/").rsplit("/", 1)[-1]
+            gold_path = Path(raw_gold)
             if not gold_path.exists():
-                gold_path = repo_root / "research" / "gold_labels" / gold_path.name
+                gold_path = repo_root / "research" / "gold_labels" / gold_name
             assert gold_path.exists(), f"Gold file does not exist: {gold_path}"
             gold_bytes = gold_path.read_bytes()
             computed_gold_sha = hashlib.sha256(gold_bytes).hexdigest()

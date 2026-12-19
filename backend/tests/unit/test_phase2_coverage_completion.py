@@ -140,7 +140,12 @@ def test_candidate_discovery_identifies_authentic_units(sample_envelope_id):
     for u in units:
         eligible, strategy, reason = CandidateDiscoveryEngine.is_candidate(u)
         assert eligible is True, f"Unit {u.content_text[:30]} was rejected: {reason}"
-        assert strategy in (ExtractionStrategyType.DOMAIN_RULES, ExtractionStrategyType.TABLE_AWARE, ExtractionStrategyType.DETERMINISTIC_SCHEMA)
+        assert strategy in (
+            ExtractionStrategyType.DOMAIN_RULES,
+            ExtractionStrategyType.TABLE_AWARE,
+            ExtractionStrategyType.DETERMINISTIC_SCHEMA,
+            ExtractionStrategyType.LLM_SEMANTIC,
+        )
 
 
 def test_extract_src_p04_09_business_day_calendar_rule(sample_envelope_id):

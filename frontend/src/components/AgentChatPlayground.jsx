@@ -1,3 +1,6 @@
+import { isExpectedAbort } from '../utils/apiClient.js';
+import { resolveVerificationDisplay } from '../utils/verificationDisplay.js';
+import { resolveConflictPathways } from '../utils/conflictPathways.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   MessageSquare, Plus, MoreHorizontal, Search, Trash2, 
@@ -681,7 +684,7 @@ function WhyThisAnswerModal({ data, onClose, activeWorkspace }) {
   const conditions = structured?.conditions || [];
   const exceptions = structured?.exceptions || [];
   const auditId = meta?.audit_id || 'AUD-GOV-POLICY';
-  const groundingScore = structured?.grounding_score ?? meta?.verification?.grounding_score ?? 1.0;
+  const groundingScore = structured?.grounding_score ?? meta?.verification?.grounding_score ?? null;
 
   const explorerUrl = buildExplorerUrl(citation || claim, activeWorkspace);
 
@@ -874,7 +877,7 @@ function WhyThisAnswerModal({ data, onClose, activeWorkspace }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', color: '#334155' }}>
                 <CheckCircle2 size={14} color="#16A34A" />
-                <span><strong>Grounding Status:</strong> Grounded in Verified Claims ({(groundingScore * 100).toFixed(0)}% Entailment)</span>
+                <span><strong>Grounding Status:</strong> {typeof groundingScore === 'number' ? `Grounded in Verified Claims (${(groundingScore * 100).toFixed(0)}% Entailment)` : 'Verification Unavailable (Historical)'}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', color: '#334155' }}>
                 <CheckCircle2 size={14} color={meta?.has_conflicts || structured?.conflict_analysis?.is_conflicted ? "#D97706" : "#16A34A"} />
@@ -1904,6 +1907,7 @@ export default function AgentChatPlayground({
         }
       }
     } catch (err) {
+      if (isExpectedAbort(err)) return;
       console.error("Failed to load chat sessions", err);
     } finally {
       setIsLoadingSessions(false);
@@ -1941,6 +1945,7 @@ export default function AgentChatPlayground({
         }
       }
     } catch (err) {
+      if (isExpectedAbort(err)) return;
       console.error("Failed to load session details", err);
     }
   };
@@ -3037,30 +3042,7 @@ export default function AgentChatPlayground({
                             return conflictAnalysis?.conflict_summary || extractCleanBottomLine(msg, structured) || "These policy sources specify different outcomes. Human adjudication is required to reconcile the operative rule.";
                           })();
 
-                          const pathways = conflictAnalysis?.pathways && conflictAnalysis.pathways.length > 0
-                            ? conflictAnalysis.pathways
-                            : (meta.conflicts && meta.conflicts.length > 0
-                                ? meta.conflicts.flatMap((c) => [
-                                    {
-                                      path_label: `Path A: ${c.claim_1_source || 'Agreement A'}`,
-                                      source_title: c.claim_1_source || 'Source A',
-                                      section: c.claim_1_section || null,
-                                      rule_summary: c.claim_1_text || 'Rule A',
-                                      verbatim_quote: c.claim_1_evidence || '',
-                                      document_id: c.claim_1_document_id || null,
-                                      claim_id: c.claim_1_id || null
-                                    },
-                                    {
-                                      path_label: `Path B: ${c.claim_2_source || 'Agreement B'}`,
-                                      source_title: c.claim_2_source || 'Source B',
-                                      section: c.claim_2_section || null,
-                                      rule_summary: c.claim_2_text || 'Rule B',
-                                      verbatim_quote: c.claim_2_evidence || '',
-                                      document_id: c.claim_2_document_id || null,
-                                      claim_id: c.claim_2_id || null
-                                    }
-                                  ])
-                                : []);
+                          const pathways = resolveConflictPathways(conflictAnalysis, meta.conflicts);
 
                           return (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -3515,7 +3497,8 @@ export default function AgentChatPlayground({
                           : (claims.length > 0 ? claims[0] : null);
                         const secondaryCitations = citations.length > 1 ? citations.slice(1) : [];
                         const sectionContext = structured?.section_context || [];
-                        const groundingScore = structured?.grounding_score ?? meta.verification?.grounding_score ?? 1.0;
+                        const verificationDisplay = resolveVerificationDisplay({ structured, meta });
+                        const groundingScore = verificationDisplay.groundingScore;
                         const scopeSummary = structured?.scope_summary || meta?.scope_summary;
                         const responsePlan = structured?.response_plan || meta?.response_plan;
                         const explanationBlocks = structured?.explanation_blocks || [];
@@ -3545,33 +3528,7 @@ export default function AgentChatPlayground({
                         const relMeta = structured?.relevance || meta?.relevance || {};
                         const isAbstainedState = contractStatus === 'ABSTAINED' || verStatus === 'NO_VERIFIED_RULE' || relMeta?.topical_match === false;
 
-                        let badgeText = '✓ SUPPORTED BY VERIFIED RULES';
-                        let badgeBg = 'rgba(16, 185, 129, 0.08)';
-                        let badgeColor = '#047857';
-                        let badgeBorder = 'rgba(16, 185, 129, 0.25)';
-
-                        if (isAbstainedState) {
-                          if (relMeta?.abstention_reason === 'approval_authority_not_established') {
-                            badgeText = 'PARTIAL ANSWER — MISSING APPROVAL AUTHORITY';
-                          } else if (relMeta?.topical_match === false || relMeta?.abstention_reason === 'no_relevant_authorized_policy') {
-                            badgeText = 'NO APPLICABLE POLICY FOUND';
-                          } else {
-                            badgeText = 'UNABLE TO VERIFY — NO POLICY DETERMINATION';
-                          }
-                          badgeBg = 'rgba(245, 158, 11, 0.10)';
-                          badgeColor = '#B45309';
-                          badgeBorder = 'rgba(245, 158, 11, 0.30)';
-                        } else if (contractStatus === 'DISPUTED' || verStatus === 'DISPUTED') {
-                          badgeText = 'CONFLICTING POLICY PATHWAYS';
-                          badgeBg = 'rgba(234, 88, 12, 0.10)';
-                          badgeColor = '#C2410C';
-                          badgeBorder = 'rgba(234, 88, 12, 0.30)';
-                        } else if (contractStatus === 'PARTIAL' || verStatus === 'PARTIALLY_GROUNDED' || relMeta?.retrieval_degraded) {
-                          badgeText = 'LIMITED RETRIEVAL — VERIFY BEFORE RELYING';
-                          badgeBg = 'rgba(245, 158, 11, 0.10)';
-                          badgeColor = '#B45309';
-                          badgeBorder = 'rgba(245, 158, 11, 0.30)';
-                        }
+                        const { badgeText, badgeBg, badgeColor, badgeBorder } = verificationDisplay;
 
                         return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -3941,7 +3898,7 @@ export default function AgentChatPlayground({
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                   <span style={{ color: '#64748B' }}>Grounding Score:</span>
                                   <span style={{ fontWeight: 600, color: '#1E293B', fontFamily: 'monospace' }}>
-                                    {(groundingScore * 100).toFixed(0)}%
+                                    {typeof groundingScore === 'number' ? `${(groundingScore * 100).toFixed(0)}%` : 'N/A'}
                                   </span>
                                 </div>
                                 {meta.audit_id && (

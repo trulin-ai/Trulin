@@ -327,13 +327,13 @@ async def test_live_structured_wording_refinement_success(sample_citations):
         requested_depth="standard",
     )
 
-    # Valid structured JSON completion preserving facts, modality, negation, and citations
+    # Valid structured JSON completion preserving positive fixture facts, modality, numbers, and citations
     valid_json = (
         '{\n'
         '  "statements": [\n'
         '    {\n'
         '      "id": "stmt-1",\n'
-        '      "text": "No license transfer is valid unless the licensee provides 30 days prior written notice and written consent [Source 1]."\n'
+        '      "text": "Under the governing agreement, license transfer requires 30 days prior written notice and written consent [Source 1]."\n'
         '    }\n'
         '  ]\n'
         '}'
@@ -351,7 +351,7 @@ async def test_live_structured_wording_refinement_success(sample_citations):
 
     assert refined_contract.wording_metadata is not None
     assert refined_contract.wording_metadata.get("applied") is True
-    assert "No license transfer is valid unless the licensee" in refined_contract.bottom_line_answer
+    assert "30 days prior written notice and written consent" in refined_contract.bottom_line_answer
     assert "[Source 1]" in refined_md
 
 
@@ -361,9 +361,10 @@ async def test_live_structured_wording_refinement_success(sample_citations):
 
 def test_synthesizer_produces_synchronized_dual_envelope(sample_citations):
     contract = PolicyAnswerSynthesizer.synthesize_structured(
-        query="What notice is required before terminating for material breach?",
+        query="What must a customer do before transferring a license?",
         citations=sample_citations,
         workspace="procurement",
+        requested_depth="standard",
     )
     assert contract.schema_version == "2"
     assert contract.scope_summary is not None
@@ -383,12 +384,13 @@ def test_feature_flag_rollback_adaptive_composition(sample_citations, monkeypatc
     monkeypatch.setattr(settings, "enable_adaptive_composition", False)
 
     contract = PolicyAnswerSynthesizer.synthesize_structured(
-        query="What notice is required before terminating for material breach?",
+        query="What must a customer do before transferring a license?",
         citations=sample_citations,
         workspace="procurement",
     )
     assert contract.explanation_blocks == []
-    assert contract.bottom_line_answer.startswith("Either party may terminate")
+    assert "License transfer requires 30 days prior written notice and written consent." in contract.bottom_line_answer
+    assert "[Source 1]" in contract.bottom_line_answer
     # Verify markdown still renders cleanly without explanation blocks
     md = PolicyAnswerSynthesizer.render_markdown(contract)
     assert "### 🛡️ Bottom-Line Answer" in md

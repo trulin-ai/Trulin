@@ -1,0 +1,27 @@
+# Test runner image. Build context must be ./backend so backend/.dockerignore
+# excludes environment files and local development artifacts. Tests are mounted
+# read-only at runtime because backend/.dockerignore excludes tests/.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libpq-dev libgl1 libglib2.0-0 libxcb1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt ./requirements.txt
+COPY constraints-test.txt ./constraints-test.txt
+RUN python -m pip install --no-cache-dir -r requirements.txt -c constraints-test.txt
+
+COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini ./alembic.ini
+COPY pytest.ini ./pytest.ini
+COPY mcp_stdio.py ./mcp_stdio.py
+
+CMD ["python", "-m", "pytest", "tests/unit", "-q"]

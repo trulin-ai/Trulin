@@ -61,6 +61,7 @@ class QualityMonitorService:
         *,
         feedback_type: str,
         organization_id: str,
+        workspace_id: Optional[str] = None,
         message_id: Optional[str] = None,
         notes: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -71,6 +72,7 @@ class QualityMonitorService:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "feedback_type": ft,
             "organization_id": organization_id,
+            "workspace_id": workspace_id,
             "message_id": message_id,
             "notes": notes,
         }
@@ -128,16 +130,19 @@ class QualityMonitorService:
         cls,
         *,
         organization_id: Optional[str] = None,
+        workspace_id: Optional[str] = None,
         claim_review_backlog: int = 0,
     ) -> Dict[str, Any]:
         with cls._lock:
             events = [
                 e for e in cls._events
-                if not organization_id or e.organization_id == organization_id
+                if (not organization_id or e.organization_id == organization_id)
+                and (workspace_id is None or e.workspace_id == workspace_id)
             ]
             fb_items = [
                 fb for fb in cls._feedback
-                if not organization_id or fb.get("organization_id") == organization_id
+                if (not organization_id or fb.get("organization_id") == organization_id)
+                and (workspace_id is None or fb.get("workspace_id") == workspace_id)
             ]
         feedback_counts = {k: 0 for k in sorted(VALID_FEEDBACK_TYPES)}
         for fb in fb_items:

@@ -13,7 +13,7 @@ import uuid
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from app.db.enums import ClaimStatus
+from app.db.enums import ClaimStatus, RecordStatus
 from app.db.models.claim import Claim
 from app.db.models.claim_evidence import ClaimEvidence
 from app.db.models.claim_trust_score import ClaimTrustScore
@@ -30,7 +30,7 @@ async def test_retrieval_rrf_scoring_and_section_context():
     org_id = uuid.uuid4()
     ver_id = uuid.uuid4()
     doc_id = uuid.uuid4()
-    doc = Document(id=doc_id, organization_id=org_id, title="Service Level Agreement")
+    doc = Document(id=doc_id, status=RecordStatus.ACTIVE, organization_id=org_id, title="Service Level Agreement")
     ver = DocumentVersion(id=ver_id, document_id=doc_id, version_number=1, is_current=True)
 
     c1 = Claim(

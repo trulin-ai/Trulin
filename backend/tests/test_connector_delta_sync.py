@@ -22,21 +22,24 @@ async def get_test_session():
 
 @pytest.mark.anyio
 async def test_connector_initial_sync_and_deduplication():
-    await init_db_schema()
+    from tests.unit._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
     engine, session = await get_test_session()
     try:
+        sid = f"sess-{uuid.uuid4().hex[:12]}"
         test_user = User(
             id=uuid.uuid4(),
             organization_id=uuid.UUID(DEMO_ORG_ID),
             email=f"delta_sync_{uuid.uuid4().hex[:6]}@example.com",
             name="Delta Sync Admin",
             role=UserRole.ADMIN,
+            active_session_id=sid,
         )
         session.add(test_user)
         await session.commit()
 
-        token = create_access_token(subject=str(test_user.id))
-        auth_headers = {"Authorization": f"Bearer {token}"}
+        token = create_access_token(subject=str(test_user.id), claims={"session_id": sid})
+        auth_headers = {"Authorization": f"Bearer {token}", "X-Workspace-Id": "default"}
 
         suffix = uuid.uuid4().hex[:6]
         transport = httpx.ASGITransport(app=app)
@@ -79,29 +82,37 @@ async def test_connector_initial_sync_and_deduplication():
                 assert sync2_data["documents_synced"] >= 1
                 assert sync2_data["execution_time_ms"] >= 0
             finally:
-                await client.delete(f"/v1/sources/{source_id}", headers=auth_headers)
+                await client.delete(f"/v1/sources/{source_id}?mode=permanent", headers=auth_headers)
     finally:
+        try:
+            await session.delete(test_user)
+            await session.commit()
+        except Exception:
+            await session.rollback()
         await session.close()
         await engine.dispose()
 
 
 @pytest.mark.anyio
 async def test_universal_driver_content_hash_deduplication():
-    await init_db_schema()
+    from tests.unit._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
     engine, session = await get_test_session()
     try:
+        sid = f"sess-{uuid.uuid4().hex[:12]}"
         test_user = User(
             id=uuid.uuid4(),
             organization_id=uuid.UUID(DEMO_ORG_ID),
             email=f"delta_driver_{uuid.uuid4().hex[:6]}@example.com",
             name="Delta Driver Admin",
             role=UserRole.ADMIN,
+            active_session_id=sid,
         )
         session.add(test_user)
         await session.commit()
 
-        token = create_access_token(subject=str(test_user.id))
-        auth_headers = {"Authorization": f"Bearer {token}"}
+        token = create_access_token(subject=str(test_user.id), claims={"session_id": sid})
+        auth_headers = {"Authorization": f"Bearer {token}", "X-Workspace-Id": "default"}
 
         suffix = uuid.uuid4().hex[:6]
         transport = httpx.ASGITransport(app=app)
@@ -141,7 +152,12 @@ async def test_universal_driver_content_hash_deduplication():
                 assert d2["status"] == "success"
                 assert d2["documents_synced"] >= 1
             finally:
-                await client.delete(f"/v1/sources/{source_id}", headers=auth_headers)
+                await client.delete(f"/v1/sources/{source_id}?mode=permanent", headers=auth_headers)
     finally:
+        try:
+            await session.delete(test_user)
+            await session.commit()
+        except Exception:
+            await session.rollback()
         await session.close()
         await engine.dispose()

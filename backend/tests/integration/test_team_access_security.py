@@ -18,6 +18,8 @@ from app.db.models.user_activity import UserActivityLog
 
 @pytest.mark.anyio
 async def test_team_access_security_rbac_isolation_and_lifecycle():
+    from tests.unit.disposable_db import require_disposable_db
+    await require_disposable_db()
     org_a_id = uuid.uuid4()
     org_b_id = uuid.uuid4()
     admin_a_id = uuid.uuid4()
@@ -26,7 +28,7 @@ async def test_team_access_security_rbac_isolation_and_lifecycle():
 
     async with AsyncSessionLocal() as session:
         session.add_all([
-            Organization(id=org_a_id, name="Team Org A", slug=f"team-a-{org_a_id.hex[:8]}"),
+            Organization(id=org_a_id, governance_config={"workspaces": [{"id": "team", "name": "Team"}]}, name="Team Org A", slug=f"team-a-{org_a_id.hex[:8]}"),
             Organization(id=org_b_id, name="Team Org B", slug=f"team-b-{org_b_id.hex[:8]}"),
         ])
         await session.flush()
@@ -63,8 +65,8 @@ async def test_team_access_security_rbac_isolation_and_lifecycle():
 
     token_admin_a = create_access_token(str(admin_a_id), {"org_id": str(org_a_id), "role": "admin", "session_id": "sess_admin_a"})
     token_viewer_a = create_access_token(str(viewer_a_id), {"org_id": str(org_a_id), "role": "viewer", "session_id": "sess_viewer_a"})
-    headers_admin_a = {"Authorization": f"Bearer {token_admin_a}"}
-    headers_viewer_a = {"Authorization": f"Bearer {token_viewer_a}"}
+    headers_admin_a = {"X-Workspace-Id": "team", "Authorization": f"Bearer {token_admin_a}"}
+    headers_viewer_a = {"X-Workspace-Id": "team", "Authorization": f"Bearer {token_viewer_a}"}
 
     try:
         transport = httpx.ASGITransport(app=app)
@@ -128,10 +130,10 @@ async def test_team_access_security_rbac_isolation_and_lifecycle():
             assert r_dom.json()["organization_id"] == str(org_a_id)
             assert r_dom.json()["is_preview"] is False
 
-        # Verify DB state: viewer is DEACTIVATED with active_session_id cleared, Admin B untouched
+        # Verify DB state: viewer is INACTIVE with active_session_id cleared, Admin B untouched
         async with AsyncSessionLocal() as session:
             v = (await session.execute(select(User).where(User.id == viewer_a_id))).scalar_one()
-            assert v.status == RecordStatus.DEACTIVATED
+            assert v.status == RecordStatus.INACTIVE
             assert v.active_session_id is None
             b = (await session.execute(select(User).where(User.id == admin_b_id))).scalar_one()
             assert b.organization_id == org_b_id

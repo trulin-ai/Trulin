@@ -93,6 +93,8 @@ async def evaluate_folder_golden_set(
     organization_id: uuid.UUID,
     golden_path: Path,
     llm_provider: Optional[Any] = None,
+    workspace_id: Optional[str] = None,
+    user_id: Optional[uuid.UUID] = None,
 ) -> FolderGoldenReport:
     data = load_golden_set(golden_path)
     folder_name = data.get("folder", "Unknown")
@@ -107,10 +109,11 @@ async def evaluate_folder_golden_set(
         for q_item in questions:
             sess = await chat.create_session(
                 organization_id=organization_id,
-                user_id=None,
+                user_id=user_id,
                 user_name="GoldenEval",
                 user_role="admin",
                 title=f"Golden Eval: {folder_name} - {q_item['question_id']}",
+                workspace_id=workspace_id or "all",
             )
             sess_id = uuid.UUID(sess["id"])
             qid = q_item["question_id"]
@@ -129,8 +132,10 @@ async def evaluate_folder_golden_set(
                 session_id=sess_id,
                 organization_id=organization_id,
                 content=q_text,
+                user_id=user_id,
                 user_name="GoldenEval",
                 user_role="admin",
+                workspace_id=workspace_id,
             )
             lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 

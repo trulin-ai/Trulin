@@ -16,6 +16,7 @@ DEV_PERMIT_KEYRING_SECRET = "trulin-dev-permit-hmac-secret-v1"
 class Settings(BaseSettings):
     app_name: str = "Context Trust Layer"
     app_env: str
+    enable_dev_identities: bool = False
     secret_key: str = "context-trust-master-encryption-secret-key-32b"
     credential_encryption_key: str | None = None
 

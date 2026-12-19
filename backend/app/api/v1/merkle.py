@@ -14,33 +14,53 @@ from app.schemas.merkle import (
 from app.services.merkle_service import (
     generate_compliance_certificate,
     generate_merkle_proof,
-    get_ledger_tokens,
     get_merkle_status,
     verify_merkle_proof,
 )
 
 logger = logging.getLogger(__name__)
 
+from app.api.resource_access import workspace_access, workspace_claim_ids, decision_scope
+from app.core.permissions import Permission
+
 router = APIRouter(prefix="/merkle", tags=["Cryptographic Merkle Audit Ledger"])
+
+
+async def _ledger(
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import select
+    from app.db.models.decision_evaluation import DecisionEvaluation
+
+    # An inclusion proof cannot silently switch to a different tree.
+    visible = await workspace_claim_ids(scope, db)
+    rows = (await db.execute(select(
+        DecisionEvaluation.audit_token, decision_scope(scope, visible)
+    ).where(DecisionEvaluation.organization_id == scope[0])
+        .order_by(DecisionEvaluation.created_at.asc()))).all()
+    if not rows or not all(token and allowed for token, allowed in rows):
+        raise HTTPException(404, "Complete ledger unavailable.")
+    return scope[0], [token for token, _ in rows]
 
 
 @router.get("/status", response_model=MerkleLedgerStatusResponse)
 async def get_ledger_status(
-    organization_id: uuid.UUID = Query(default=uuid.UUID("11111111-1111-1111-1111-111111111111")),
+    ledger=Depends(_ledger),
     db: AsyncSession = Depends(get_db),
 ):
     """Retrieve current Merkle Root, batch height, and cryptographic ledger status."""
-    return await get_merkle_status(organization_id, session=db)
+    return await get_merkle_status(ledger[0], tokens=ledger[1])
 
 
 @router.get("/proof/{audit_token}", response_model=MerkleProofResponse)
 async def get_proof_for_token(
     audit_token: str,
-    organization_id: uuid.UUID = Query(default=uuid.UUID("11111111-1111-1111-1111-111111111111")),
+    ledger=Depends(_ledger),
     db: AsyncSession = Depends(get_db),
 ):
     """Generate a cryptographic Merkle inclusion proof proving that an audit record is permanently sealed."""
-    tokens = await get_ledger_tokens(organization_id, session=db)
+    tokens = ledger[1]
     proof = generate_merkle_proof(audit_token, tokens)
     if not proof:
         raise HTTPException(
@@ -73,8 +93,10 @@ async def verify_proof_independently(payload: MerkleVerificationRequest):
 @router.get("/certificate/{audit_token}", response_model=MerkleCertificateResponse)
 async def get_compliance_certificate(
     audit_token: str,
-    organization_id: uuid.UUID = Query(default=uuid.UUID("11111111-1111-1111-1111-111111111111")),
+    ledger=Depends(_ledger),
     db: AsyncSession = Depends(get_db),
 ):
     """Generates an exportable EU AI Act Article 12 compliance certificate for an audited decision."""
-    return await generate_compliance_certificate(audit_token, organization_id, session=db)
+    if audit_token not in ledger[1]:
+        raise HTTPException(404, "Certificate unavailable.")
+    return await generate_compliance_certificate(audit_token, ledger[0], session=db, tokens=ledger[1])

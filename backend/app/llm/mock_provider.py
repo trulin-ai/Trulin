@@ -149,18 +149,26 @@ class MockLLMProvider(BaseLLMProvider):
             obj = s
 
             # Pattern matches for common policy / statement structures
-            for pred_word in [" receive ", " receives ", " are granted ", " is granted ", " can ", " must ", " is ", " requires "]:
-                if pred_word in s:
-                    parts = s.split(pred_word, 1)
-                    sub_cand = parts[0].strip()
-                    # Resolve dangling pronouns
-                    if sub_cand.lower() in ["they", "it", "these", "this", "employees", "users", "all users"] and anchor:
-                        subject = f"{anchor} ({sub_cand})"
-                    elif len(sub_cand) > 2:
-                        subject = sub_cand
-                    predicate = pred_word.strip()
-                    obj = parts[1].strip()
-                    break
+            if "sublicense" in s_lower:
+                predicate = "sublicense"
+                if "may not sublicense" in s_lower or "must not sublicense" in s_lower:
+                    modality = "CANNOT"
+            elif any(k in s_lower for k in ("is prohibited", "are prohibited", "must not", "may not", "shall not", "forbidden")):
+                predicate = "prohibits"
+                modality = "CANNOT"
+            else:
+                for pred_word in [" receive ", " receives ", " are granted ", " is granted ", " can ", " must ", " is ", " requires "]:
+                    if pred_word in s:
+                        parts = s.split(pred_word, 1)
+                        sub_cand = parts[0].strip()
+                        # Resolve dangling pronouns
+                        if sub_cand.lower() in ["they", "it", "these", "this", "employees", "users", "all users"] and anchor:
+                            subject = f"{anchor} ({sub_cand})"
+                        elif len(sub_cand) > 2:
+                            subject = sub_cand
+                        predicate = pred_word.strip()
+                        obj = parts[1].strip()
+                        break
 
             claim_type_val = "policy"
             if any(w in section_title.lower() or w in document_title.lower() or w in s_lower for w in ("case study", "case studies", "sample case", "20.2")):
@@ -169,7 +177,7 @@ class MockLLMProvider(BaseLLMProvider):
                 claim_type_val = "CONTACT_INFORMATION"
             elif any(w in section_title.lower() or w in s_lower for w in ("summary", "overview", "executive summary")):
                 claim_type_val = "SUMMARY"
-            elif ("policy" in document_title.lower() or "leave" in s_lower or "refund" in s_lower or "allowance" in s_lower):
+            elif modality in ("CANNOT", "MUST", "CAN") or ("policy" in document_title.lower() or "leave" in s_lower or "refund" in s_lower or "allowance" in s_lower):
                 claim_type_val = "policy"
             else:
                 claim_type_val = "statement"

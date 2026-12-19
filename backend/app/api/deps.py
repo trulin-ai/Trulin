@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.security import decode_token
 from app.db.database import get_db
-from app.db.enums import RecordStatus, UserRole
+from app.db.enums import OrganizationStatus, RecordStatus, UserRole
 from app.db.models.user import User
 
 security_bearer = HTTPBearer(auto_error=False)
@@ -22,20 +22,9 @@ async def get_optional_current_user(
     """Extract and validate the current user from Bearer token if provided, else None."""
     if not credentials or not credentials.credentials:
         return None
-    try:
-        payload = decode_token(credentials.credentials)
-        user_id_str = payload.get("sub")
-        if not user_id_str:
-            return None
-        user_id = uuid.UUID(user_id_str)
-        stmt = select(User).where(User.id == user_id).options(selectinload(User.organization))
-        res = await db.execute(stmt)
-        user = res.scalar_one_or_none()
-        if user and user.status == RecordStatus.ACTIVE:
-            return user
-        return None
-    except Exception:
-        return None
+    # A supplied but invalid credential must never silently become anonymous or
+    # activate a development fallback.
+    return await get_current_user(credentials=credentials, db=db)
 
 
 async def get_current_user(
@@ -67,10 +56,10 @@ async def get_current_user(
         user_id = uuid.UUID(user_id_str)
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid or expired authentication token: {str(e)}",
+            detail="Invalid or expired authentication token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -90,15 +79,19 @@ async def get_current_user(
             detail="User account is deactivated or suspended.",
         )
 
-    # Enterprise Single-Device Session Enforcement
+    # Interactive access tokens are bound to the one authoritative active session.
     token_session_id = payload.get("session_id")
-    if token_session_id and user.active_session_id and user.active_session_id != token_session_id:
+    if not token_session_id or not user.active_session_id or user.active_session_id != token_session_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="SESSION_SUPERSEDED: Your account was signed into on another device. Enterprise policy enforces single-device access.",
+            detail="SESSION_SUPERSEDED: This session is no longer active. Please sign in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if not user.organization or user.organization.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(403, "Active membership required.")
+    if payload.get("org_id") and payload["org_id"] != str(user.organization_id):
+        raise HTTPException(401, "Session membership changed.")
     return user
 
 
@@ -118,63 +111,18 @@ async def get_current_admin_user(
 
 
 def require_permission(permission: Permission):
-    """Factory creating a FastAPI dependency that enforces a granular RBAC permission."""
-    async def _perm_checker(
+    """Legacy dependency name with the same authorization contract."""
+    strict = require_authenticated_permission(permission)
+
+    async def authorize(
         credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
-        user_role: Optional[str] = None,
         db: AsyncSession = Depends(get_db),
-    ) -> Optional[User]:
-        # 1. Try resolving user from Bearer token
-        if credentials and credentials.credentials:
-            try:
-                payload = decode_token(credentials.credentials)
-                user_id_str = payload.get("sub")
-                if user_id_str:
-                    user_id = uuid.UUID(user_id_str)
-                    stmt = select(User).where(User.id == user_id).options(selectinload(User.organization))
-                    res = await db.execute(stmt)
-                    user = res.scalar_one_or_none()
-                    if user and user.status == RecordStatus.ACTIVE:
-                        if not has_permission(user.role, permission):
-                            role_label = user.role.value if hasattr(user.role, "value") else str(user.role)
-                            raise HTTPException(
-                                status_code=status.HTTP_403_FORBIDDEN,
-                                detail=f"Access Denied: Role '{role_label.upper()}' lacks required permission '{permission.value}'. Separation of Duties enforced.",
-                            )
-                        return user
-            except HTTPException:
-                raise
-            except Exception:
-                pass
+        user_role: Optional[str] = None,
+    ) -> User:
+        # Legacy callers may supply a role hint. Only the persisted role is authoritative.
+        return await strict(await get_current_user(credentials, db))
 
-        # 2. Dev-only: Check if user_role query parameter was provided (disabled outside dev environments)
-        if settings.is_dev_env() and user_role:
-            if not has_permission(user_role, permission):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Access Denied: Role '{user_role.upper()}' lacks required permission '{permission.value}'. Separation of Duties enforced.",
-                )
-            u_stmt = select(User).where((User.role == user_role) & (User.status == RecordStatus.ACTIVE)).limit(1)
-            res_u = await db.execute(u_stmt)
-            return res_u.scalar_one_or_none()
-
-        # 3. Dev-only fallback: resolve active authorized user for local UI demos (disabled outside dev environments)
-        if settings.is_dev_env():
-            for fallback_role in ("admin", "data_owner", "auditor"):
-                if has_permission(fallback_role, permission):
-                    u_stmt = select(User).where((User.role == fallback_role) & (User.status == RecordStatus.ACTIVE)).limit(1)
-                    res_u = await db.execute(u_stmt)
-                    fallback_u = res_u.scalar_one_or_none()
-                    if fallback_u:
-                        return fallback_u
-
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Authentication required: Action requires '{permission.value}'.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    return _perm_checker
+    return authorize
 
 
 def require_authenticated_permission(permission: Permission):

@@ -1,3 +1,4 @@
+import { isExpectedAbort } from '../utils/apiClient.js';
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -165,6 +166,7 @@ export default function McpIntegrationStudio({
         if (data.stats) setTelemetryStats(data.stats);
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load MCP telemetry", e);
     }
   };
@@ -178,6 +180,7 @@ export default function McpIntegrationStudio({
         setAgentTokens(data.tokens || []);
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load agent tokens", e);
     }
   };
@@ -198,6 +201,7 @@ export default function McpIntegrationStudio({
         setMcpPrompts(dataP.prompts || []);
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load resources/prompts", e);
     }
   };
@@ -216,6 +220,7 @@ export default function McpIntegrationStudio({
         }
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.error("Failed to load proxy tools", e);
     }
   };
