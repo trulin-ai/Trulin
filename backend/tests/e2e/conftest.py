@@ -893,11 +893,20 @@ def session_driver(
     headed = bool(request.config.getoption("--headed"))
     _SESSION_FAILURES[browser_name] = []
     _SESSION_STARTED_AT[browser_name] = time.monotonic()
-    first_e2e_item = next(
+    browser_e2e_item = next(
+        (
+            item for item in getattr(request.session, "items", [])
+            if item.get_closest_marker("e2e")
+            and getattr(getattr(item, "callspec", None), "params", {}).get("browser_name") == browser_name
+        ),
+        None,
+    )
+    first_e2e_item = browser_e2e_item or next(
         (item for item in getattr(request.session, "items", []) if item.get_closest_marker("e2e")),
         None,
     )
-    test_name = first_e2e_item.nodeid if first_e2e_item else "selenium-authenticated-fixture-setup"
+    test_name = first_e2e_item.nodeid if first_e2e_item else f"selenium-authenticated-fixture-setup[{browser_name}]"
+    setup_failed: str | None = None
     drv = _create_webdriver(
         browser_name,
         headed,
@@ -970,6 +979,10 @@ def session_driver(
         _verify_authenticated_ui(drv, e2e_seeded_corpus, browser_name)
         record_stage("authenticated_ui_ready", test_name=test_name, browser=browser_name)
         print(f"CHECKPOINT=SELENIUM_AUTHENTICATED_UI_READY browser={browser_name} user_id={e2e_seeded_corpus['user_id']} workspace_id={e2e_seeded_corpus['workspace_id']}", flush=True)
+    except Exception as exc:
+        setup_failed = f"{test_name}: fixture setup failed ({type(exc).__name__})"
+        raise
+    else:
         yield drv
     finally:
         is_browserstack = bool(
@@ -978,13 +991,14 @@ def session_driver(
             and os.getenv("BROWSERSTACK_ACCESS_KEY")
         )
         failures = _SESSION_FAILURES.get(browser_name, [])
+        all_failures = ([setup_failed] if setup_failed else []) + list(failures)
         target_config = _parse_browserstack_target_configs().get(browser_name)
         actual_browser_name = str(target_config.get("browser", browser_name)).lower() if target_config else browser_name
         if is_browserstack:
             bs_os, bs_os_ver = _resolve_os_for_browser(browser_name)
-            if failures:
+            if all_failures:
                 bs_status = "failed"
-                bs_reason = "; ".join(failures)[:250]
+                bs_reason = "; ".join(all_failures)[:250]
             else:
                 bs_status = "passed"
                 bs_reason = f"All E2E tests passed on {actual_browser_name} ({bs_os} {bs_os_ver})"[:250]
@@ -1015,8 +1029,8 @@ def session_driver(
                     "os": bstack.get("os") or bs_os,
                     "os_version": bstack.get("osVersion") or bs_os_ver,
                     "local_tunnel": bool(browserstack_local_id),
-                    "result": "failed" if failures else "passed",
-                    "failed_tests": [entry.split(":", 1)[0] for entry in failures],
+                    "result": "failed" if all_failures else "passed",
+                    "failed_tests": [entry.split(":", 1)[0] for entry in all_failures],
                     "duration_seconds": round(time.monotonic() - _SESSION_STARTED_AT.get(browser_name, time.monotonic()), 3),
                 }
                 (evidence_dir / f"selenium-{browser_name}-{session_id or uuid.uuid4().hex}.json").write_text(
@@ -1288,16 +1302,23 @@ def send_chat_prompt(drv: Any, prompt: str, timeout: float | None = None) -> Non
         test_name=getattr(drv, "_trulin_test_name", None),
         browser=str(getattr(drv, "_trulin_browser_name", "")) or None,
     )
-    chat_input = wait_for_condition(
-        drv,
-        EC.element_to_be_clickable((By.CSS_SELECTOR, selector)),
-        timeout=effective_timeout,
-        expected_state="AI Copilot chat input is visible and enabled",
-        failed_selector=selector,
-    )
-    chat_input.clear()
-    chat_input.send_keys(prompt)
-    chat_input.send_keys(Keys.RETURN)
+    for attempt in range(2):
+        chat_input = wait_for_condition(
+            drv,
+            EC.element_to_be_clickable((By.CSS_SELECTOR, selector)),
+            timeout=effective_timeout,
+            expected_state="AI Copilot chat input is visible and enabled",
+            failed_selector=selector,
+            ignored_exceptions=(StaleElementReferenceException,),
+        )
+        try:
+            chat_input.clear()
+            chat_input.send_keys(prompt)
+            chat_input.send_keys(Keys.RETURN)
+            break
+        except StaleElementReferenceException:
+            if attempt == 1:
+                raise
 
     def _done(d: Any) -> bool:
         msgs = d.find_elements(By.CSS_SELECTOR, '[data-testid="assistant-message"]')

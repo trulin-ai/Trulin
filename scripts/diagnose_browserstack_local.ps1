@@ -35,14 +35,15 @@ if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
   }
 }
 
+$escapedSignatureSubject = $signatureSubject.Replace('"', '\"')
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 Push-Location (Join-Path $repoRoot "backend")
 try {
   & $pythonPath -u -m tests.e2e.browserstack_local_diagnostic `
-    --binary-path $binaryPath `
-    --output-dir $outputDir `
-    --signature-status $signatureStatus `
-    --signature-subject $signatureSubject
+    --binary-path "$binaryPath" `
+    --output-dir "$outputDir" `
+    --signature-status "$signatureStatus" `
+    --signature-subject "$escapedSignatureSubject"
   $runnerExit = $LASTEXITCODE
 } finally {
   Pop-Location

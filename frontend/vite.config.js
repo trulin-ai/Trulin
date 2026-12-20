@@ -24,6 +24,9 @@ export default defineConfig(({ mode }) => {
     server: {
       host: '0.0.0.0',
       port: 4000,
+      ...(env.TRULIN_ALLOW_BS_LOCAL === '1' || process.env.TRULIN_ALLOW_BS_LOCAL === '1'
+        ? { allowedHosts: ['bs-local.com'] }
+        : {}),
       watch: {
         usePolling: true,
       },
