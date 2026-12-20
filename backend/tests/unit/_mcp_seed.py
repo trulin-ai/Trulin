@@ -30,17 +30,36 @@ async def ensure_demo_mcp_seed() -> None:
     await require_disposable_db()
     demo_org_uuid = uuid.UUID(DEMO_ORG_ID)
     async with AsyncSessionLocal() as db:
-        existing = await db.scalar(select(Organization.id).where(Organization.id == demo_org_uuid))
-        if not existing:
-            db.add(
-                Organization(
-                    id=demo_org_uuid,
-                    name="Trulin Test Demo Org",
-                    slug="trulin-test-demo-org",
-                    governance_config={"workspaces": [{"id": "default", "name": "Default"}]},
-                )
+        demo_org = await db.get(Organization, demo_org_uuid)
+        if demo_org is None:
+            demo_org = Organization(
+                id=demo_org_uuid,
+                name="Trulin Test Demo Org",
+                slug="trulin-test-demo-org",
+                governance_config={"workspaces": [{"id": "default", "name": "Default"}]},
             )
-            await db.flush()
+            db.add(demo_org)
+        else:
+            # seed_demo_knowledge creates this synthetic test organization before
+            # the MCP tests, but leaves governance_config unset. Ensure the test
+            # workspace exists before folder-scope triggers and membership checks.
+            config = dict(demo_org.governance_config or {})
+            workspaces = config.get("workspaces")
+            if not isinstance(workspaces, list):
+                workspaces = []
+            default_count = sum(
+                1 for item in workspaces
+                if isinstance(item, dict) and item.get("id") == "default"
+            )
+            if default_count != 1:
+                workspaces = [
+                    item for item in workspaces
+                    if not (isinstance(item, dict) and item.get("id") == "default")
+                ]
+                workspaces.append({"id": "default", "name": "Default"})
+            config["workspaces"] = workspaces
+            demo_org.governance_config = config
+        await db.flush()
 
         now = datetime.now(timezone.utc)
         for name, agent_id, role, tools, scopes, rpm, raw_tok in _TEST_TOKENS:

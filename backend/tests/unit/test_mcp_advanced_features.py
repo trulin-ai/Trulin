@@ -97,12 +97,15 @@ async def test_mcp_jsonrpc_resources_and_prompts():
 
 @pytest.mark.asyncio
 async def test_mcp_telemetry_and_tokens():
+    from tests.unit._mcp_seed import create_workspace_mcp_headers
+
+    workspace_headers, _ = await create_workspace_mcp_headers()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # Execute a real tool call so Postgres telemetry contains at least 1 event
         await client.post(
             "/v1/mcp/invoke",
-            headers=ADMIN_MCP_HEADERS,
+            headers=workspace_headers,
             json={"tool": "context_trust_search_claims", "arguments": {"search_text": "refund"}},
         )
         # Telemetry stats & events

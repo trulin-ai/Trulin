@@ -659,6 +659,10 @@ def _build_browser_options(browser_name: str, headed: bool, download_dir: Path, 
         if not headed and not is_remote:
             opts.add_argument("-headless")
         if not is_remote:
+            # Match Chromium's desktop viewport; Firefox otherwise starts below
+            # the app's desktop navigation breakpoint in GitHub's headless runner.
+            opts.add_argument("--width=1440")
+            opts.add_argument("--height=960")
             opts.set_preference("browser.download.folderList", 2)
             opts.set_preference("browser.download.dir", str(download_dir))
             opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "application/pdf")
