@@ -628,7 +628,7 @@ if ($Mode -eq "BrowserStack") {
   if ($requestedSessions -gt $available) { throw "Requested parallel BrowserStack sessions ($requestedSessions) exceed the currently unqueued allowance ($available)." }
   if (-not $DiscoverCapabilities -and $targetPlan.Count -gt $MaxSessions) { throw "Resolved matrix requires $($targetPlan.Count) sessions, over -MaxSessions $MaxSessions. No session was started." }
   if (-not $DiscoverCapabilities -and $estimatedMinutes -gt $MaxAutomationMinutes) { throw "Estimated automation time ${estimatedMinutes}m exceeds -MaxAutomationMinutes $MaxAutomationMinutes. No session was started." }
-  if (-not $DiscoverCapabilities -and $targetPlan.Count -gt 1 -and -not $FounderApprovedUsage) { throw "BrowserStack does not expose remaining automation minutes through the plan response. Review -DryRun output, then rerun with -FounderApprovedUsage to confirm the multi-session usage. No session was started." }
+  if (-not $DiscoverCapabilities -and -not $DryRun -and $targetPlan.Count -gt 1 -and -not $FounderApprovedUsage) { throw "BrowserStack does not expose remaining automation minutes through the plan response. Review -DryRun output, then rerun with -FounderApprovedUsage to confirm the multi-session usage. No session was started." }
 } else {
   $targetPlan = @($LocalBrowsers | Select-Object -Unique | ForEach-Object { [pscustomobject]@{ id = "local-$_"; browser = $_; os = "Local"; os_version = "installed"; browser_version = $null; device = $null; real_mobile = $false } })
   if ($targetPlan.Count -gt $MaxSessions) { throw "Selected local matrix requires $($targetPlan.Count) sessions, over -MaxSessions $MaxSessions." }
@@ -703,7 +703,21 @@ Write-RunnerCheckpoint -Name "ALEMBIC_HEAD_DISCOVERED" -Details "head=$expectedM
 if ($Mode -ne "BrowserStack") { $script:bsUser = $null; $script:bsKey = $null }
 
 $apiPort = Get-FreeLoopbackPort
-do { $frontendPort = Get-FreeLoopbackPort } while ($frontendPort -eq $apiPort)
+if ($Mode -eq "BrowserStack") {
+  # Prefer BrowserStack Safari-whitelisted local HTTP ports (3000-3012) instead of ephemeral high ports.
+  $frontendPort = $null
+  foreach ($candidatePort in 3000..3012) {
+    if ($candidatePort -ne $apiPort -and (Test-LoopbackPortFree -Port $candidatePort)) {
+      $frontendPort = $candidatePort
+      break
+    }
+  }
+  if ($null -eq $frontendPort) {
+    do { $frontendPort = Get-FreeLoopbackPort } while ($frontendPort -eq $apiPort)
+  }
+} else {
+  do { $frontendPort = Get-FreeLoopbackPort } while ($frontendPort -eq $apiPort)
+}
 do { $dbPort = Get-FreeLoopbackPort } while ($dbPort -eq $apiPort -or $dbPort -eq $frontendPort)
 foreach ($port in @($apiPort, $frontendPort, $dbPort)) {
   if (-not (Test-LoopbackPortFree -Port $port)) { throw "Selected loopback port $port is already in use; no Docker resource was started." }
@@ -735,7 +749,7 @@ $composeArgs = @("compose", "-p", $ProjectName, "-f", $composeFile, "-f", $compo
 $browserstackBuildName = if ($Mode -eq "BrowserStack") { $ProjectName } else { $null }
 $browserstackLocalIdentifier = "trulin-$ProjectName"
 $browserstackRemoteCleanup = [ordered]@{ attempted = $false; outcome = "not_needed"; session_ids_discovered = @(); session_ids_closed = @(); errors = @() }
-$environmentNames = @("TRULIN_DISPOSABLE_DB", "APP_ENV", "LLM_PROVIDER", "DATABASE_URL", "POSTGRES_SERVER", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "SECRET_KEY", "MCP_PERMIT_KEYS", "MCP_PERMIT_ACTIVE_KID", "TRULIN_E2E_API_URL", "TRULIN_E2E_FRONTEND_URL", "TRULIN_E2E_ARTIFACTS_DIR", "VITE_API_BASE_URL", "PYTHONPATH", "BROWSERSTACK_USERNAME", "BROWSERSTACK_ACCESS_KEY", "BROWSERSTACK_TARGETS", "BROWSERSTACK_TARGET_CONFIG_JSON", "BROWSERSTACK_BUILD", "BROWSERSTACK_SESSION_PREFIX", "BROWSERSTACK_LOCAL", "BROWSERSTACK_LOCAL_ONLY", "BROWSERSTACK_LOCAL_IDENTIFIER", "TRULIN_BROWSERSTACK_LOCAL_IDENTIFIER", "BROWSERSTACK_LOCAL_LOG_PATH", "SELENIUM_REMOTE_URL", "BROWSERSTACK_EVIDENCE_DIR", "E2E_BROWSERS", "DOCKER_CLIENT_TIMEOUT", "COMPOSE_HTTP_TIMEOUT")
+$environmentNames = @("TRULIN_DISPOSABLE_DB", "APP_ENV", "LLM_PROVIDER", "DATABASE_URL", "POSTGRES_SERVER", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "JWT_SECRET_KEY", "SECRET_KEY", "MCP_PERMIT_KEYS", "MCP_PERMIT_ACTIVE_KID", "TRULIN_E2E_API_URL", "TRULIN_E2E_FRONTEND_URL", "TRULIN_E2E_ARTIFACTS_DIR", "VITE_API_BASE_URL", "TRULIN_ALLOW_BS_LOCAL", "PYTHONPATH", "BROWSERSTACK_USERNAME", "BROWSERSTACK_ACCESS_KEY", "BROWSERSTACK_TARGETS", "BROWSERSTACK_TARGET_CONFIG_JSON", "BROWSERSTACK_BUILD", "BROWSERSTACK_SESSION_PREFIX", "BROWSERSTACK_LOCAL", "BROWSERSTACK_LOCAL_ONLY", "BROWSERSTACK_LOCAL_IDENTIFIER", "TRULIN_BROWSERSTACK_LOCAL_IDENTIFIER", "BROWSERSTACK_LOCAL_LOG_PATH", "SELENIUM_REMOTE_URL", "BROWSERSTACK_EVIDENCE_DIR", "E2E_BROWSERS", "DOCKER_CLIENT_TIMEOUT", "COMPOSE_HTTP_TIMEOUT")
 $savedEnvironment = @{}
 foreach ($name in $environmentNames) { $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process") }
 
@@ -764,6 +778,7 @@ try {
   $env:SELENIUM_REMOTE_URL = $null
 
   if ($Mode -eq "Local") {
+    $env:TRULIN_ALLOW_BS_LOCAL = $null
     $env:BROWSERSTACK_USERNAME = $null
     $env:BROWSERSTACK_ACCESS_KEY = $null
     $env:BROWSERSTACK_TARGETS = $null
@@ -778,13 +793,14 @@ try {
     $env:TRULIN_BROWSERSTACK_LOCAL_IDENTIFIER = $null
     $env:BROWSERSTACK_LOCAL_LOG_PATH = $null
   } else {
+    $env:TRULIN_ALLOW_BS_LOCAL = "1"
     $env:TRULIN_E2E_FRONTEND_URL = "http://localhost:${frontendPort}"
     $env:BROWSERSTACK_TARGETS = $null
     $env:BROWSERSTACK_TARGET_CONFIG_JSON = ConvertTo-Json -InputObject ([object[]]$targetPlan) -Compress -Depth 5
     $env:E2E_BROWSERS = (@($targetPlan | ForEach-Object { $_.id }) -join ",")
     $env:BROWSERSTACK_LOCAL = "true"
     $env:BROWSERSTACK_LOCAL_IDENTIFIER = $null
-    $env:BROWSERSTACK_LOCAL_ONLY = "localhost,${frontendPort},0"
+    $env:BROWSERSTACK_LOCAL_ONLY = "localhost,${frontendPort},0,bs-local.com,${frontendPort},0"
     $env:BROWSERSTACK_EVIDENCE_DIR = Join-Path $projectOutput "browserstack"
     $env:BROWSERSTACK_BUILD = $browserstackBuildName
     $env:BROWSERSTACK_SESSION_PREFIX = $ProjectName
@@ -1045,7 +1061,7 @@ networks:
     browserstack_stage_checkpoints = $browserstackStageCheckpoints
     browserstack_remote_cleanup = $browserstackRemoteCleanup
     browserstack_evidence_dir = if (Test-Path $evidenceDir) { "browserstack" } else { $null }
-    browserstack_local_allowlist = if ($Mode -eq "BrowserStack") { "localhost,${frontendPort},0 (HTTP frontend only)" } else { $null }
+    browserstack_local_allowlist = if ($Mode -eq "BrowserStack") { "localhost,${frontendPort},0,bs-local.com,${frontendPort},0 (HTTP frontend only)" } else { $null }
     postgres_port_tunnelled = $false
     console_network_failure_collection = "Timeout diagnostics collect redacted browser console errors and failed /v1 requests where the WebDriver exposes browser/performance logs; unsupported drivers report unavailable data."
     junit_report = if (Test-Path $junitPath) { [IO.Path]::GetFileName($junitPath) } else { $null }

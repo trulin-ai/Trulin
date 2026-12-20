@@ -199,3 +199,31 @@ Production readiness: **NOT READY FOR PRODUCTION**.
 - Verification: manifest/lock dependency consistency passed; local Vite production build passed on Node.js `v22.20.0` with Vite `5.4.21` (1,906 modules, including the DOCX vendor chunk); `git diff --check` passed. The local build used existing `frontend/node_modules` and wrote output to an invocation-owned temporary directory.
 - An isolated `npm ci` attempt with its own temporary cache hit the local npm error `Exit handler never called!` and did not produce a usable Vite CLI. Therefore a full clean-install-plus-build has not been verified in this host, despite the successful Vite build. Render's reported four dependency audit findings were not changed by this correction.
 - No deployment verification is claimed. Render should run a new build after this correction is delivered to `main`.
+
+## Render production migration blocked by an unknown revision (2026-12-20)
+
+- Render deployed source commit `97c19e0ea343c7297a33509930a82a52d2932a61`, then the backend container repeatedly exited during its strict production migration. The log reports `Can't locate revision identified by 'h1a2b3c4d5e6'`; no application port became available.
+- The production path is `backend/start.sh` -> `alembic upgrade head` when `APP_ENV=production`. `backend/alembic/env.py` obtains its database URL from application settings. The Docker context includes the migration directory; `backend/.dockerignore` excludes tests and local-only files, not migrations.
+- Static verification of the checked-out migration graph found 14 migration files and head `g4b9d2e3f0c5`. The reported `h1a2b3c4d5e6` identifier was not found in source or locally reachable migration history. Config-only `alembic heads` and `alembic history` both completed successfully.
+- The error is consistent with the target database recording an Alembic revision that this source tree does not contain. The production database and its schema were not accessed, so the revision's provenance and schema compatibility remain unverified. No migration, stamp, startup bypass, or database repair was performed.
+- Next: the database owner should confirm the Render service's database identity and recorded Alembic revision, first preserving a recoverable backup. Restore the exact historical migration if the revision is legitimate; otherwise perform a reviewed schema reconciliation before any stamp or forward migration. Do not set `SKIP_MIGRATIONS_ON_START=true` or stamp the database at head without proving schema compatibility.
+
+## BrowserStack Local & 4-browser Selenium SMOKE verification (2026-12-20)
+
+- Scope of fixes on top of `cd286c223aecb66a226809764d3ee175e3c49875`:
+  - `scripts/diagnose_browserstack_local.ps1`: escaped embedded quotes in the code-signing subject string passed to `browserstack_local_diagnostic.py`.
+  - `scripts/run_selenium_isolated.ps1`: allowed `-DryRun` multi-session discovery without `-FounderApprovedUsage`; selected free Safari-whitelisted loopback ports (`3000`–`3012`) for BrowserStack frontend traffic; added `bs-local.com,<port>,0` alongside `localhost,<port>,0` in `BROWSERSTACK_LOCAL_ONLY` (single HTTP frontend port only); set `TRULIN_ALLOW_BS_LOCAL=1` exclusively in BrowserStack mode.
+  - `backend/tests/e2e/browserstack_local_process.py`: replaced `browserstack-local`'s unbounded Windows `Popen.communicate()` startup and hardcoded `10s` `--version` check with `onlyCommand`-compatible argv generation, a Windows-safe `<=25s` `--version` check against `LocalBinary.VERSION_REGEX` sharing a `65s` deadline, real writable log file handling, daemon pipe collectors, clean `start`/`stop` option popping, and guaranteed redacted failure diagnostics (`local-{action}-diagnostic.json`).
+  - `frontend/vite.config.js`: enabled `server.allowedHosts: ['bs-local.com']` strictly when `TRULIN_ALLOW_BS_LOCAL=1`.
+  - `backend/tests/e2e/conftest.py`: marked BrowserStack session status and local session JSON as `failed` on fixture setup errors (previously misreported as `passed`); matched `browser_name` for setup diagnostic test names; ignored/retried `StaleElementReferenceException` once in `send_chat_prompt`.
+- Verification evidence (all disposable local DBs at Alembic head `g4b9d2e3f0c5`, `LLM_PROVIDER=mock`, cleanup confirmed):
+  - Local Chrome 9/9 `-LocalPassEvidence`: `verify-artifacts/selenium/trulin-selenium-20261220162626-e353a4/run-report.json` (`9 passed in 27.81s`, exit `0`, `SELENIUM_SOURCE_SHA256=938BC232D9666E0E40E5A512386888CDBA9854E87F37D01914E6394CD0EFD2CF`, `888` files).
+  - BrowserStack 4-browser `SMOKE` matrix: `verify-artifacts/selenium/trulin-selenium-20261220163036-11313d/run-report.json` (**`36 passed, 0 failed, 0 errors, 1 warning in 229.82s`**, exit `0`, total `245.105s`, same `SELENIUM_SOURCE_SHA256=938BC232D9666E0E40E5A512386888CDBA9854E87F37D01914E6394CD0EFD2CF`, `BROWSERSTACK_LOCAL_STOPPED`, `CLEANUP_COMPLETE`):
+    - `win11-chrome` (Windows 11 / `chrome 159.0.8154.59`): `passed` (`46.218s`), session `4163ab84e53c9674be34d22dd6833159239e4fc2`
+    - `win11-edge` (Windows 11 / `MicrosoftEdge 159.0.4402.55`): `passed` (`46.828s`), session `11eeec78bd9ce4ab83b36dc2cf6f9a7cad483df4`
+    - `win11-firefox` (Windows 11 / `firefox 162.0`): `passed` (`54.469s`), session `d8246abd81e2b4447108a8bfec04956ab919e4bf`
+    - `macos-safari` (OS X Golden Gate / `Safari 27.0`): `passed` (`68.344s`), session `e5c11ab76adc1d5182dca2d78f9db19131106806`
+- Limitations & next step:
+  - Only the 9 implemented read-only E2E scenarios ran on BrowserStack (`SECURITY`, `RESPONSIVE`, mobile/tablet matrices, and the 9 `unimplemented_inventory` UI flows remain unexecuted/unimplemented).
+  - Pre-existing Render migration mismatch (`h1a2b3c4d5e6`) remains unresolved; production readiness remains **NOT READY FOR PRODUCTION**.
+  - Next: open and merge the PR for branch `fix/browserstack-local-and-safari-e2e` on GitHub (`gh` CLI is not installed locally), and clear `BROWSERSTACK_USERNAME`/`BROWSERSTACK_ACCESS_KEY` from local shell sessions when done.
