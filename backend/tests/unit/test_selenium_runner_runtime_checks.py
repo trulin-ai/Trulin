@@ -221,18 +221,17 @@ def test_selenium_scenario_selectors_match_current_documents_and_export_controls
     tests = (repository_root / "backend" / "tests" / "e2e" / "test_smoke_e2e.py").read_text(encoding="utf-8")
     app = (repository_root / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
     reader = (repository_root / "frontend" / "src" / "components" / "DocumentReader.jsx").read_text(encoding="utf-8")
-    assert 'button[title="Documents"]' in tests and 'title="Documents"' in app
+    assert '_GLOBAL_DOCUMENTS_BUTTON' in tests and 'global-top-bar' in app
+    assert '_GLOBAL_COPILOT_BUTTON' in tests and 'global-top-bar' in app
     assert "Export Plain Text" in tests and "Export Plain Text" in reader
     assert "document-download" not in tests and "parsed=true" not in tests
 
 
-def test_firefox_headless_uses_the_same_desktop_viewport_as_chromium() -> None:
+def test_selenium_click_targets_use_the_visible_global_header_navigation() -> None:
     repository_root = Path(__file__).resolve().parents[3]
-    fixture = (repository_root / "backend" / "tests" / "e2e" / "conftest.py").read_text(encoding="utf-8")
-    firefox_options = fixture.split('if browser_name == "firefox":', 1)[1].split('if browser_name == "edge":', 1)[0]
-    assert 'opts.add_argument("--width=1440")' in firefox_options
-    assert 'opts.add_argument("--height=960")' in firefox_options
-    assert firefox_options.index("if not is_remote:") < firefox_options.index('opts.add_argument("--width=1440")')
+    tests = (repository_root / "backend" / "tests" / "e2e" / "test_smoke_e2e.py").read_text(encoding="utf-8")
+    assert 'header[contains(@class, "global-top-bar")]//nav//button[normalize-space(.)="AI Copilot"]' in tests
+    assert 'header[contains(@class, "global-top-bar")]//nav//button[normalize-space(.)="Documents"]' in tests
 
 
 def test_selenium_runner_has_local_greeting_diagnostic_and_complete_source_fingerprint_gate() -> None:

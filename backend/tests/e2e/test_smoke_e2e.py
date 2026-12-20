@@ -28,17 +28,24 @@ from tests.e2e.conftest import get_e2e_wait_timeout, send_chat_prompt, wait_for_
 
 pytestmark = pytest.mark.e2e
 
+_GLOBAL_COPILOT_BUTTON = (
+    '//header[contains(@class, "global-top-bar")]//nav//button[normalize-space(.)="AI Copilot"]'
+)
+_GLOBAL_DOCUMENTS_BUTTON = (
+    '//header[contains(@class, "global-top-bar")]//nav//button[normalize-space(.)="Documents"]'
+)
+
 
 def _ensure_copilot_open(driver: Any, frontend_url: str) -> None:
     if not driver.find_elements(By.CSS_SELECTOR, '[data-testid="chat-input"]'):
-        if not driver.find_elements(By.CSS_SELECTOR, 'button[title="AI Copilot"]'):
+        if not driver.find_elements(By.XPATH, _GLOBAL_COPILOT_BUTTON):
             driver.get(frontend_url)
         nav_btn = wait_for_condition(
             driver,
-            EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="AI Copilot"]')),
+            EC.element_to_be_clickable((By.XPATH, _GLOBAL_COPILOT_BUTTON)),
             timeout=get_e2e_wait_timeout(25.0),
-            expected_state="Authenticated shell exposes the AI Copilot navigation button",
-            failed_selector='button[title="AI Copilot"]',
+            expected_state="Authenticated global header exposes the AI Copilot navigation button",
+            failed_selector=_GLOBAL_COPILOT_BUTTON,
         )
         nav_btn.click()
         wait_for_testid(driver, "chat-input")
@@ -170,10 +177,10 @@ def test_e2e_document_preview_and_parsed_download(
         driver.get(e2e_frontend_url)
     nav_btn = wait_for_condition(
         driver,
-        EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="Documents"]')),
+        EC.element_to_be_clickable((By.XPATH, _GLOBAL_DOCUMENTS_BUTTON)),
         timeout=get_e2e_wait_timeout(25.0),
-        expected_state="Authenticated shell exposes Documents navigation",
-        failed_selector='button[title="Documents"]',
+        expected_state="Authenticated global header exposes Documents navigation",
+        failed_selector=_GLOBAL_DOCUMENTS_BUTTON,
     )
     nav_btn.click()
 
