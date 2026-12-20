@@ -420,3 +420,10 @@ BrowserStack remains gated until a fresh full local run passes all nine, cleans 
   ```
 
 - The runner prints a single sanitized `BROWSERSTACK_LOCAL_DIAGNOSTIC=PASS|FAIL|BLOCKED` summary and writes `verify-artifacts/browserstack-local/<diagnostic-id>/run-report.json`, native stdout/stderr captures, and sanitized `native-diagnostics.log`. Exit 0 means the local tunnel handshake and shutdown were both confirmed; exit 1 is a diagnostic/transport/cleanup failure; exit 2 is blocked preflight. A pass confirms the Local native handshake and local shutdown only; it does not claim BrowserStack browser navigation or application E2E verification.
+
+## GitHub Actions disposable database guard correction (2026-12-20)
+
+- PR #43 backend and Selenium jobs initially failed before their database-backed tests because the workflow created `context_trust_test` as `context_user` and did not set `TRULIN_DISPOSABLE_DB`. The fixture guard correctly rejected that target; Selenium reported all selected scenarios as setup errors. This was a CI environment configuration defect, not evidence of an application regression.
+- Backend and E2E CI services now use `trulin_test_ci_20261220` / `trulin_test`, set matching `DATABASE_URL`, `POSTGRES_DB`, and `TRULIN_DISPOSABLE_DB`, and retain the mock provider. Local Compose tests still use the `postgres` service alias; GitHub-hosted runner jobs use the published service on `localhost`. The backend guard allows only those service/loopback host names and still checks exact database name, database user, port, mock provider, and absence of URL query overrides. Wildcard and unrelated remote hosts remain rejected.
+- Regression coverage in `backend/tests/unit/test_disposable_db.py` accepts `postgres`, `localhost`, and `127.0.0.1` under the exact disposable identity and rejects wildcard/remote hosts. Authoritative post-push verification is the PR's Backend Tests & DB Migrations and all three Selenium E2E checks.
+- This workflow correction uses only the existing GitHub Actions ephemeral PostgreSQL services; it does not target or change development databases. No BrowserStack tunnel/session or paid service is involved.

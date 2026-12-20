@@ -15,7 +15,10 @@ def validate_target(url, env, app_env, provider):
         and env.get("LLM_PROVIDER") == provider == "mock"
         and re.fullmatch(r"trulin_test_(?:cp|local|ci|fresh)_[0-9]{6,12}", name)
         and env.get("POSTGRES_DB") == url.database == name
-        and url.host == "postgres" and url.port == 5432 and url.username == "trulin_test"
+        # Compose-network tests use the postgres service alias. GitHub-hosted
+        # runner jobs use the published service port through loopback instead.
+        and url.host in {"postgres", "localhost", "127.0.0.1"}
+        and url.port == 5432 and url.username == "trulin_test"
         and not url.query
     ):
         raise RuntimeError("Explicit disposable Compose database with mock provider required")
