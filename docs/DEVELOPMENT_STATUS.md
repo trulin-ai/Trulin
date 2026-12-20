@@ -191,3 +191,11 @@ Production readiness: **NOT READY FOR PRODUCTION**.
 - GitHub Actions run `50590613444` passed on source commit `e6d411bf86c951013f67b2e63033241931227128`. Backend migration/schema checks passed and the two backend pytest groups reported **113/113** and **67/67**.
 - All nine Selenium scenarios passed in Chrome (**24.53s**), Firefox (**38.68s**), and Edge (**19.43s**). Frontend production build, production-mode security, Gitleaks secret scan, and CI Quality Gate Summary passed.
 - No BrowserStack Local or remote WebDriver session was run; successful BrowserStack verification is not claimed. Additional spend remains ₹0. The final docs-only update must receive its own green required-check run before PR #43 is merged.
+
+## Render frontend build failure: missing DOCX dependency (2026-12-20)
+
+- Render's clean build at `cca75e7c50661fdf0efc63caa80119c0e19ac77a` failed when Rollup could not resolve `docx-preview` imported by `frontend/src/components/document_viewers/DocxRawViewer.jsx`. The frontend manifest omitted this runtime dependency, although the lockfile still contained the `0.4.1` package record.
+- Restored `docx-preview` at `^0.4.1` in `frontend/package.json` and the lockfile root dependency map. The existing locked package record was retained.
+- Verification: manifest/lock dependency consistency passed; local Vite production build passed on Node.js `v22.20.0` with Vite `5.4.21` (1,906 modules, including the DOCX vendor chunk); `git diff --check` passed. The local build used existing `frontend/node_modules` and wrote output to an invocation-owned temporary directory.
+- An isolated `npm ci` attempt with its own temporary cache hit the local npm error `Exit handler never called!` and did not produce a usable Vite CLI. Therefore a full clean-install-plus-build has not been verified in this host, despite the successful Vite build. Render's reported four dependency audit findings were not changed by this correction.
+- No deployment verification is claimed. Render should run a new build after this correction is delivered to `main`.
