@@ -357,6 +357,10 @@ export default function ContextCuratorStudio({
     }
   };
 
+  const pendingConflictsCount = auditData?.health_scorecard?.pending_conflicts ?? conflicts.length;
+  const escalatedConflictsCount = conflicts.length;
+  const detectedOnlyCount = Math.max(0, pendingConflictsCount - escalatedConflictsCount);
+
   const scorecard = auditData?.health_scorecard || {
     overall_score: 100.0,
     grade: "A+",
@@ -366,7 +370,7 @@ export default function ContextCuratorStudio({
     total_documents: 0,
     total_claims: 0,
     active_claims: 0,
-    pending_conflicts: conflicts.length || 0
+    pending_conflicts: pendingConflictsCount
   };
 
   const issues = auditData?.issues || [];
@@ -479,7 +483,9 @@ export default function ContextCuratorStudio({
                   <div style={{ width: `${scorecard.contradiction_index}%`, height: '100%', background: '#EA580C', borderRadius: '2px' }} />
                 </div>
                 <div style={{ fontSize: '0.70rem', color: '#94A3B8', marginTop: '6px' }}>
-                  0 Conflicting Policy Rules
+                  {pendingConflictsCount === 0
+                    ? '0 Conflicting Policy Rules'
+                    : `${pendingConflictsCount} Conflicting Policy Rule${pendingConflictsCount === 1 ? '' : 's'}`}
                 </div>
               </div>
             </div>
@@ -574,16 +580,20 @@ export default function ContextCuratorStudio({
                 </span>
               </div>
               <div style={{ marginTop: '12px', marginBottom: '8px' }}>
-                <div style={{ fontSize: '1.85rem', fontWeight: 800, color: conflicts.length > 0 ? '#DC2626' : '#0F172A', letterSpacing: '-0.03em', lineHeight: 1.1 }}>
-                  {conflicts.length}
+                <div style={{ fontSize: '1.85rem', fontWeight: 800, color: pendingConflictsCount > 0 ? '#DC2626' : '#0F172A', letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+                  {pendingConflictsCount}
                 </div>
               </div>
               <div>
                 <div style={{ width: '100%', height: '4px', background: '#F1F5F9', borderRadius: '2px', overflow: 'hidden' }}>
-                  <div style={{ width: `${conflicts.length === 0 ? 100 : Math.max(15, 100 - conflicts.length * 20)}%`, height: '100%', background: '#EA580C', borderRadius: '2px' }} />
+                  <div style={{ width: `${pendingConflictsCount === 0 ? 100 : Math.max(15, 100 - pendingConflictsCount * 20)}%`, height: '100%', background: '#EA580C', borderRadius: '2px' }} />
                 </div>
                 <div style={{ fontSize: '0.70rem', color: '#94A3B8', marginTop: '6px' }}>
-                  {conflicts.length === 0 ? 'All Rules Synchronized' : 'Requires Review'}
+                  {pendingConflictsCount === 0
+                    ? 'All Rules Synchronized'
+                    : detectedOnlyCount > 0
+                      ? `${detectedOnlyCount} detected · ${escalatedConflictsCount} escalated`
+                      : 'Requires Review'}
                 </div>
               </div>
             </div>

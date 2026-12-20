@@ -166,9 +166,144 @@ Deductions from full and final salary may include asset retention, loans, and ta
 """
 
 
+def _match_gold_claims_one_to_one(
+    extracted_canonical: List[CandidateClaim],
+    gold_units: List[Dict[str, Any]],
+    source_text: str,
+) -> Dict[str, Any]:
+    """Strict 1:1 semantic, coordinate, modality, and unit matching (IA-02).
+
+    Prevents a single extracted claim from satisfying multiple gold claims,
+    rejects wrong values/units/modalities/subjects, and checks actual evidence
+    coordinates against source text or table row/column bindings.
+    """
+    import re
+
+    expected_flat: List[Dict[str, Any]] = []
+    for gu in gold_units:
+        for ec in gu["expected_claims"]:
+            expected_flat.append({"unit_id": gu["unit_id"], **ec})
+
+    def _grade_and_status(exp_subject: str):
+        m = re.search(r"Grade\s+(L\d+(?:\s+to\s+L\d+)?)\s*\((Probationary|Confirmed)", exp_subject, re.I)
+        if m:
+            return m.group(1).lower(), ("probation" if m.group(2).lower().startswith("prob") else "confirmed")
+        return None, None
+
+    def _is_match(cand: CandidateClaim, exp: Dict[str, Any]) -> bool:
+        unit_id = exp["unit_id"]
+        if unit_id.startswith("row_"):
+            grade, status = _grade_and_status(exp["subject"])
+            if not grade or not status:
+                return False
+            # Require table binding or structured cell evidence with exact grade + status + value + unit
+            cand_blob = f"{cand.subject} {cand.predicate} {cand.object} {' '.join(str(x) for x in (cand.conditions or []))}".lower()
+            tb = getattr(cand, "table_binding", None)
+            if tb:
+                row_match = (tb.row_key or "").strip().lower() == grade
+                col_match = status in (tb.column_header or "").strip().lower()
+            else:
+                row_match = bool(re.search(rf"\b{re.escape(grade)}\b", cand_blob))
+                col_match = status in cand_blob
+            val_match = (getattr(cand, "value", None) == exp.get("value")) or (
+                str(exp.get("value")) in str(cand.object or "")
+            )
+            unit_match = (str(getattr(cand, "unit", "") or "").strip().lower() == exp.get("unit", "").lower()) or (
+                exp.get("unit", "").lower() in str(cand.object or "").lower()
+            )
+            return row_match and col_match and val_match and unit_match
+
+        # Normative policy clauses: match domain entity + semantic intent
+        cand_blob = f"{cand.subject} {cand.predicate} {cand.object} {cand.claim_text}".lower()
+        clause_tokens = {
+            "clause_short_notice": ("short notice", "recover"),
+            "clause_laptop_retention": ("laptop", "asset"),
+            "clause_wfh_recovery": ("wfh allowance", "recover"),
+            "clause_joining_bonus": ("joining bonus", "offer letter"),
+            "clause_leave_recovery": ("excess leave", "recover"),
+            "clause_property_return": ("return", "property"),
+            "clause_confidentiality": ("unauthorized use", "prohibit"),
+        }
+        req = clause_tokens.get(unit_id)
+        if not req:
+            return False
+        return all(tok in cand_blob for tok in req)
+
+    matched_expected_idxs = set()
+    tp_pairs = []
+    false_positives = []
+    duplicate_predictions = []
+    modality_exact = 0
+    coord_exact = 0
+    unit_exact = 0
+    unit_total = 0
+
+    for cand in extracted_canonical:
+        hit_idx = None
+        for idx, exp in enumerate(expected_flat):
+            if idx in matched_expected_idxs:
+                continue
+            if _is_match(cand, exp):
+                hit_idx = idx
+                break
+        if hit_idx is None:
+            # Distinguish duplicate of an already-matched gold claim vs pure FP
+            if any(_is_match(cand, expected_flat[i]) for i in matched_expected_idxs):
+                duplicate_predictions.append(cand)
+            false_positives.append(cand)
+            continue
+
+        matched_expected_idxs.add(hit_idx)
+        exp = expected_flat[hit_idx]
+        tp_pairs.append((cand, exp))
+
+        # Strict modality check against expected label (NOT "any allowed modality")
+        if (str(cand.modality or "").strip().upper()) == str(exp.get("modality", "")).strip().upper():
+            modality_exact += 1
+
+        # Strict coordinate check against actual source text or matching row/col binding
+        tb = getattr(cand, "table_binding", None)
+        ev_span = (cand.evidence_text_span or "").strip()
+        if ev_span and ev_span in source_text:
+            coord_exact += 1
+        elif exp["unit_id"].startswith("row_") and tb and tb.row_index is not None and tb.col_index is not None:
+            grade, status = _grade_and_status(exp["subject"])
+            if grade and (tb.row_key or "").strip().lower() == grade and status in (tb.column_header or "").strip().lower():
+                coord_exact += 1
+
+        if exp.get("unit"):
+            unit_total += 1
+            if str(getattr(cand, "unit", "") or "").strip().lower() == exp["unit"].lower():
+                unit_exact += 1
+
+    false_negatives = [expected_flat[i] for i in range(len(expected_flat)) if i not in matched_expected_idxs]
+    tp = len(tp_pairs)
+    fp = len(false_positives)
+    fn = len(false_negatives)
+    precision = round(tp / (tp + fp), 4) if (tp + fp) else 0.0
+    recall = round(tp / (tp + fn), 4) if (tp + fn) else 0.0
+    coord_acc = round(coord_exact / tp, 4) if tp else 0.0
+    mod_acc = round(modality_exact / tp, 4) if tp else 0.0
+    unit_acc = round(unit_exact / unit_total, 4) if unit_total else 0.0
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "tp_pairs": tp_pairs,
+        "false_positives": false_positives,
+        "false_negatives": false_negatives,
+        "duplicate_predictions": duplicate_predictions,
+        "precision": precision,
+        "recall": recall,
+        "evidence_accuracy": coord_acc,
+        "modality_fidelity": mod_acc,
+        "unit_accuracy": unit_acc,
+    }
+
+
 @pytest.mark.asyncio
 async def test_gold_set_extraction_benchmark():
-    """Runs end-to-end benchmark on the gold-annotated document and computes metrics."""
+    """Runs strict 1:1 gold-set benchmark computing true TP/FP/FN precision and recall (IA-02)."""
     envelope = EnvelopeFactory.create_from_file_upload(
         filename="wingify_notice_period_policy.md",
         raw_bytes=DOCUMENT_TEXT.encode("utf-8"),
@@ -185,57 +320,92 @@ async def test_gold_set_extraction_benchmark():
     extracted_claims: List[CandidateClaim] = l5_result.candidates
     extracted_canonical = [c for c in extracted_claims if getattr(c, "is_canonical", True)]
 
-    # 1. Gate Evaluation for all extracted canonical claims
-    evaluated_claims = []
     approved_count = 0
-    modality_matches = 0
-    evidence_accurate_count = 0
-
     for c in extracted_canonical:
         gate_eval = ClaimLifecycleDecisionEngine.evaluate_candidate(c, envelope)
-        evaluated_claims.append(gate_eval)
         if gate_eval.lifecycle_decision == ClaimLifecycleDecision.APPROVE:
             approved_count += 1
 
-        # Check evidence grounding accuracy
-        if c.evidence_text_span and (
-            c.evidence_text_span in DOCUMENT_TEXT or getattr(c, "locator", {}).get("table_grid")
-        ):
-            evidence_accurate_count += 1
-
-        # Check modality preservation
-        if c.modality in ("POLICY_FACT", "OBLIGATION", "PROHIBITION", "PERMISSION"):
-            modality_matches += 1
-
-    # 2. Compute Benchmark Metrics
-    precision = round(approved_count / len(extracted_canonical), 4) if extracted_canonical else 0.0
-    recall = round(approved_count / TOTAL_EXPECTED_GOLD_CLAIMS, 4)
-    evidence_accuracy = round(evidence_accurate_count / len(extracted_canonical), 4) if extracted_canonical else 0.0
-    modality_fidelity = round(modality_matches / len(extracted_canonical), 4) if extracted_canonical else 0.0
+    m = _match_gold_claims_one_to_one(extracted_canonical, GOLD_ANNOTATED_UNITS, DOCUMENT_TEXT)
     unit_accounting_rate = l5_result.completeness_score
 
-    # Benchmarked Acceptance Thresholds:
-    # - Precision >= 90% (Accepted claims must be authoritative and supported)
-    # - Recall >= 90% (At least 16 of the 17 gold claims extracted)
-    # - Evidence Accuracy == 100% (Every claim must link to real source span/grid)
-    # - Modality Fidelity >= 95% (Imperative / permission operators preserved)
-    # - Unit Accounting == 100% (Zero uninspected document units)
+    print(f"\n--- GOLD-SET EXTRACTION BENCHMARK RESULTS (STRICT 1:1 IA-02) ---")
+    print(f"Extracted Canonical Claims: {len(extracted_canonical)} | Gate Approved: {approved_count}")
+    print(f"TP={m['tp']} FP={m['fp']} FN={m['fn']} Duplicates={len(m['duplicate_predictions'])}")
+    print(f"Claim Precision (TP/(TP+FP)): {m['precision'] * 100:.2f}%")
+    print(f"Claim Recall (TP/(TP+FN)):    {m['recall'] * 100:.2f}%")
+    print(f"Evidence Coordinate Accuracy: {m['evidence_accuracy'] * 100:.2f}%")
+    print(f"Modality Fidelity (Exact):    {m['modality_fidelity'] * 100:.2f}%")
+    print(f"Unit Accuracy (Exact):        {m['unit_accuracy'] * 100:.2f}%")
+    print(f"Unit Accounting Rate:         {unit_accounting_rate * 100:.2f}%")
+    if m["false_negatives"]:
+        print(f"Missing FN: {[fn['unit_id'] + ':' + fn['subject'] for fn in m['false_negatives']]}")
+    if m["false_positives"]:
+        print(f"Extra FP:   {[(fp.subject, fp.predicate, fp.object) for fp in m['false_positives']]}")
+    print(f"----------------------------------------------------------------\n")
 
-    print(f"\n--- GOLD-SET EXTRACTION BENCHMARK RESULTS ---")
-    print(f"Extracted Canonical Claims: {len(extracted_canonical)}")
-    print(f"Approved Claims: {approved_count} / {TOTAL_EXPECTED_GOLD_CLAIMS} expected gold claims")
-    print(f"Claim Precision: {precision * 100:.2f}%")
-    print(f"Claim Recall: {recall * 100:.2f}%")
-    print(f"Evidence Coordinate Accuracy: {evidence_accuracy * 100:.2f}%")
-    print(f"Modality Fidelity: {modality_fidelity * 100:.2f}%")
-    print(f"Unit Accounting Rate: {unit_accounting_rate * 100:.2f}%")
-    print(f"---------------------------------------------\n")
-
-    assert precision >= 0.90, f"Precision sub-threshold: {precision * 100:.1f}%"
-    assert recall >= 0.90, f"Recall sub-threshold: {recall * 100:.1f}% ({approved_count}/{TOTAL_EXPECTED_GOLD_CLAIMS})"
-    assert evidence_accuracy == 1.0, f"Evidence accuracy below 100%: {evidence_accuracy * 100:.1f}%"
-    assert modality_fidelity >= 0.95, f"Modality fidelity sub-threshold: {modality_fidelity * 100:.1f}%"
+    assert m["precision"] >= 0.90, f"Precision sub-threshold: {m['precision'] * 100:.1f}% (TP={m['tp']}, FP={m['fp']})"
+    assert m["recall"] >= 0.90, f"Recall sub-threshold: {m['recall'] * 100:.1f}% (TP={m['tp']}, FN={m['fn']})"
+    assert m["evidence_accuracy"] == 1.0, f"Evidence accuracy below 100%: {m['evidence_accuracy'] * 100:.1f}%"
+    assert m["modality_fidelity"] >= 0.95, f"Modality fidelity sub-threshold: {m['modality_fidelity'] * 100:.1f}%"
     assert unit_accounting_rate == 1.0, f"Completeness ledger did not account for 100% of units: {unit_accounting_rate}"
+
+
+def test_ia02_benchmark_self_test_detects_wrong_modality_duplicates_and_bad_coords():
+    """IA-02 self-test proving wrong claims, reversed modality, bad coords, and duplicates lower metrics."""
+    env = _get_benchmark_envelope()
+    good = CandidateClaim.create(
+        envelope_id=env.envelope_id,
+        unit_id="u1",
+        asset_id=env.asset_id,
+        claim_text="Employees must return all Wingify property upon offboarding.",
+        subject="Employees",
+        predicate="return",
+        object_="all Wingify property",
+        evidence_text_span="Employees must return all Wingify property upon offboarding.",
+        modality="OBLIGATION",
+    )
+    wrong_mod_dup = CandidateClaim.create(
+        envelope_id=env.envelope_id,
+        unit_id="u2",
+        asset_id=env.asset_id,
+        claim_text="Employees must return all Wingify property upon offboarding.",
+        subject="Employees",
+        predicate="return",
+        object_="all Wingify property",
+        evidence_text_span="FABRICATED SPAN NOT IN SOURCE",
+        modality="PERMISSION",
+    )
+    res_dup = _match_gold_claims_one_to_one([good, wrong_mod_dup], [GOLD_ANNOTATED_UNITS[10]], DOCUMENT_TEXT)
+    assert res_dup["tp"] == 1
+    assert res_dup["fp"] == 1
+    assert len(res_dup["duplicate_predictions"]) == 1
+    assert res_dup["precision"] == 0.5
+
+    res_bad = _match_gold_claims_one_to_one([wrong_mod_dup], [GOLD_ANNOTATED_UNITS[10]], DOCUMENT_TEXT)
+    assert res_bad["tp"] == 1
+    assert res_bad["modality_fidelity"] == 0.0
+    assert res_bad["evidence_accuracy"] == 0.0
+
+    # Wrong identity (unrelated subject/object) -> TP=0, FP=1, FN=1
+    wrong_identity = CandidateClaim.create(
+        envelope_id=env.envelope_id,
+        unit_id="u3",
+        asset_id=env.asset_id,
+        claim_text="Contractors may keep travel rewards upon resignation.",
+        subject="Contractors",
+        predicate="keep",
+        object_="travel rewards",
+        evidence_text_span="Employees must return all Wingify property upon offboarding.",
+        modality="PERMISSION",
+    )
+    res_wrong = _match_gold_claims_one_to_one([wrong_identity], [GOLD_ANNOTATED_UNITS[10]], DOCUMENT_TEXT)
+    assert res_wrong["tp"] == 0 and res_wrong["fp"] == 1 and res_wrong["fn"] == 1
+
+    # Missing claim -> TP=0, FP=0, FN=1, recall=0.0
+    res_missing = _match_gold_claims_one_to_one([], [GOLD_ANNOTATED_UNITS[10]], DOCUMENT_TEXT)
+    assert res_missing["tp"] == 0 and res_missing["fp"] == 0 and res_missing["fn"] == 1
+    assert res_missing["recall"] == 0.0
 
 
 # =========================================================================

@@ -10,6 +10,7 @@ from app.db.models.folder import Folder
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.main import app
+from app.core.security import create_access_token
 from app.services.folder_service import FolderService
 
 
@@ -20,9 +21,11 @@ async def db():
 
 
 @pytest.fixture
-async def client():
+async def client(setup_test_org):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
+        token = create_access_token(subject=str(setup_test_org["user_id"]), claims={"session_id": setup_test_org["session"]})
+        c.headers.update({"Authorization": f"Bearer {token}", "X-Workspace-Id": "test"})
         yield c
 
 
@@ -34,6 +37,7 @@ async def setup_test_org(db: AsyncSession):
 
     org = Organization(
         id=org_id,
+        governance_config={"workspaces": [{"id": "test", "name": "Test"}]},
         name=f"Test Org {str(org_id)[:8]}",
         slug=f"test-org-{str(org_id)[:8]}",
     )
@@ -46,18 +50,19 @@ async def setup_test_org(db: AsyncSession):
         email=f"admin-{str(user_id)[:8]}@test.local",
         name="Test Admin",
         role="admin",
+        active_session_id=str(uuid.uuid4()),
     )
     db.add(user)
     await db.commit()
 
-    return {"org_id": org_id, "user_id": user_id}
+    return {"org_id": org_id, "user_id": user_id, "session": user.active_session_id}
 
 
 @pytest.mark.asyncio
 async def test_inbox_idempotency_and_uniqueness(setup_test_org, db: AsyncSession):
     """Verify each organization receives exactly one system Inbox, and provision is idempotent."""
     org_id = setup_test_org["org_id"]
-    service = FolderService(db)
+    service = FolderService(db, "test")
 
     # 1. Provision inbox
     inbox1 = await service.ensure_system_inbox(org_id)
@@ -72,6 +77,7 @@ async def test_inbox_idempotency_and_uniqueness(setup_test_org, db: AsyncSession
 
     # 3. Direct DB attempt to insert second is_system=TRUE inbox must violate unique index
     dup_inbox = Folder(
+        workspace_id="test",
         id=uuid.uuid4(),
         organization_id=org_id,
         name="Second Inbox",
@@ -89,7 +95,7 @@ async def test_inbox_idempotency_and_uniqueness(setup_test_org, db: AsyncSession
 async def test_prevent_inbox_deletion_and_rename(setup_test_org, client: AsyncClient, db: AsyncSession):
     """System Inbox cannot be renamed, moved, or deleted."""
     org_id = setup_test_org["org_id"]
-    service = FolderService(db)
+    service = FolderService(db, "test")
     inbox = await service.ensure_system_inbox(org_id)
     await db.commit()
 
@@ -255,7 +261,7 @@ async def test_safe_move_depth_propagation(setup_test_org, client: AsyncClient):
 async def test_deletion_policy_non_empty_blocked(setup_test_org, client: AsyncClient, db: AsyncSession):
     """Deleting folders with subfolders or documents is blocked; empty ordinary folders delete cleanly."""
     org_id = setup_test_org["org_id"]
-    service = FolderService(db)
+    service = FolderService(db, "test")
 
     # 1. Folder with subfolder
     p = (await client.post("/v1/folders", params={"organization_id": str(org_id)}, json={"name": "ParentFolder"})).json()
@@ -379,7 +385,7 @@ async def test_slack_5_tier_folder_hierarchy_and_routing(setup_test_org, db: Asy
     from app.db.models.data_source import DataSource
 
     org_id = setup_test_org["org_id"]
-    service = FolderService(db)
+    service = FolderService(db, "test")
 
     # 1. Provision Slack channel hierarchy for #social
     msgs_folder, docs_folder = await service.ensure_slack_hierarchy(org_id, "#social")

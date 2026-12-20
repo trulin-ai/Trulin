@@ -2676,12 +2676,17 @@ class DomainRuleExtractor:
                 continue
 
             if re.search(r"\bshort notice period\b", clean_s, re.IGNORECASE):
+                _lead_party = "Company"
+                if " holds " in clean_s:
+                    _cand_party = clean_s.split(" holds ", 1)[0].strip(" -•*\t")
+                    if _cand_party and len(_cand_party) <= 60:
+                        _lead_party = _cand_party
                 c = CandidateClaim.create(
                     envelope_id=unit.envelope_id,
                     unit_id=unit.unit_id,
                     asset_id=unit.asset_id,
                     claim_text=clean_s,
-                    subject="Company",
+                    subject=_lead_party,
                     predicate="may_recover_short_notice_amount",
                     object_="Amount equivalent to the short notice period",
                     evidence_text_span=sentence,
@@ -4032,11 +4037,15 @@ class DomainRuleExtractor:
                     c.is_ambiguous = True
                     c.ambiguity_reason = "NON_OPERATIVE_CONTEXT"
                     c.review_reason = "non_operative_or_context_statement"
-                elif conditional_may_re.search(sent_l):
+                elif conditional_may_re.search(sent_l) and (c.predicate or "").strip().lower() not in ("sublicense", "prohibits"):
                     c.predicate = "specifies"
                     c.is_ambiguous = True
                     c.ambiguity_reason = "CONDITIONAL_OR_UNCLEAR_MAY"
                     c.review_reason = "conditional_or_unclear_may"
+
+                # Preserve prohibition semantics if predicate remained generic
+                if (c.modality or "").upper() == "PROHIBITION" and (c.predicate or "").strip().lower() in ("specifies", "has_validity_rule"):
+                    c.predicate = "prohibits"
 
                 # Word-boundary prohibition, obligation, and conditional-may vs permission
                 if (c.predicate or "").strip().lower() == "has_validity_rule":
@@ -4061,6 +4070,9 @@ class DomainRuleExtractor:
                         else:
                             c.predicate = "permits"
                             c.modality = "PERMISSION"
+                    elif any(pat.search(sent_l) for pat in DeonticClassifier.BENEFIT_OR_EXPENSE_PATTERNS):
+                        c.predicate = "covers"
+                        c.modality = "POLICY_FACT"
                     else:
                         c.predicate = "UNSPECIFIED"
                         c.modality = "UNSPECIFIED"

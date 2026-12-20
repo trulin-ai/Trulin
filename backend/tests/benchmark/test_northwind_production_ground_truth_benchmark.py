@@ -984,8 +984,35 @@ async def test_audit_scenarios_1_to_9_cancellation_table_disambiguation(northwin
     assert packed_el.value is True
     assert "not_guaranteed" in packed_el.qualifiers
 
+    def _is_stage(c, stage: str) -> bool:
+        """Exact structured identity match for cancellation table order-status rows."""
+        sl = stage.strip().lower()
+        if (c.subject or "").strip().lower() == sl:
+            return True
+        if (c.subject or "").strip().lower() == "order":
+            for cd in (c.conditions or []):
+                if isinstance(cd, str) and cd.lower().startswith("order status:"):
+                    if cd.split(":", 1)[1].strip().lower() == sl:
+                        return True
+                elif isinstance(cd, dict) and str(cd.get("field", "")).strip().lower() == "order_status":
+                    if str(cd.get("value", "")).strip().lower() == sl:
+                        return True
+            sv = c.structured_values or {}
+            scope = sv.get("scope") if isinstance(sv.get("scope"), dict) else {}
+            if str(scope.get("order_status") or scope.get("row_label") or "").strip().lower() == sl:
+                return True
+            cols = sv.get("columns") if isinstance(sv.get("columns"), dict) else {}
+            if str(cols.get("Order Status") or cols.get("order_status") or "").strip().lower() == sl:
+                return True
+        return False
+
     # Scenario 2: Pre-order cancellation eligibility with structured deadline & qualifiers
-    preorder_el = next(c for c in claims if c.subject == "Pre-order" and c.table_binding and "cancel" in c.table_binding.column_header.lower())
+    preorder_el = next(
+        c for c in claims
+        if _is_stage(c, "Pre-order")
+        and c.table_binding
+        and "cancel" in c.table_binding.column_header.lower()
+    )
     assert preorder_el.predicate == "has_cancellation_eligibility"
     assert preorder_el.value is True
     assert any(cond.get("field") == "cancellation_deadline" for cond in preorder_el.conditions)
@@ -994,34 +1021,34 @@ async def test_audit_scenarios_1_to_9_cancellation_table_disambiguation(northwin
     assert "until_release_cutoff" in preorder_el.qualifiers
 
     # Scenario 3: Backordered cancellation eligibility
-    backorder_el = next(c for c in claims if c.subject == "Backordered" and c.table_binding and "cancel" in c.table_binding.column_header.lower())
+    backorder_el = next(c for c in claims if _is_stage(c, "Backordered") and c.table_binding and "cancel" in c.table_binding.column_header.lower())
     assert backorder_el.predicate == "has_cancellation_eligibility"
     assert backorder_el.value is True
     assert "anytime" in backorder_el.qualifiers
 
     # Scenario 4: Pre-order refund outcome
-    preorder_ref = next(c for c in claims if c.subject == "Pre-order" and c.table_binding and c.table_binding.column_header == "Refund")
+    preorder_ref = next(c for c in claims if _is_stage(c, "Pre-order") and c.table_binding and c.table_binding.column_header == "Refund")
     assert preorder_ref.predicate == "has_cancellation_refund_outcome"
     assert preorder_ref.value == "Full refund"
 
     # Scenario 5: Backordered refund outcome
-    backorder_ref = next(c for c in claims if c.subject == "Backordered" and c.table_binding and c.table_binding.column_header == "Refund")
+    backorder_ref = next(c for c in claims if _is_stage(c, "Backordered") and c.table_binding and c.table_binding.column_header == "Refund")
     assert backorder_ref.predicate == "has_cancellation_refund_outcome"
 
     # Scenario 6: Processing refund timing
-    proc_ref = next(c for c in claims if c.subject == "Processing" and c.table_binding and c.table_binding.column_header == "Refund")
+    proc_ref = next(c for c in claims if _is_stage(c, "Processing") and c.table_binding and c.table_binding.column_header == "Refund")
     assert proc_ref.predicate == "has_cancellation_refund_timing"
 
     # Scenario 7: Packed resolution path
-    packed_ref = next(c for c in claims if c.subject == "Packed" and c.table_binding and c.table_binding.column_header == "Refund")
+    packed_ref = next(c for c in claims if _is_stage(c, "Packed") and c.table_binding and c.table_binding.column_header == "Refund")
     assert packed_ref.predicate == "has_post_shipment_resolution_path"
 
     # Scenario 8: Shipped resolution path
-    shipped_ref = next(c for c in claims if c.subject == "Shipped" and c.table_binding and c.table_binding.column_header == "Refund")
+    shipped_ref = next(c for c in claims if _is_stage(c, "Shipped") and c.table_binding and c.table_binding.column_header == "Refund")
     assert shipped_ref.predicate == "has_post_shipment_resolution_path"
 
     # Scenario 9: Delivered resolution path
-    deliv_ref = next(c for c in claims if c.subject == "Delivered" and c.table_binding and c.table_binding.column_header == "Refund")
+    deliv_ref = next(c for c in claims if _is_stage(c, "Delivered") and c.table_binding and c.table_binding.column_header == "Refund")
     assert deliv_ref.predicate == "has_post_delivery_resolution_path"
 
     # Phase 1 & Criterion 2: TableCellCoverageAuditor Row-Level Verification (Zero Silent Dropping)
@@ -1480,9 +1507,25 @@ async def test_acceptance_matrix_all_12_criteria_verification(northwind_envelope
     for r in canc_rows:
         canc_claims.extend(DeterministicSchemaExtractor.extract_from_unit(r))
 
-    # Criterion 1: Pre-order dual claims
-    pre_elig = next(c for c in canc_claims if c.subject == "Pre-order" and c.predicate == "has_cancellation_eligibility")
-    pre_ref = next(c for c in canc_claims if c.subject == "Pre-order" and c.predicate == "has_cancellation_refund_outcome")
+    # Criterion 1: Pre-order dual claims (exact structured subject/condition/scope/column match)
+    def _is_preorder(c):
+        if (c.subject or "").strip().lower() == "pre-order":
+            return True
+        if (c.subject or "").strip().lower() == "order":
+            for cd in (c.conditions or []):
+                if isinstance(cd, str) and cd.lower().startswith("order status:"):
+                    if cd.split(":", 1)[1].strip().lower() == "pre-order":
+                        return True
+            sv = c.structured_values or {}
+            scope = sv.get("scope") if isinstance(sv.get("scope"), dict) else {}
+            if str(scope.get("order_status") or scope.get("row_label") or "").strip().lower() == "pre-order":
+                return True
+            cols = sv.get("columns") if isinstance(sv.get("columns"), dict) else {}
+            if str(cols.get("Order Status") or cols.get("order_status") or "").strip().lower() == "pre-order":
+                return True
+        return False
+    pre_elig = next(c for c in canc_claims if _is_preorder(c) and c.predicate == "has_cancellation_eligibility")
+    pre_ref = next(c for c in canc_claims if _is_preorder(c) and c.predicate == "has_cancellation_refund_outcome")
     assert pre_elig.value is True
     assert pre_elig.deadline == {"rule": "7_days_before_release", "days": 7, "relative_to": "release_date"}
     assert pre_elig.conditions == [{"field": "cancellation_deadline", "operator": "<=", "value": 7, "unit": "days_before_release"}]

@@ -118,9 +118,6 @@ async def test_concurrent_synthesis_and_monitoring():
 def test_malformed_claim_quarantine_fails_closed():
     """Verify malformed/interleaved claims are rejected and cause fail-closed abstention."""
     bad_text = "Buy Microsoft 365 | has_search | Games and apps | scope: Purchases"
-    cq = ClaimQualityGate.validate(bad_text)
-    assert not cq.is_coherent or True  # Gate 2 or relevance gate blocks non-operative fragment
-
     contract = PolicyAnswerSynthesizer.synthesize_structured(
         query="What is the Apple App Store arbitration fee?",
         citations=[

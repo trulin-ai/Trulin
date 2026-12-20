@@ -26,24 +26,25 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_DB: context_trust_test
-          POSTGRES_USER: context_user
-          POSTGRES_PASSWORD: context_password
+          POSTGRES_DB: trulin_test_ci_20261220
+          POSTGRES_USER: trulin_test
+          POSTGRES_PASSWORD: ci-test-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U context_user -d context_trust_test"
+          --health-cmd "pg_isready -U trulin_test -d trulin_test_ci_20261220"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
 
     env:
-      DATABASE_URL: postgresql+asyncpg://context_user:context_password@localhost:5432/context_trust_test
+      DATABASE_URL: postgresql+asyncpg://trulin_test:ci-test-password@localhost:5432/trulin_test_ci_20261220
       POSTGRES_SERVER: localhost
       POSTGRES_PORT: 5432
-      POSTGRES_DB: context_trust_test
-      POSTGRES_USER: context_user
-      POSTGRES_PASSWORD: context_password
+      POSTGRES_DB: trulin_test_ci_20261220
+      POSTGRES_USER: trulin_test
+      POSTGRES_PASSWORD: ci-test-password
+      TRULIN_DISPOSABLE_DB: trulin_test_ci_20261220
       APP_ENV: test
       LLM_PROVIDER: mock
       SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long
@@ -216,24 +217,25 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_DB: context_trust_test
-          POSTGRES_USER: context_user
-          POSTGRES_PASSWORD: context_password
+          POSTGRES_DB: trulin_test_ci_20261220
+          POSTGRES_USER: trulin_test
+          POSTGRES_PASSWORD: ci-test-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U context_user -d context_trust_test"
+          --health-cmd "pg_isready -U trulin_test -d trulin_test_ci_20261220"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
 
     env:
-      DATABASE_URL: postgresql+asyncpg://context_user:context_password@localhost:5432/context_trust_test
+      DATABASE_URL: postgresql+asyncpg://trulin_test:ci-test-password@localhost:5432/trulin_test_ci_20261220
       POSTGRES_SERVER: localhost
       POSTGRES_PORT: 5432
-      POSTGRES_DB: context_trust_test
-      POSTGRES_USER: context_user
-      POSTGRES_PASSWORD: context_password
+      POSTGRES_DB: trulin_test_ci_20261220
+      POSTGRES_USER: trulin_test
+      POSTGRES_PASSWORD: ci-test-password
+      TRULIN_DISPOSABLE_DB: trulin_test_ci_20261220
       APP_ENV: test
       LLM_PROVIDER: mock
       SECRET_KEY: ci-test-secret-key-at-least-thirty-two-chars-long

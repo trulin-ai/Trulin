@@ -1,9 +1,9 @@
 fastapi
 uvicorn[standard]
 
-sqlalchemy
+sqlalchemy>=2.0,<2.1
 asyncpg
-alembic
+alembic>=1.19,<1.20
 
 pydantic
 pydantic-settings

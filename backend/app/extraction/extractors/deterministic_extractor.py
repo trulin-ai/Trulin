@@ -963,6 +963,19 @@ class DeterministicSchemaExtractor:
 
                 from app.validation_gate.evaluators import TableCellCoverageAuditor
                 claims = TableCellCoverageAuditor.audit_and_reconcile(unit, claims)
+                from app.core.config import settings as _hdr_cfg
+                if getattr(_hdr_cfg, "enable_table_header_readable_claims", False):
+                    _raw_hdrs = [str(h).strip() for h in (getattr(unit, "column_headers", None) or cols.keys())]
+                    _ph_re = re.compile(r"^(?:col(?:umn)?_?\d+|)$", re.IGNORECASE)
+                    if _raw_hdrs and any(_ph_re.match(h) for h in _raw_hdrs):
+                        _raw_line = s_data.get("raw_row_line") or unit.content_text
+                        for _c in claims:
+                            _c.readable_claim = None
+                            _c.review_reason = "unresolved_table_context"
+                            _c.is_ambiguous = True
+                            _c.ambiguity_reason = "UNRESOLVED_TABLE_CONTEXT"
+                            if _raw_line:
+                                _c.evidence_text_span = _raw_line
 
         # 4. BI Metric Rule
         elif b_type == "metric_definition":

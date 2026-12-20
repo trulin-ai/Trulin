@@ -12,6 +12,7 @@ from app.db.models.claim_evidence import ClaimEvidence
 from app.db.models.claim_trust_score import ClaimTrustScore
 from app.db.models.claim_validity import ClaimValidity
 from app.db.models.data_source import DataSource
+from app.db.repositories.claim_repository import conflict_scope, scoped_claim_ids
 from app.db.models.decision_evaluation import DecisionEvaluation
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
@@ -30,44 +31,22 @@ class LineageService:
         organization_id: uuid.UUID,
         workspace_id: Optional[str | uuid.UUID],
     ) -> Optional[Set[uuid.UUID]]:
-        """Resolves a workspace_id (Folder UUID) to its Folder subtree within organization_id."""
-        if workspace_id is None or str(workspace_id).lower() in ("all", "default", ""):
-            return None
-        try:
-            ws_uuid = workspace_id if isinstance(workspace_id, uuid.UUID) else uuid.UUID(str(workspace_id))
-        except Exception:
-            # Logical UI workspace slugs (e.g. 'ws_83659a4d26' for General Workspace) do not map to a Folder UUID
-            return None
-
-        res = await self.db.execute(
-            select(Folder.id, Folder.parent_id).where(Folder.organization_id == organization_id)
-        )
-        children_map: Dict[Optional[uuid.UUID], List[uuid.UUID]] = {}
-        all_ids: Set[uuid.UUID] = set()
-        for fid, pid in res.all():
-            all_ids.add(fid)
-            children_map.setdefault(pid, []).append(fid)
-
-        if ws_uuid not in all_ids:
-            return {ws_uuid}
-
-        allowed: Set[uuid.UUID] = set()
-        queue = [ws_uuid]
-        while queue:
-            curr = queue.pop(0)
-            if curr in allowed:
-                continue
-            allowed.add(curr)
-            queue.extend(children_map.get(curr, []))
-        return allowed
+        """Resolve logical workspace keys. Unknown keys never grant tenant-wide access."""
+        if not organization_id or not workspace_id:
+            return set()
+        return set(await self.db.scalars(select(Folder.id).where(
+            Folder.organization_id == organization_id, Folder.workspace_id == str(workspace_id)
+        )))
 
     async def get_lineage_graph(
         self,
         organization_id: uuid.UUID,
         workspace_id: Optional[uuid.UUID] = None,
+        allowed_folder_ids: Optional[Set[uuid.UUID]] = None,
     ) -> Dict[str, Any]:
         """Builds a scoped DAG representing sources -> documents -> evidence -> claims -> conflicts -> decisions."""
-        allowed_folder_ids = await self._resolve_workspace_folder_ids(organization_id, workspace_id)
+        if allowed_folder_ids is None:
+            allowed_folder_ids = await self._resolve_workspace_folder_ids(organization_id, workspace_id)
 
         # 1. Fetch Data Sources
         stmt_sources = select(DataSource).where(DataSource.organization_id == organization_id)
@@ -98,7 +77,7 @@ class LineageService:
         )
         if allowed_folder_ids is not None:
             stmt_claims = stmt_claims.where(
-                Claim.evidence.any(ClaimEvidence.document.has(Document.folder_id.in_(allowed_folder_ids)))
+                Claim.id.in_(scoped_claim_ids(organization_id, allowed_folder_ids))
             )
         res_claims = await self.db.execute(stmt_claims)
         claims = res_claims.scalars().all()
@@ -109,7 +88,7 @@ class LineageService:
         ClaimA = aliased(Claim)
         ClaimB = aliased(Claim)
         stmt_conflicts = (
-            select(ClaimConflict)
+            select(ClaimConflict).where(conflict_scope(scoped_claim_ids(organization_id, allowed_folder_ids)))
             .join(ClaimA, ClaimConflict.claim_a_id == ClaimA.id)
             .join(ClaimB, ClaimConflict.claim_b_id == ClaimB.id)
             .where(
@@ -141,10 +120,9 @@ class LineageService:
         nodes: List[Dict[str, Any]] = []
         edges: List[Dict[str, Any]] = []
 
-        # Also fetch any referenced source_ids across all orgs so we can classify file uploads vs external connectors accurately
-        all_src_stmt = select(DataSource)
-        all_src_res = await self.db.execute(all_src_stmt)
-        all_sources_map = {s.id: s for s in all_src_res.scalars().all()}
+        used_sources = {doc.source_id for doc in documents}
+        sources = [src for src in sources if src.id in used_sources]
+        all_sources_map = {src.id: src for src in sources}
 
         def _is_file_upload_source(src_obj: Optional[DataSource]) -> bool:
             if not src_obj:
@@ -206,7 +184,7 @@ class LineageService:
                     "parentSourceType": parent_src.source_type if parent_src else "file",
                 }
             })
-            if doc.source_id and not _is_file_upload_source(parent_src):
+            if parent_src and not _is_file_upload_source(parent_src):
                 edges.append({
                     "id": f"e_src_{doc.source_id}_doc_{doc.id}",
                     "source": f"src_{doc.source_id}",
@@ -367,6 +345,11 @@ class LineageService:
 
         # Build Decision Nodes & Edges
         for dec in decisions:
+            if not dec.context_items or not all(
+                isinstance(item, dict) and str(item.get("claim_id")) in allowed_claim_by_str
+                for item in dec.context_items
+            ):
+                continue
             dec_node_id = f"dec_{dec.id}"
             nodes.append({
                 "id": dec_node_id,
@@ -444,11 +427,16 @@ class LineageService:
         claim_id: uuid.UUID,
         organization_id: Optional[uuid.UUID] = None,
         workspace_id: Optional[uuid.UUID] = None,
+        allowed_folder_ids: Optional[Set[uuid.UUID]] = None,
     ) -> Dict[str, Any]:
         """Calculates downstream blast radius of deprecating or updating an authorized claim."""
+        if allowed_folder_ids is None:
+            allowed_folder_ids = await self._resolve_workspace_folder_ids(organization_id, workspace_id)
         stmt = (
             select(Claim)
-            .where(Claim.id == claim_id)
+            .where(Claim.id == claim_id, Claim.id.in_(scoped_claim_ids(
+                organization_id, allowed_folder_ids
+            )))
             .options(
                 selectinload(Claim.trust_scores),
                 selectinload(Claim.validity_records),
@@ -464,7 +452,8 @@ class LineageService:
         if not claim:
             return {"error": "Claim not found in authorized scope", "claim_id": str(claim_id)}
 
-        allowed_folder_ids = await self._resolve_workspace_folder_ids(claim.organization_id, workspace_id)
+        if allowed_folder_ids is None:
+            allowed_folder_ids = await self._resolve_workspace_folder_ids(claim.organization_id, workspace_id)
         if allowed_folder_ids is not None:
             in_ws = any(
                 ev.document and ev.document.folder_id in allowed_folder_ids
@@ -475,7 +464,7 @@ class LineageService:
 
         # 1. Connected Conflicts (verify BOTH sides belong to authorized org & workspace)
         stmt_conflicts = (
-            select(ClaimConflict)
+            select(ClaimConflict).where(conflict_scope(scoped_claim_ids(organization_id, allowed_folder_ids)))
             .where(or_(ClaimConflict.claim_a_id == claim_id, ClaimConflict.claim_b_id == claim_id))
             .options(
                 selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
@@ -514,7 +503,12 @@ class LineageService:
         all_decisions = res_decisions.scalars().all()
 
         impacted_decisions = []
+        visible = {str(cid) for cid in await self.db.scalars(scoped_claim_ids(organization_id, allowed_folder_ids))}
         for dec in all_decisions:
+            if not dec.context_items or not all(
+                isinstance(item, dict) and str(item.get("claim_id")) in visible for item in dec.context_items
+            ):
+                continue
             items_list = dec.context_items if dec.context_items and isinstance(dec.context_items, list) else []
             for item in items_list:
                 item_text = item.get("claim", "") if isinstance(item, dict) else str(item)

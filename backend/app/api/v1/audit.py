@@ -19,6 +19,9 @@ from app.db.models.decision_evaluation import DecisionEvaluation
 from app.db.models.document import Document
 from app.db.models.organization import Organization
 
+from app.api.resource_access import workspace_access, workspace_claim_ids, decision_scope
+from app.core.permissions import Permission
+
 router = APIRouter(prefix="/audit", tags=["Audit Trail & Lineage Explorer"])
 
 
@@ -226,13 +229,14 @@ def compute_financial_liability(logs: List[DecisionEvaluation]) -> tuple[float, 
 # -------------------------------------------------------------
 @router.get("/summary", response_model=AuditSummaryResponse)
 async def get_audit_summary(
-    organization_id: Optional[str] = None,
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Returns aggregated compliance, financial liability avoided, and decision safety summary metrics."""
-    org_id = uuid.UUID(organization_id) if organization_id else uuid.UUID("11111111-1111-1111-1111-111111111111")
+    org_id = scope[0]
+    visible = await workspace_claim_ids(scope, db)
     
-    query = select(DecisionEvaluation).where(DecisionEvaluation.organization_id == org_id)
+    query = select(DecisionEvaluation).where(decision_scope(scope, visible))
     res = await db.execute(query)
     logs = res.scalars().all()
 
@@ -280,18 +284,19 @@ async def get_audit_summary(
 
 @router.get("/logs", response_model=AuditLogListResponse)
 async def list_audit_logs(
-    organization_id: Optional[str] = None,
     verdict: Optional[str] = Query(None, description="Filter by verdict: ALLOW, BLOCK, REVIEW, CLARIFY"),
     risk: Optional[str] = Query(None, description="Filter by risk: LOW, MEDIUM, HIGH"),
     search: Optional[str] = Query(None, description="Search prompt, actor ID, or audit ID"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Lists immutable audit records with filtering, search, and pagination."""
-    org_id = uuid.UUID(organization_id) if organization_id else uuid.UUID("11111111-1111-1111-1111-111111111111")
+    org_id = scope[0]
+    visible = await workspace_claim_ids(scope, db)
     
-    query = select(DecisionEvaluation).where(DecisionEvaluation.organization_id == org_id)
+    query = select(DecisionEvaluation).where(decision_scope(scope, visible))
 
     if verdict and verdict.lower() != "all":
         query = query.where(DecisionEvaluation.verdict == verdict.upper())
@@ -355,14 +360,15 @@ async def list_audit_logs(
 
 @router.get("/export")
 async def export_audit_bundle(
-    organization_id: Optional[str] = None,
     format: str = Query("json", description="Export format: json or csv"),
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Exports full immutable audit history for SOC2 / ISO 42001 / EU AI Act compliance evidence."""
-    org_id = uuid.UUID(organization_id) if organization_id else uuid.UUID("11111111-1111-1111-1111-111111111111")
+    org_id = scope[0]
+    visible = await workspace_claim_ids(scope, db)
     
-    query = select(DecisionEvaluation).where(DecisionEvaluation.organization_id == org_id).order_by(DecisionEvaluation.created_at.desc())
+    query = select(DecisionEvaluation).where(decision_scope(scope, visible)).order_by(DecisionEvaluation.created_at.desc())
     res = await db.execute(query)
     logs = res.scalars().all()
 
@@ -695,12 +701,13 @@ def generate_html_dossier(data: Dict[str, Any]) -> str:
 # -------------------------------------------------------------
 @router.get("/roi", response_model=AuditRoiResponse)
 async def get_audit_roi(
-    organization_id: Optional[str] = None,
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Calculates executive ROI and total dollar financial liability prevented across all blocked agent actions."""
-    org_id = uuid.UUID(organization_id) if organization_id else uuid.UUID("11111111-1111-1111-1111-111111111111")
-    query = select(DecisionEvaluation).where(DecisionEvaluation.organization_id == org_id)
+    org_id = scope[0]
+    visible = await workspace_claim_ids(scope, db)
+    query = select(DecisionEvaluation).where(decision_scope(scope, visible))
     res = await db.execute(query)
     logs = res.scalars().all()
 
@@ -722,12 +729,13 @@ async def get_audit_roi(
 
 @router.get("/compliance-dossier")
 async def get_compliance_dossier(
-    organization_id: Optional[str] = None,
     format: str = Query("json", description="Output format: json, markdown, html"),
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Generates an official AI Governance & Decision Safety Compliance Dossier aligned with NIST AI 600-1 and EU AI Act."""
-    org_id = uuid.UUID(organization_id) if organization_id else uuid.UUID("11111111-1111-1111-1111-111111111111")
+    org_id = scope[0]
+    visible = await workspace_claim_ids(scope, db)
     
     org_res = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_res.scalar_one_or_none()
@@ -735,25 +743,29 @@ async def get_compliance_dossier(
 
     dec_res = await db.execute(
         select(DecisionEvaluation)
-        .where(DecisionEvaluation.organization_id == org_id)
+        .where(decision_scope(scope, visible))
         .order_by(DecisionEvaluation.created_at.desc())
     )
     logs = dec_res.scalars().all()
 
-    docs_cnt = (await db.execute(select(func.count(Document.id)).where(Document.organization_id == org_id))).scalar() or 0
-    claims_cnt = (await db.execute(select(func.count(Claim.id)).where(Claim.organization_id == org_id))).scalar() or 0
+    from app.services.folder_service import FolderService
+    from app.db.repositories.claim_repository import conflict_scope
+
+    folders = FolderService(db, scope[1]).folder_ids(org_id)
+    docs_cnt = (await db.execute(select(func.count(Document.id)).where(Document.organization_id == org_id, Document.folder_id.in_(folders)))).scalar() or 0
+    claims_cnt = (await db.execute(select(func.count(Claim.id)).where(Claim.id.in_(visible)))).scalar() or 0
     conflicts_total = (
         await db.execute(
             select(func.count(ClaimConflict.id))
             .join(Claim, ClaimConflict.claim_a_id == Claim.id)
-            .where(Claim.organization_id == org_id)
+            .where(conflict_scope(visible))
         )
     ).scalar() or 0
     conflicts_resolved = (
         await db.execute(
             select(func.count(ClaimConflict.id))
             .join(Claim, ClaimConflict.claim_a_id == Claim.id)
-            .where(Claim.organization_id == org_id, ClaimConflict.resolution_status == ConflictStatus.RESOLVED)
+            .where(conflict_scope(visible), ClaimConflict.resolution_status == ConflictStatus.RESOLVED)
         )
     ).scalar() or 0
 
@@ -865,13 +877,19 @@ async def get_compliance_dossier(
 @router.get("/{audit_id}", response_model=DecisionLineageResponse)
 async def get_decision_lineage(
     audit_id: str,
+    scope=Depends(workspace_access(Permission.DECISIONS_AUDIT)),
     db: AsyncSession = Depends(get_db),
 ):
     """Inspects the 4-stage decision provenance and cryptographic verification trail for a specific decision."""
+    try:
+        record_id = uuid.UUID(audit_id)
+    except ValueError:
+        record_id = None
     query = select(DecisionEvaluation).where(
+        decision_scope(scope, await workspace_claim_ids(scope, db)),
         or_(
             DecisionEvaluation.audit_id == audit_id,
-            DecisionEvaluation.id == uuid.UUID(audit_id) if len(audit_id) == 36 else False
+            DecisionEvaluation.id == record_id
         )
     )
     res = await db.execute(query)

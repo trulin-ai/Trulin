@@ -8,11 +8,11 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -39,22 +39,52 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _load_persisted_bytes(document_id: uuid.UUID, filename: str) -> bytes:
-    """Load persisted raw file bytes from disk for durable restart recovery."""
-    safe_name = os.path.basename((filename or "document.pdf").replace("\\", "/"))
-    for base_dir in (STORAGE_UPLOADS_DIR, Path(__file__).resolve().parents[3] / "storage" / "uploads"):
-        doc_dir = base_dir / str(document_id)
-        candidate = doc_dir / safe_name
-        if candidate.exists():
-            return candidate.read_bytes()
-        pdf_fallback = base_dir / f"{document_id}.pdf"
-        if pdf_fallback.exists():
-            return pdf_fallback.read_bytes()
-        if doc_dir.exists():
-            for child in doc_dir.iterdir():
-                if child.is_file():
-                    return child.read_bytes()
-    raise FileNotFoundError(f"Persisted upload bytes not found for document {document_id}")
+def _load_persisted_bytes(document_id: uuid.UUID, digest: str) -> bytes:
+    from app.services.upload_storage import LocalUploads
+    return LocalUploads(STORAGE_UPLOADS_DIR).load(document_id, digest)
+
+
+async def _own_job(connection, job_id):
+    # Transaction-scoped locks disappear on disconnect, even on process death.
+    return await connection.scalar(
+        text("select pg_try_advisory_xact_lock(hashtextextended(:job, 0))"),
+        {"job": "ingest:" + str(job_id)},
+    )
+
+
+async def _authorized(db, job, doc, *, publishing=False):
+    from app.core.permissions import Permission, has_permission
+    from app.core.workspace_scope import visible_workspaces
+    from app.db.enums import OrganizationStatus
+    from app.db.models.organization import Organization
+    from app.db.models.user import User
+    from app.db.models.folder import Folder
+    from app.db.models.data_source import DataSource
+
+    if not all((job.created_by_user_id, job.workspace_id, job.document_version_id, doc.source_id)):
+        return False
+
+    async def current(model, key):
+        stmt = select(model).where(model.id == key).execution_options(populate_existing=True)
+        return await db.scalar(stmt.with_for_update() if publishing else stmt)
+
+    org = await current(Organization, job.organization_id)
+    user = await current(User, job.created_by_user_id)
+    folder = await current(Folder, job.workspace_id)
+    source = await current(DataSource, doc.source_id)
+    version = await current(DocumentVersion, job.document_version_id)
+    return bool(
+        org and org.status == OrganizationStatus.ACTIVE
+        and user and user.organization_id == org.id and user.status == RecordStatus.ACTIVE
+        and has_permission(user.role, Permission.SOURCES_MANAGE)
+        and folder and folder.organization_id == org.id and folder.id == doc.folder_id
+        and folder.workspace_id in visible_workspaces(org.governance_config, user.id)
+        and source and source.organization_id == org.id and source.status == RecordStatus.ACTIVE
+        and source.workspace_id == folder.workspace_id
+        and doc.organization_id == org.id and doc.status in (RecordStatus.PROCESSING, RecordStatus.ACTIVE)
+        and version and version.document_id == doc.id and version.is_current
+        and version.content_hash == job.content_hash == doc.content_hash
+    )
 
 
 def _is_protected_pdf(filename: str, raw_bytes: bytes) -> bool:
@@ -121,9 +151,13 @@ class IngestionWorker:
         """Re-queue any jobs interrupted mid-flight so they resume from their last checkpoint."""
         async with self.session_factory() as db:
             res = await db.execute(
-                select(IngestionJob).where(IngestionJob.status.in_(ACTIVE_INFLIGHT_STATUSES))
+                select(IngestionJob)
+                .where(IngestionJob.status.in_(ACTIVE_INFLIGHT_STATUSES),
+                       IngestionJob.updated_at < _utcnow() - timedelta(minutes=5))
+                .order_by(IngestionJob.created_at.asc())
+                .with_for_update(skip_locked=True)
             )
-            jobs = list(res.scalars().all())
+            jobs = [job for job in res.scalars().all() if await _own_job(db, job.id)]
             for job in jobs:
                 job.status = IngestionJobStatus.QUEUED.value
                 job.stage = IngestionJobStatus.QUEUED.value
@@ -141,8 +175,12 @@ class IngestionWorker:
 
         self._semaphore = asyncio.Semaphore(self.max_concurrent_jobs)
         poll_interval = float(getattr(settings, "ingestion_worker_poll_interval_seconds", 1.0))
+        last_recovery = time.monotonic()
         while not self._stop_event.is_set():
             try:
+                if time.monotonic() - last_recovery > 60:
+                    await self.recover_interrupted_jobs()
+                    last_recovery = time.monotonic()
                 # Reap completed tasks
                 done_tasks = {t for t in self._active_tasks if t.done()}
                 self._active_tasks -= done_tasks
@@ -177,6 +215,7 @@ class IngestionWorker:
                 .where(IngestionJob.status == IngestionJobStatus.QUEUED.value)
                 .order_by(IngestionJob.created_at.asc())
                 .limit(1)
+                .with_for_update(skip_locked=True)
             )
             res = await db.execute(stmt)
             job = res.scalar_one_or_none()
@@ -202,12 +241,18 @@ class IngestionWorker:
 
     async def process_job(self, job_id: uuid.UUID) -> None:
         """Execute a single ingestion job with stage updates, chunk checkpointing, and failure handling."""
+        async with self.session_factory() as owner:
+            if await _own_job(owner, job_id):
+                await self._process_owned(job_id, owner)
+
+    async def _process_owned(self, job_id, owner):
         stage_timings_ms: Dict[str, float] = {}
         stage_started = time.perf_counter()
 
         async with self.session_factory() as db:
             job = await db.get(IngestionJob, job_id)
             if job is None or job.status in (
+                IngestionJobStatus.FAILED.value,
                 IngestionJobStatus.READY.value,
                 IngestionJobStatus.CANCELLED.value,
                 IngestionJobStatus.QUARANTINED.value,
@@ -227,8 +272,31 @@ class IngestionWorker:
                 await db.commit()
                 return
 
+            if doc.organization_id != job.organization_id:
+                job.status = IngestionJobStatus.FAILED.value
+                job.stage = IngestionJobStatus.FAILED.value
+                job.error = "Tenant boundary mismatch between ingestion job and document."
+                job.completed_at = _utcnow()
+                job.updated_at = _utcnow()
+                await db.commit()
+                return
+
+            if doc.folder_id is not None and job.workspace_id is not None:
+                from app.db.models.folder import Folder
+                folder = await db.get(Folder, doc.folder_id)
+                if folder is None or folder.organization_id != job.organization_id or doc.folder_id != job.workspace_id:
+                    job.status = IngestionJobStatus.FAILED.value
+                    job.stage = IngestionJobStatus.FAILED.value
+                    job.error = "Workspace boundary mismatch between ingestion job and document folder."
+                    job.completed_at = _utcnow()
+                    job.updated_at = _utcnow()
+                    await db.commit()
+                    return
+
             try:
-                raw_bytes = _load_persisted_bytes(job.document_id, job.filename)
+                if not await _authorized(db, job, doc):
+                    raise PermissionError("Job authority or version is no longer valid.")
+                raw_bytes = _load_persisted_bytes(job.document_id, job.content_hash)
                 if _is_protected_pdf(job.filename, raw_bytes):
                     job.status = IngestionJobStatus.QUARANTINED.value
                     job.stage = IngestionJobStatus.QUARANTINED.value
@@ -377,15 +445,15 @@ class IngestionWorker:
                             conflict_service.run_conflict_detection_for_version(job.document_version_id),
                             timeout=25.0,
                         )
-                    except asyncio.TimeoutError:
-                        logger.warning("Conflict detection timed out for job %s; continuing to trust scoring.", job.id)
+                    except asyncio.TimeoutError as exc:
+                        raise RuntimeError("Conflict detection timed out; refusing to mark document READY.") from exc
                     try:
                         await asyncio.wait_for(
                             trust_service.calculate_for_version(job.document_version_id),
                             timeout=60.0,
                         )
-                    except asyncio.TimeoutError:
-                        logger.warning("Trust scoring timed out for job %s; finalizing READY.", job.id)
+                    except asyncio.TimeoutError as exc:
+                        raise RuntimeError("Trust scoring timed out; refusing to mark document READY.") from exc
 
                     # Generate and persist embeddings for eligible (VERIFIED / ACTIVE) claims
                     try:
@@ -426,6 +494,16 @@ class IngestionWorker:
                     except Exception as emb_err:
                         logger.warning("Claim embedding backfill skipped for job %s: %s", job.id, emb_err)
 
+                if not unified_res.evidence_result.units or not unified_res.evaluations:
+                    raise ValueError("Incomplete evidence or validation.")
+                await owner.execute(text("SELECT 1"))
+                await db.refresh(job, with_for_update=True)
+                await db.refresh(doc, with_for_update=True)
+                if job.status not in ACTIVE_INFLIGHT_STATUSES:
+                    await db.rollback()
+                    return
+                if not await _authorized(db, job, doc, publishing=True):
+                    raise PermissionError("Job authority or version changed.")
                 doc.status = RecordStatus.ACTIVE
                 stage_timings_ms[job.stage] = round((time.perf_counter() - stage_started) * 1000.0, 2)
 
@@ -461,11 +539,13 @@ class IngestionWorker:
             except Exception as exc:
                 await db.rollback()
                 job = await db.get(IngestionJob, job_id)
-                if job is None:
+                if job is None or job.status not in ACTIVE_INFLIGHT_STATUSES:
                     return
                 job.retry_count += 1
-                err_msg = str(exc)[:1000]
-                if job.retry_count < job.max_retries:
+                err_msg = type(exc).__name__
+                if str(exc).startswith(("Trust scoring timed out", "Conflict detection timed out")):
+                    err_msg = str(exc)
+                if job.retry_count < job.max_retries and not isinstance(exc, (PermissionError, ValueError)):
                     job.status = IngestionJobStatus.QUEUED.value
                     job.stage = IngestionJobStatus.QUEUED.value
                     job.error = f"Retry {job.retry_count}/{job.max_retries}: {err_msg}"
@@ -478,7 +558,8 @@ class IngestionWorker:
                     job.completed_at = _utcnow()
                     job.updated_at = _utcnow()
                     doc_rec = await db.get(Document, job.document_id)
-                    if doc_rec is not None:
+                    if (doc_rec is not None and doc_rec.status == RecordStatus.PROCESSING
+                            and doc_rec.content_hash == job.content_hash and not isinstance(exc, PermissionError)):
                         doc_rec.status = RecordStatus.FAILED
                     logger.error("Ingestion job %s dead-lettered as FAILED after %d retries: %s", job.id, job.retry_count, err_msg)
                 await db.commit()

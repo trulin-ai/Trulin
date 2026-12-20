@@ -2,28 +2,32 @@ import uuid
 import pytest
 import httpx
 from app.main import app
-from app.db.init_db import init_db_schema
+from app.core.security import create_access_token
+from tests.unit.test_auth_tenant_isolation_runtime import _seed_two_tenants, _delete_two_tenants
 
-DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
 
+@pytest.fixture
+async def chat_identity():
+    ids = await _seed_two_tenants()
+    try:
+        yield ids
+    finally:
+        await _delete_two_tenants(ids)
 
 @pytest.mark.anyio
-async def test_chat_session_lifecycle_and_message_processing():
-    await init_db_schema()
+async def test_chat_session_lifecycle_and_message_processing(chat_identity):
+    org_id = str(chat_identity[0])
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Fetch users to get a test user
-        users_res = await client.get(f"/v1/users?organization_id={DEMO_ORG_ID}")
-        assert users_res.status_code == 200
-        users = users_res.json()
-        assert len(users) > 0
-        test_user = users[0]
+        token = create_access_token(subject=str(chat_identity[2]), claims={"session_id": chat_identity[5]})
+        client.headers["Authorization"] = f"Bearer {token}"
+        test_user = {"id": str(chat_identity[2]), "name": "Tenant A user", "role": "admin"}
 
         # 2. Create a new chat session for this user
         create_res = await client.post(
             "/v1/chat/sessions",
             json={
-                "organization_id": DEMO_ORG_ID,
+                "organization_id": org_id,
                 "user_id": test_user["id"],
                 "user_name": test_user["name"],
                 "user_role": test_user["role"],
@@ -37,7 +41,7 @@ async def test_chat_session_lifecycle_and_message_processing():
         assert session["user_name"] == test_user["name"]
 
         # 3. List sessions for this user
-        list_res = await client.get(f"/v1/chat/sessions?organization_id={DEMO_ORG_ID}&user_id={test_user['id']}")
+        list_res = await client.get(f"/v1/chat/sessions?organization_id={org_id}&user_id={test_user['id']}")
         assert list_res.status_code == 200
         sessions = list_res.json()
         assert any(s["id"] == session_id for s in sessions)
@@ -46,7 +50,7 @@ async def test_chat_session_lifecycle_and_message_processing():
         msg_res = await client.post(
             f"/v1/chat/sessions/{session_id}/messages",
             json={
-                "organization_id": DEMO_ORG_ID,
+                "organization_id": org_id,
                 "content": "What is our company refund window for enterprise tiers?",
                 "user_id": test_user["id"],
                 "user_name": test_user["name"],
@@ -76,7 +80,7 @@ async def test_chat_session_lifecycle_and_message_processing():
         action_res = await client.post(
             f"/v1/chat/sessions/{session_id}/messages",
             json={
-                "organization_id": DEMO_ORG_ID,
+                "organization_id": org_id,
                 "content": "Can I approve a $5000 refund exception for enterprise client Acme?",
                 "user_id": test_user["id"],
                 "user_name": test_user["name"],

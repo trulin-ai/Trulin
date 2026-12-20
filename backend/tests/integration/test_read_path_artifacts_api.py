@@ -127,7 +127,11 @@ async def test_get_artifacts_read_path_stabilization_e2e():
     async def override_get_db():
         yield mock_db
 
+    from app.api.resource_access import folder_scope, workspace_claim_ids
+    mock_db.scalar = AsyncMock(return_value=True)
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[folder_scope] = lambda: (mock_doc.organization_id, "default")
+    app.dependency_overrides[workspace_claim_ids] = lambda: [verified_claim_id, candidate_claim_id]
     transport = httpx.ASGITransport(app=app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

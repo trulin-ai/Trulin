@@ -188,16 +188,26 @@ async def test_review_action_approve():
     claim.trust_scores = [score]
     claim.validity_records = [val]
 
+    async def _assign_ids():
+        for ts in claim.trust_scores:
+            if ts.id is None:
+                ts.id = uuid.uuid4()
+            if ts.claim_id is None:
+                ts.claim_id = claim_id
+
     mock_db = AsyncMock()
+    mock_db.commit.side_effect = _assign_ids
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = claim
     mock_db.execute.return_value = mock_res
 
     req = ClaimReviewActionRequest(action="approve", reviewer_notes="Confirmed by compliance")
-    res = await execute_claim_review_action(claim_id, req, mock_db)
+    res = await execute_claim_review_action(claim_id, req, db=mock_db, visible_ids=[claim_id])
 
     assert claim.status == ClaimStatus.VERIFIED
-    assert score.human_score == decimal.Decimal("1.0")
+    assert len(claim.trust_scores) == 2
+    assert claim.trust_scores[0].human_score == decimal.Decimal("0.5")  # Immutable history preserved
+    assert claim.trust_scores[-1].human_score == decimal.Decimal("1")
     assert val.is_current is True
     assert val.validity_status == "verified"
     mock_db.commit.assert_awaited()
@@ -245,7 +255,15 @@ async def test_review_action_edit():
     claim.trust_scores = [score]
     claim.validity_records = [val]
 
+    async def _assign_ids():
+        for ts in claim.trust_scores:
+            if ts.id is None:
+                ts.id = uuid.uuid4()
+            if ts.claim_id is None:
+                ts.claim_id = claim_id
+
     mock_db = AsyncMock()
+    mock_db.commit.side_effect = _assign_ids
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = claim
     mock_db.execute.return_value = mock_res
@@ -257,10 +275,12 @@ async def test_review_action_edit():
         edited_predicate="has_return_window",
         edited_object="30 days",
     )
-    res = await execute_claim_review_action(claim_id, req, mock_db)
+    res = await execute_claim_review_action(claim_id, req, db=mock_db, visible_ids=[claim_id])
 
     assert claim.subject == "Standard merchandise"
     assert claim.predicate == "has_return_window"
     assert claim.status == ClaimStatus.VERIFIED
-    assert score.human_score == decimal.Decimal("1.0")
+    assert len(claim.trust_scores) == 2
+    assert claim.trust_scores[0].human_score == decimal.Decimal("0.5")  # Immutable history preserved
+    assert claim.trust_scores[-1].human_score == decimal.Decimal("1")
     assert val.is_current is True

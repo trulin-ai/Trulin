@@ -10,13 +10,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import decode_token
+from app.api.deps import get_current_user
+from fastapi.security import HTTPAuthorizationCredentials
 from app.db.database import get_db
 from app.db.enums import RecordStatus
 from app.db.models.folder import Folder
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.mcp.server import (
+    DuplicateExecutionError,
     MCP_PROTOCOL_VERSION,
     MCP_SERVER_NAME,
     MCP_SERVER_VERSION,
@@ -247,72 +249,58 @@ async def require_mcp_or_ui_auth(
                 required_scope=required_scope,
                 check_rate_limit=check_rate_limit,
             )
-        try:
-            payload = decode_token(token_str)
-            if payload.get("type") == "access" and payload.get("sub"):
-                user_id = uuid.UUID(str(payload["sub"]))
-                res = await db.execute(select(User).where(User.id == user_id))
-                user = res.scalar_one_or_none()
-                if user:
-                    # Reject inactive, suspended, invited, or deleted users
-                    user_status = user.status.value if hasattr(user.status, "value") else str(user.status or "")
-                    if user_status.lower() != RecordStatus.ACTIVE.value:
-                        raise HTTPException(
-                            status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail="Unauthorized: User account is not active",
-                        )
-                    # Reject null organization_id (never convert None -> "None")
-                    if not user.organization_id:
-                        raise HTTPException(
-                            status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail="Unauthorized: User has no organization_id",
-                        )
-                    # Reject null or unrecognized role (never default to "admin")
-                    raw_role = user.role.value if hasattr(user.role, "value") else (str(user.role) if user.role else "")
-                    mapped_role = USER_ROLE_TO_MCP_ROLE.get(raw_role.strip().lower())
-                    if not mapped_role:
-                        raise HTTPException(
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Forbidden: User role is missing or unrecognized",
-                        )
-                    if require_admin and mapped_role not in ADMIN_CAPABLE_ROLES:
-                        raise HTTPException(
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            detail="Forbidden: Admin role required",
-                        )
-                    # Operator status bound strictly to verified user UUID allow-list (never email alone)
-                    is_operator = (
-                        bool(user.is_verified)
-                        and str(user.id).lower() in settings.get_platform_operator_user_ids()
-                    )
-                    ui_scopes = ["mcp:tools", "tokens:manage"] if (mapped_role in ADMIN_CAPABLE_ROLES or is_operator) else ["mcp:tools"]
-                    principal = McpPrincipal(
-                        token_id=f"ui-{user.id}",
-                        agent_id=str(user.id),
-                        role=mapped_role,
-                        effective_role=mapped_role,
-                        simulated=False,
-                        is_platform_operator=is_operator,
-                        organization_id=str(user.organization_id),
-                        workspace_id=None,
-                        allowed_tools=["*"],
-                        scopes=ui_scopes,
-                        rate_limit_rpm=240,
-                        max_sse_connections=5,
-                        auth_source="ui_jwt",
-                    )
-                    if required_scope and not principal.has_scope(required_scope):
-                        raise HTTPException(
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            detail=f"Forbidden: Missing required scope '{required_scope}'",
-                        )
-                    if check_rate_limit:
-                        await _enforce_rate_limit(db, principal)
-                    return principal
-        except HTTPException:
-            raise
-        except Exception:
-            pass
+        user = await get_current_user(
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials=token_str), db
+        )
+        workspace = None
+        if requested_tool or request.headers.get("X-Workspace-Id") or request.query_params.get("workspace_id"):
+            from app.api.resource_access import workspace_membership
+            _, workspace = await workspace_membership(
+                request, user, db, request.query_params.get("workspace_id"),
+                request.headers.get("X-Workspace-Id"), None, None,
+            )
+        # Reject null or unrecognized role (never default to "admin")
+        raw_role = user.role.value if hasattr(user.role, "value") else (str(user.role) if user.role else "")
+        mapped_role = USER_ROLE_TO_MCP_ROLE.get(raw_role.strip().lower())
+        if not mapped_role:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: User role is missing or unrecognized",
+            )
+        if require_admin and mapped_role not in ADMIN_CAPABLE_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Admin role required",
+            )
+        # Operator status bound strictly to verified user UUID allow-list (never email alone)
+        is_operator = (
+            bool(user.is_verified)
+            and str(user.id).lower() in settings.get_platform_operator_user_ids()
+        )
+        ui_scopes = ["mcp:tools", "tokens:manage"] if (mapped_role in ADMIN_CAPABLE_ROLES or is_operator) else ["mcp:tools"]
+        principal = McpPrincipal(
+            token_id=f"ui-{user.id}",
+            agent_id=str(user.id),
+            role=mapped_role,
+            effective_role=mapped_role,
+            simulated=False,
+            is_platform_operator=is_operator,
+            organization_id=str(user.organization_id),
+            workspace_id=workspace,
+            allowed_tools=["*"],
+            scopes=ui_scopes,
+            rate_limit_rpm=240,
+            max_sse_connections=5,
+            auth_source="ui_jwt",
+        )
+        if required_scope and not principal.has_scope(required_scope):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Forbidden: Missing required scope '{required_scope}'",
+            )
+        if check_rate_limit:
+            await _enforce_rate_limit(db, principal)
+        return principal
     return await require_mcp_token(
         request,
         db,
@@ -321,6 +309,25 @@ async def require_mcp_or_ui_auth(
         required_scope=required_scope,
         check_rate_limit=check_rate_limit,
     )
+
+
+import re
+
+_INFRA_LEAK_RE = re.compile(
+    r"(?:postgresql://|postgres://|asyncpg|psycopg|sqlalchemy|traceback|file \"|/app/|/usr/local/|secret_key|password=|api_key=|select\s+.+\s+from\s+|insert\s+into\s+|update\s+.+\s+set\s+)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_public_mcp_error(exc: Exception, prefix: str = "mcp") -> str:
+    """IA-06: Preserves safe domain error messages while scrubbing any infrastructure details."""
+    msg = str(exc or "").strip()
+    if not msg or len(msg) > 300 or _INFRA_LEAK_RE.search(msg):
+        corr_id = f"{prefix}-{uuid.uuid4().hex[:12]}"
+        import logging
+        logging.getLogger("trulin.mcp").warning("Sanitized MCP domain error [%s]: %s", corr_id, msg)
+        return f"Request rejected due to a policy or validation error (ref: {corr_id})."
+    return msg
 
 
 def _apply_sim_role_or_403(principal: McpPrincipal, simulate_role: Optional[str]) -> McpPrincipal:
@@ -453,6 +460,11 @@ async def invoke_mcp_tool_rest(
             verdict=verdict,
             simulated=effective_principal.simulated,
         )
+    except DuplicateExecutionError as dup_err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(dup_err),
+        )
     except PermissionError as e:
         latency = round((time.perf_counter() - start_time) * 1000, 2)
         mcp_telemetry_service.record_event(
@@ -468,7 +480,7 @@ async def invoke_mcp_tool_rest(
             organization_id=effective_principal.organization_id,
             simulated=effective_principal.simulated,
         )
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_sanitize_public_mcp_error(e, "mcp"))
     except ValueError as e:
         latency = round((time.perf_counter() - start_time) * 1000, 2)
         mcp_telemetry_service.record_event(
@@ -484,7 +496,7 @@ async def invoke_mcp_tool_rest(
             organization_id=effective_principal.organization_id,
             simulated=effective_principal.simulated,
         )
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_sanitize_public_mcp_error(e, "mcp"))
     except Exception as e:
         latency = round((time.perf_counter() - start_time) * 1000, 2)
         mcp_telemetry_service.record_event(
@@ -500,10 +512,17 @@ async def invoke_mcp_tool_rest(
             organization_id=effective_principal.organization_id,
             simulated=effective_principal.simulated,
         )
+        corr_id = f"mcp-{uuid.uuid4().hex[:12]}"
+        import logging
+        logging.getLogger("trulin.mcp").warning("MCP REST error [%s] tool=%s: %s", corr_id, req.tool, e)
+        public_err = (
+            str(e) if isinstance(e, RuntimeError) and "requires reconciliation" in str(e)
+            else f"MCP tool execution failed (ref: {corr_id})."
+        )
         return MCPToolInvokeResponse(
             success=False,
             tool=req.tool,
-            error=str(e),
+            error=public_err,
             latency_ms=latency,
             verdict="ERROR",
             simulated=effective_principal.simulated,
@@ -534,7 +553,17 @@ async def read_resource(
 ):
     """Directly reads and parses an MCP context resource URI."""
     principal = await require_mcp_or_ui_auth(request, db)
-    return await execute_mcp_resource(uri, db, principal=principal)
+    try:
+        return await execute_mcp_resource(uri, db, principal=principal)
+    except DuplicateExecutionError as dup_err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(dup_err),
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 # -------------------------------------------------------------
@@ -562,7 +591,7 @@ async def get_prompt_template(
     try:
         return await execute_mcp_prompt(prompt_name, args, db)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=_sanitize_public_mcp_error(e, "prx"))
 
 
 # -------------------------------------------------------------
@@ -703,6 +732,28 @@ async def handle_mcp_jsonrpc(
                     "isError": False
                 }
             }
+        except (PermissionError, ValueError) as dom_err:
+            latency = round((time.perf_counter() - start_t) * 1000, 2)
+            mcp_telemetry_service.record_event(
+                tool_name=tool_name,
+                arguments=args,
+                client_type="Claude / Cursor JSON-RPC",
+                actor_id=principal.agent_id,
+                actor_role=principal.effective_role,
+                verdict="BLOCK" if isinstance(dom_err, PermissionError) else "ERROR",
+                trust_score=0.0,
+                latency_ms=latency,
+                error=str(dom_err),
+                organization_id=principal.organization_id,
+            )
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": f"Error executing tool '{tool_name}': {_sanitize_public_mcp_error(dom_err, 'rpc')}"}],
+                    "isError": True
+                }
+            }
         except Exception as err:
             latency = round((time.perf_counter() - start_t) * 1000, 2)
             mcp_telemetry_service.record_event(
@@ -717,11 +768,14 @@ async def handle_mcp_jsonrpc(
                 error=str(err),
                 organization_id=principal.organization_id,
             )
+            corr_id = f"rpc-{uuid.uuid4().hex[:12]}"
+            import logging
+            logging.getLogger("trulin.mcp").warning("MCP JSON-RPC error [%s] tool=%s: %s", corr_id, tool_name, err)
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"Error executing tool '{tool_name}': {str(err)}"}],
+                    "content": [{"type": "text", "text": f"Error executing tool '{tool_name}' (ref: {corr_id})."}],
                     "isError": True
                 }
             }
@@ -735,7 +789,10 @@ async def handle_mcp_jsonrpc(
             content_res = await execute_mcp_resource(uri, db, principal=principal)
             return {"jsonrpc": "2.0", "id": req_id, "result": {"contents": [content_res]}}
         except Exception as err:
-            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": f"Resource read failed: {str(err)}"}}
+            corr_id = f"res-{uuid.uuid4().hex[:12]}"
+            import logging
+            logging.getLogger("trulin.mcp").warning("MCP resource error [%s]: %s", corr_id, err)
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": f"Resource read failed (ref: {corr_id})."}}
     elif method in ("prompts/list", "list_prompts"):
         return {"jsonrpc": "2.0", "id": req_id, "result": {"prompts": MCP_PROMPTS}}
     elif method in ("prompts/get", "get_prompt"):
@@ -745,7 +802,10 @@ async def handle_mcp_jsonrpc(
             prompt_res = await execute_mcp_prompt(p_name, p_args, db)
             return {"jsonrpc": "2.0", "id": req_id, "result": prompt_res}
         except Exception as err:
-            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Prompt get failed: {str(err)}"}}
+            corr_id = f"prm-{uuid.uuid4().hex[:12]}"
+            import logging
+            logging.getLogger("trulin.mcp").warning("MCP prompt error [%s]: %s", corr_id, err)
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Prompt get failed (ref: {corr_id})."}}
     else:
         return {
             "jsonrpc": "2.0",
@@ -1189,7 +1249,7 @@ async def execute_proxy_tool(
         )
         return res
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=_sanitize_public_mcp_error(e, "prx"))
 
 
 # -------------------------------------------------------------

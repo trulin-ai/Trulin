@@ -32,7 +32,9 @@ async def test_workspace_crud_and_governance_persistence():
         governance_config={},
     )
 
+    admin = User(id=uuid.uuid4(), organization_id=org_id, role=UserRole.ADMIN, status=RecordStatus.ACTIVE)
     mock_db = MagicMock()
+    mock_db.scalar = AsyncMock(return_value=None)
     mock_db.commit = AsyncMock()
     mock_db.refresh = AsyncMock()
 
@@ -41,7 +43,7 @@ async def test_workspace_crud_and_governance_persistence():
     mock_db.execute = AsyncMock(return_value=mock_res)
 
     # 1. List workspaces on fresh org -> auto provisions starter workspace
-    workspaces = await list_organization_workspaces(org_id=org_id, db=mock_db)
+    workspaces = await list_organization_workspaces(org_id=org_id, current_user=admin, db=mock_db)
     assert len(workspaces) == 1
     assert workspaces[0]["name"] == "Acme Corporation Workspace"
     assert org.governance_config.get("workspaces") is not None
@@ -56,7 +58,7 @@ async def test_workspace_crud_and_governance_persistence():
     new_ws = await create_organization_workspace(
         org_id=org_id,
         data=create_in,
-        current_user=None,
+        current_user=admin,
         db=mock_db,
     )
     assert new_ws["name"] == "SecOps & Compliance"
@@ -72,6 +74,7 @@ async def test_workspace_crud_and_governance_persistence():
     updated_ws = await update_organization_workspace(
         org_id=org_id,
         workspace_id=ws_id,
+        current_user=admin,
         data=update_in,
         db=mock_db,
     )
@@ -82,6 +85,7 @@ async def test_workspace_crud_and_governance_persistence():
     await delete_organization_workspace(
         org_id=org_id,
         workspace_id=ws_id,
+        current_user=admin,
         db=mock_db,
     )
     assert len(org.governance_config["workspaces"]) == 1
@@ -109,7 +113,7 @@ async def test_organization_settings_governance_persistence():
     mock_res_count = MagicMock()
     mock_res_count.scalar.return_value = 5
 
-    mock_db.execute = AsyncMock(side_effect=[mock_res_org, mock_res_count])
+    mock_db.execute = AsyncMock(side_effect=[mock_res_org, mock_res_org, mock_res_count])
 
     update_in = OrganizationSettingsUpdate(
         name="Global Holdings Corp",
@@ -122,9 +126,16 @@ async def test_organization_settings_governance_persistence():
         },
     )
 
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
+        await update_organization_settings(org_id=org_id, data=update_in, db=mock_db)
+    assert exc.value.status_code == 409
+    mock_db.commit.assert_not_awaited()
+    update_in.governance_config.pop("workspaces")
     resp = await update_organization_settings(org_id=org_id, data=update_in, db=mock_db)
     assert resp.name == "Global Holdings Corp"
-    assert len(resp.governance_config.get("workspaces", [])) == 2
+    assert "workspaces" not in resp.governance_config
+    assert [w["id"] for w in org.governance_config["workspaces"]] == ["ws_1"]
     assert resp.governance_config.get("enforce_strict_sod") is True
 
 

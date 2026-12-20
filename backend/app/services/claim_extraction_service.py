@@ -272,7 +272,6 @@ class ClaimExtractionService:
         # 4. Persist claim embeddings at ingestion time so chat retrieval avoids live backfill
         if extracted_claim_records and hasattr(self.llm, "get_embeddings"):
             try:
-                from app.core.config import settings
                 emb_model = getattr(self.llm, "emb_model", None) or getattr(settings, "ollama_embedding_model", "default")
                 vectors = await self.llm.get_embeddings([c.claim_text for c in extracted_claim_records])
                 for c, vec in zip(extracted_claim_records, vectors):

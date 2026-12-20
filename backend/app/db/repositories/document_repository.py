@@ -48,8 +48,14 @@ class DocumentRepository(BaseRepository[Document]):
         limit: int = 50,
         offset: int = 0,
         include_archived: bool = False,
+        workspace_id: str | None = None,
     ) -> Sequence[Document]:
         stmt = select(Document).where(Document.organization_id == organization_id)
+        if workspace_id is not None:
+            from app.db.models.folder import Folder
+            stmt = stmt.where(Document.folder_id.in_(select(Folder.id).where(
+                Folder.organization_id == organization_id, Folder.workspace_id == workspace_id
+            )))
         if not include_archived:
             stmt = stmt.where(
                 Document.status.notin_([RecordStatus.INACTIVE, RecordStatus.DELETED])
@@ -57,7 +63,7 @@ class DocumentRepository(BaseRepository[Document]):
         if source_id and isinstance(source_id, uuid.UUID):
             stmt = stmt.where(Document.source_id == source_id)
         stmt = (
-            stmt.offset(offset)
+            stmt.order_by(Document.created_at.desc(), Document.id).offset(offset)
             .limit(limit)
             .options(selectinload(Document.versions))
         )
@@ -92,27 +98,16 @@ class DocumentRepository(BaseRepository[Document]):
                 external_id=external_id,
             )
 
-        # 2. Match by (organization_id, external_id) across sources
-        if not document and external_id:
-            stmt = (
-                select(Document)
-                .where(
-                    Document.organization_id == organization_id,
-                    Document.external_id == external_id,
-                )
-                .order_by(Document.created_at.asc())
-                .limit(1)
-            )
-            res = await self.session.execute(stmt)
-            document = res.scalar_one_or_none()
-
-        # 3. Match within target folder by normalized title or content_hash
+        # 2. Match within same source and target folder by normalized title or content_hash.
+        # Scoping deduplication to source_id prevents distinct or reconnected connectors
+        # with identical boilerplate content from colliding on document ownership.
         if not document and folder_id:
             if title:
                 stmt = (
                     select(Document)
                     .where(
                         Document.organization_id == organization_id,
+                        Document.source_id == source_id,
                         Document.folder_id == folder_id,
                         func.lower(func.trim(Document.title)) == title.strip().lower(),
                     )
@@ -127,6 +122,7 @@ class DocumentRepository(BaseRepository[Document]):
                     select(Document)
                     .where(
                         Document.organization_id == organization_id,
+                        Document.source_id == source_id,
                         Document.folder_id == folder_id,
                         Document.content_hash == content_hash,
                     )
@@ -136,12 +132,13 @@ class DocumentRepository(BaseRepository[Document]):
                 res = await self.session.execute(stmt)
                 document = res.scalar_one_or_none()
 
-        # 4. Organization-wide match by title and content_hash
+        # 3. Same-source match by title and content_hash
         if not document and title and content_hash:
             stmt = (
                 select(Document)
                 .where(
                     Document.organization_id == organization_id,
+                    Document.source_id == source_id,
                     func.lower(func.trim(Document.title)) == title.strip().lower(),
                     Document.content_hash == content_hash,
                 )
@@ -151,12 +148,13 @@ class DocumentRepository(BaseRepository[Document]):
             res = await self.session.execute(stmt)
             document = res.scalar_one_or_none()
 
-        # 5. Organization-wide match by content_hash alone
+        # 4. Same-source match by content_hash alone
         if not document and content_hash:
             stmt = (
                 select(Document)
                 .where(
                     Document.organization_id == organization_id,
+                    Document.source_id == source_id,
                     Document.content_hash == content_hash,
                 )
                 .order_by(Document.created_at.asc())
@@ -164,6 +162,19 @@ class DocumentRepository(BaseRepository[Document]):
             )
             res = await self.session.execute(stmt)
             document = res.scalar_one_or_none()
+
+        if document and document.folder_id != folder_id:
+            from app.db.models.folder import Folder
+            from fastapi import HTTPException
+
+            # A matching hash or external ID does not authorize a workspace transfer.
+            scopes = dict((await self.session.execute(select(Folder.id, Folder.workspace_id).where(
+                Folder.organization_id == organization_id, Folder.id.in_([document.folder_id, folder_id])
+            ).with_for_update())).all())
+            if ((folder_id and folder_id not in scopes)
+                    or (document.folder_id and document.folder_id not in scopes)
+                    or scopes.get(folder_id) != scopes.get(document.folder_id)):
+                raise HTTPException(409, "Document association conflicts with the selected scope.")
 
         if not document:
             # Brand new document
@@ -313,7 +324,7 @@ class DocumentRepository(BaseRepository[Document]):
                 Document.status.notin_([RecordStatus.INACTIVE, RecordStatus.DELETED])
             )
         stmt = (
-            stmt.order_by(Document.updated_at.desc())
+            stmt.order_by(Document.updated_at.desc(), Document.id)
             .offset(offset)
             .limit(limit)
             .options(selectinload(Document.versions))

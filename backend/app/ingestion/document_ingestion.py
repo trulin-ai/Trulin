@@ -55,9 +55,38 @@ class DocumentIngestionService:
         content_hash = self.normalizer.compute_content_hash(normalized.content)
         content_uri = normalized.content
 
-        # 3. Create or match existing version via deduplication
+        # 3. Resolve deterministic workspace folder for workspace-bound connectors when omitted
         owner_id = getattr(doc_in, "owner_id", None)
         folder_id = getattr(doc_in, "folder_id", None)
+        if folder_id is None and normalized.source_id is not None:
+            from sqlalchemy import select
+            from app.db.models.data_source import DataSource
+            from app.db.models.folder import Folder
+
+            source = await self.session.get(DataSource, normalized.source_id)
+            if source is not None and source.organization_id == normalized.organization_id and source.workspace_id:
+                existing_folder_id = await self.session.scalar(
+                    select(Folder.id).where(
+                        Folder.organization_id == source.organization_id,
+                        Folder.workspace_id == source.workspace_id,
+                        Folder.name == source.name,
+                        Folder.parent_id.is_(None),
+                    ).limit(1)
+                )
+                if existing_folder_id is not None:
+                    folder_id = existing_folder_id
+                else:
+                    folder = Folder(
+                        organization_id=source.organization_id,
+                        workspace_id=source.workspace_id,
+                        name=source.name or "Connector Source",
+                        depth=0,
+                    )
+                    self.session.add(folder)
+                    await self.session.flush()
+                    folder_id = folder.id
+
+        # 4. Create or match existing version via deduplication
         document, version, is_changed = await self.doc_repo.get_or_create_version_with_dedup(
             organization_id=normalized.organization_id,
             source_id=normalized.source_id,

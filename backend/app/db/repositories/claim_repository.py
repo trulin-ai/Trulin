@@ -13,11 +13,46 @@ from app.db.models.claim_validity import ClaimValidity
 from app.db.repositories.base import BaseRepository
 
 
+def claim_folder_scope(organization_id, folder_ids, *, current_only=False):
+    """Scope both the primary version and every linked evidence document."""
+    from app.db.models.document import Document
+    from app.db.models.document_version import DocumentVersion
+
+    documents = select(Document.id).where(
+        Document.organization_id == organization_id, Document.folder_id.in_(folder_ids)
+    )
+    if current_only:
+        from app.db.enums import RecordStatus
+        documents = documents.where(Document.status == RecordStatus.ACTIVE)
+    versions = select(DocumentVersion.id).where(DocumentVersion.document_id.in_(documents))
+    if current_only:
+        versions = versions.where(DocumentVersion.is_current.is_(True))
+    return (
+        (Claim.organization_id == organization_id)
+        & Claim.document_version_id.in_(versions)
+        & ~Claim.evidence.any(~ClaimEvidence.document_id.in_(documents))
+    )
+
+
+def scoped_claim_ids(organization_id, folder_ids):
+    return select(Claim.id).where(claim_folder_scope(organization_id, folder_ids)).correlate(None)
+
+
+def conflict_scope(ids):
+    from app.db.models.claim_conflict import ClaimConflict
+
+    return (
+        ClaimConflict.claim_a_id.in_(ids)
+        & ClaimConflict.claim_b_id.in_(ids)
+        & (ClaimConflict.resolved_claim_id.is_(None) | ClaimConflict.resolved_claim_id.in_(ids))
+    )
+
+
 class ClaimRepository(BaseRepository[Claim]):
     def __init__(self, session: AsyncSession):
         super().__init__(Claim, session)
 
-    async def get_with_details(self, claim_id: uuid.UUID) -> Claim | None:
+    async def get_with_details(self, claim_id: uuid.UUID, *, scope_filter=None) -> Claim | None:
         stmt = (
             select(Claim)
             .where(Claim.id == claim_id)
@@ -27,6 +62,8 @@ class ClaimRepository(BaseRepository[Claim]):
                 selectinload(Claim.trust_scores),
             )
         )
+        if scope_filter is not None:
+            stmt = stmt.where(scope_filter)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -53,13 +90,16 @@ class ClaimRepository(BaseRepository[Claim]):
         canonical_only: bool = False,
         limit: int = 50,
         offset: int = 0,
+        scope_filter=None,
     ) -> Sequence[Claim]:
         stmt = select(Claim).where(Claim.organization_id == organization_id)
+        if scope_filter is not None:
+            stmt = stmt.where(scope_filter)
         if status:
             stmt = stmt.where(Claim.status == status)
         if canonical_only:
             stmt = stmt.where(Claim.claim_type != "derived_summary")
-        stmt = stmt.offset(offset).limit(limit).options(
+        stmt = stmt.order_by(Claim.created_at.desc(), Claim.id).offset(offset).limit(limit).options(
             selectinload(Claim.evidence),
             selectinload(Claim.validity_records),
             selectinload(Claim.trust_scores),

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "SMOKE": [
+      "test_e2e_greeting_returns_reply_with_zero_citations",
+      "test_e2e_verified_qa_renders_answer_badge_and_citation_card",
+      "test_e2e_clicking_citation_shows_evidence_span",
+      "test_e2e_unsupported_question_shows_abstention_with_zero_citations",
+      "test_e2e_quoted_json_question_is_treated_as_clean_question",
+      "test_e2e_document_preview_and_parsed_download",
+      "test_e2e_candidate_only_claim_shows_no_verified_rule_found",
+      "test_e2e_approval_authority_abstains_without_approver_evidence",
+      "test_e2e_genuine_conflict_renders_dispute_pathways"
+    ],
+    "CRITICAL": [
+      "test_e2e_verified_qa_renders_answer_badge_and_citation_card",
+      "test_e2e_clicking_citation_shows_evidence_span",
+      "test_e2e_unsupported_question_shows_abstention_with_zero_citations",
+      "test_e2e_candidate_only_claim_shows_no_verified_rule_found"
+    ],
+    "FULL_FUNCTIONAL": [
+      "test_e2e_greeting_returns_reply_with_zero_citations",
+      "test_e2e_verified_qa_renders_answer_badge_and_citation_card",
+      "test_e2e_clicking_citation_shows_evidence_span",
+      "test_e2e_unsupported_question_shows_abstention_with_zero_citations",
+      "test_e2e_quoted_json_question_is_treated_as_clean_question",
+      "test_e2e_document_preview_and_parsed_download",
+      "test_e2e_candidate_only_claim_shows_no_verified_rule_found",
+      "test_e2e_approval_authority_abstains_without_approver_evidence",
+      "test_e2e_genuine_conflict_renders_dispute_pathways"
+    ],
+    "SECURITY": [],
+    "RESPONSIVE": [],
+    "RELEASE": [
+      "test_e2e_greeting_returns_reply_with_zero_citations",
+      "test_e2e_verified_qa_renders_answer_badge_and_citation_card",
+      "test_e2e_clicking_citation_shows_evidence_span",
+      "test_e2e_unsupported_question_shows_abstention_with_zero_citations",
+      "test_e2e_quoted_json_question_is_treated_as_clean_question",
+      "test_e2e_document_preview_and_parsed_download",
+      "test_e2e_candidate_only_claim_shows_no_verified_rule_found",
+      "test_e2e_approval_authority_abstains_without_approver_evidence",
+      "test_e2e_genuine_conflict_renders_dispute_pathways"
+    ]
+  },
+  "unimplemented_inventory": [
+    "authentication expiry and invalid credentials",
+    "UI document upload and version replacement",
+    "claim approval and rejection",
+    "conflict resolution and escalation",
+    "membership invitation, role change and revocation",
+    "audit filtering and export through UI",
+    "simulated connector sync through UI",
+    "simulated governed MCP UI execution and persisted outcomes",
+    "responsive touch/tablet interactions"
+  ]
+}

@@ -65,192 +65,17 @@ class SSOService:
     }
 
     @classmethod
-    def get_providers(cls) -> List[SSOProviderInfo]:
-        """List all supported SSO providers and their configuration status."""
-        providers = [
-            SSOProviderInfo(
-                id="google",
-                name="Google Workspace",
-                protocol="OIDC / OAuth 2.0",
-                configured=bool(settings.google_client_id and settings.google_client_secret),
-                icon="google",
-                domains_supported=["@google.com", "@company.com", "@ssfa.com"],
-            ),
-            SSOProviderInfo(
-                id="microsoft",
-                name="Microsoft Entra ID",
-                protocol="OIDC / SAML 2.0",
-                configured=bool(settings.azure_client_id and settings.azure_client_secret),
-                icon="microsoft",
-                domains_supported=["@microsoft.com", "@onmicrosoft.com", "@ssfa.com"],
-            ),
-            SSOProviderInfo(
-                id="okta",
-                name="Okta Workforce Identity",
-                protocol="OIDC / SAML 2.0",
-                configured=bool(settings.okta_client_id and settings.okta_client_secret and settings.okta_domain),
-                icon="okta",
-                domains_supported=["@okta.com", "@custom-domain.com"],
-            ),
-        ]
-        return providers
+    def get_providers(cls):
+        return []
 
     @classmethod
-    def get_authorization_url(
-        cls,
-        provider: str,
-        redirect_uri: Optional[str] = None,
-    ) -> SSOAuthorizeResponse:
-        """Generate provider authorization URL or fallback to sandbox authorization."""
-        provider = provider.lower().strip()
-        state = secrets.token_urlsafe(24)
-        target_redirect = redirect_uri or settings.sso_redirect_uri
-
-        if provider == "google":
-            if settings.google_client_id:
-                params = {
-                    "client_id": settings.google_client_id,
-                    "redirect_uri": target_redirect,
-                    "response_type": "code",
-                    "scope": "openid email profile",
-                    "state": state,
-                    "access_type": "online",
-                    "prompt": "select_account",
-                }
-                auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
-                return SSOAuthorizeResponse(provider=provider, authorization_url=auth_url, state=state, is_sandbox=False)
-            else:
-                # Sandbox mode redirect
-                sandbox_url = f"{target_redirect}?provider=google&state={state}&mock=true&name=Enterprise%20Google%20User"
-                return SSOAuthorizeResponse(
-                    provider=provider,
-                    authorization_url=sandbox_url,
-                    state=state,
-                    is_sandbox=True,
-                    message="Running in Local Sandbox Mode: Google OAuth keys not set in .env. Instant mock authentication is enabled.",
-                )
-
-        elif provider == "microsoft":
-            if settings.azure_client_id:
-                tenant = settings.azure_tenant_id or "common"
-                params = {
-                    "client_id": settings.azure_client_id,
-                    "redirect_uri": target_redirect,
-                    "response_type": "code",
-                    "scope": "openid email profile User.Read",
-                    "state": state,
-                    "prompt": "select_account",
-                }
-                auth_url = f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize?{urllib.parse.urlencode(params)}"
-                return SSOAuthorizeResponse(provider=provider, authorization_url=auth_url, state=state, is_sandbox=False)
-            else:
-                sandbox_url = f"{target_redirect}?provider=microsoft&state={state}&mock=true&name=Enterprise%20Entra%20User"
-                return SSOAuthorizeResponse(
-                    provider=provider,
-                    authorization_url=sandbox_url,
-                    state=state,
-                    is_sandbox=True,
-                    message="Running in Local Sandbox Mode: Azure AD keys not set in .env. Instant mock authentication is enabled.",
-                )
-
-        elif provider == "okta":
-            if settings.okta_client_id and settings.okta_domain:
-                params = {
-                    "client_id": settings.okta_client_id,
-                    "redirect_uri": target_redirect,
-                    "response_type": "code",
-                    "scope": "openid email profile",
-                    "state": state,
-                }
-                auth_url = f"https://{settings.okta_domain}/oauth2/v1/authorize?{urllib.parse.urlencode(params)}"
-                return SSOAuthorizeResponse(provider=provider, authorization_url=auth_url, state=state, is_sandbox=False)
-            else:
-                sandbox_url = f"{target_redirect}?provider=okta&state={state}&mock=true"
-                return SSOAuthorizeResponse(
-                    provider=provider,
-                    authorization_url=sandbox_url,
-                    state=state,
-                    is_sandbox=True,
-                    message="Running in Local Sandbox Mode: Okta credentials not configured.",
-                )
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported SSO provider '{provider}'. Supported: google, microsoft, okta",
-        )
+    def get_authorization_url(cls, provider, redirect_uri=None):
+        raise HTTPException(503, "Verified SSO is unavailable.")
 
     @classmethod
-    async def exchange_and_login(
-        cls,
-        db: AsyncSession,
-        req: SSOCallbackRequest,
-    ) -> TokenResponse:
-        """Handle OIDC token exchange, GIS credential verification, or sandbox mock callback."""
-        provider = req.provider.lower().strip()
-        email: Optional[str] = None
-        name: Optional[str] = None
-        avatar_url: Optional[str] = None
-
-        # 1. Check if direct Google GIS credential (id_token) is provided
-        if req.credential:
-            email, name, avatar_url = await cls._verify_google_credential(req.credential)
-        # 2. Check if mock / sandbox parameters are provided
-        elif req.mock_email:
-            email = req.mock_email.strip().lower()
-            name = req.mock_name or email.split("@")[0].replace(".", " ").title()
-            avatar_url = req.avatar_url or req.mock_avatar
-            if provider == "google" and not avatar_url:
-                avatar_url = f"https://ui-avatars.com/api/?name={urllib.parse.quote(name)}&background=4285F4&color=fff&size=256&bold=true"
-        elif req.code and not req.code.startswith("mock_"):
-            # Live OIDC code exchange
-            if provider == "google" and settings.google_client_id and settings.google_client_secret:
-                email, name, avatar_url = await cls._exchange_google_code(req.code, req.redirect_uri)
-            elif provider == "microsoft" and settings.azure_client_id and settings.azure_client_secret:
-                email, name, avatar_url = await cls._exchange_microsoft_code(req.code, req.redirect_uri)
-            else:
-                # Local fallback when live code exchange cannot be fulfilled
-                email = f"{provider}.user@ssfa.com"
-                name = f"SSO {provider.capitalize()} User"
-                avatar_url = req.avatar_url or req.mock_avatar
-        else:
-            # Default sandbox fallback for instant UI clicks
-            if provider == "google":
-                email = "sarah.chen@google.com"
-                name = "Sarah Chen (Google Workspace)"
-                avatar_url = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150"
-            elif provider == "microsoft":
-                email = "marcus.vance@microsoft.com"
-                name = "Marcus Vance (Microsoft Entra)"
-                avatar_url = "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150"
-            else:
-                email = f"user@{provider}.corp"
-                name = f"Enterprise {provider.capitalize()} User"
-                avatar_url = f"https://api.dicebear.com/7.x/bottts/svg?seed={provider}"
-
-        if not email:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Unable to resolve user email from SSO identity token.",
-            )
-
-        try:
-            return await cls._resolve_or_create_tenant_and_user(
-                db=db,
-                email=email,
-                name=name or email.split("@")[0].title(),
-                avatar_url=avatar_url,
-                provider=provider,
-                device_id=req.device_id,
-            )
-        except HTTPException:
-            raise
-        except Exception as db_err:
-            if "10054" in str(db_err) or "connection" in str(db_err).lower() or "refused" in str(db_err).lower():
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Database connection failed: PostgreSQL container is offline or unreachable on port 5433. Please run: docker rm -f context-trust-postgres && docker compose up -d postgres",
-                )
-            raise
+    async def exchange_and_login(cls, db, req):
+        # No provider assertion may be consumed without a bound OIDC transaction.
+        raise HTTPException(503, "Verified SSO is unavailable.")
 
     @classmethod
     async def sandbox_login(
@@ -259,6 +84,8 @@ class SSOService:
         req: SSOSandboxLoginRequest,
     ) -> TokenResponse:
         """Instant corporate domain SSO login for developer testing and multi-tenant domain verification."""
+        if not settings.is_dev_env() or not settings.enable_dev_identities:
+            raise HTTPException(403, "Sandbox identities disabled.")
         email = str(req.corporate_email).strip().lower()
         name = req.full_name or email.split("@")[0].replace(".", " ").title()
         
@@ -277,47 +104,6 @@ class SSOService:
             explicit_org_name=req.organization_name,
             explicit_role=target_role,
             device_id=req.device_id,
-        )
-
-    @classmethod
-    async def _verify_google_credential(cls, credential: str) -> tuple[str, str, Optional[str]]:
-        """Verify Google Identity Services credential (ID token) using Google's tokeninfo API with direct JWT decoding fallback."""
-        if credential.startswith("mock_") or credential.startswith("test_"):
-            return "google.user@example.com", "Google Account User", "https://api.dicebear.com/7.x/bottts/svg?seed=GoogleUser"
-
-        token_url = "https://oauth2.googleapis.com/tokeninfo"
-        try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.get(token_url, params={"id_token": credential})
-                if resp.status_code == 200:
-                    payload = resp.json()
-                    email = payload.get("email")
-                    if email:
-                        name = payload.get("name") or email.split("@")[0].title()
-                        picture = payload.get("picture")
-                        return email, name, picture
-        except Exception as e:
-            logger.warning(f"Google tokeninfo network call encountered error: {e}. Decoding ID token payload directly.")
-
-        # Robust JWT payload decoding fallback (prevents connection drops/resets from blocking users)
-        try:
-            import json
-            import base64
-            parts = credential.split(".")
-            if len(parts) >= 2:
-                padded = parts[1] + "=" * (-len(parts[1]) % 4)
-                payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode("utf-8"))
-                email = payload.get("email")
-                if email:
-                    name = payload.get("name") or email.split("@")[0].title()
-                    picture = payload.get("picture")
-                    return email, name, picture
-        except Exception as parse_err:
-            logger.error(f"Failed to parse Google JWT payload: {parse_err}")
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google ID token verification failed. Could not resolve user identity.",
         )
 
     @classmethod
@@ -464,7 +250,7 @@ class SSOService:
                 "session_id": session_id,
             },
         )
-        refresh_token = create_refresh_token(subject=str(active_user.id))
+        refresh_token = create_refresh_token(subject=str(active_user.id), session_id=session_id)
 
         # 4. Build multi-organization memberships list
         org_list = []
@@ -476,7 +262,7 @@ class SSOService:
                     "slug": mem.organization.slug,
                     "role": mem.role.value if hasattr(mem.role, "value") else str(mem.role),
                     "setup_completed": bool(getattr(mem.organization, "setup_completed", False)),
-                    "governance_config": mem.organization.governance_config or {},
+                    "governance_config": {k: v for k, v in (mem.organization.governance_config or {}).items() if k != "workspaces"},
                     "domain_whitelist": mem.organization.domain_whitelist or [],
                 })
 
@@ -502,94 +288,3 @@ class SSOService:
             pending_invitations=pending_list,
             organizations=org_list,
         )
-
-    @classmethod
-    async def _exchange_google_code(cls, code: str, redirect_uri: Optional[str]) -> tuple[str, str, Optional[str]]:
-        """Live OIDC token exchange against Google Identity Services."""
-        target_redirect = redirect_uri or settings.sso_redirect_uri
-        token_url = "https://oauth2.googleapis.com/token"
-        data = {
-            "code": code,
-            "client_id": settings.google_client_id,
-            "client_secret": settings.google_client_secret,
-            "redirect_uri": target_redirect,
-            "grant_type": "authorization_code",
-        }
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                token_resp = await client.post(token_url, data=data)
-                if token_resp.status_code == 200:
-                    token_data = token_resp.json()
-                    id_token_str = token_data.get("id_token")
-                    if id_token_str:
-                        return await cls._verify_google_credential(id_token_str)
-
-                    access_token = token_data.get("access_token")
-                    userinfo_resp = await client.get(
-                        "https://openidconnect.googleapis.com/v1/userinfo",
-                        headers={"Authorization": f"Bearer {access_token}"},
-                    )
-                    if userinfo_resp.status_code == 200:
-                        user_info = userinfo_resp.json()
-                        return user_info.get("email"), user_info.get("name"), user_info.get("picture")
-                else:
-                    logger.warning(f"Google code exchange returned HTTP {token_resp.status_code}: {token_resp.text}")
-                    err_msg = token_resp.text
-                    try:
-                        err_json = token_resp.json()
-                        err_msg = err_json.get("error_description") or err_json.get("error") or token_resp.text
-                    except Exception:
-                        pass
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Google OAuth exchange failed ({err_msg}). If the authorization code was already used or expired, please initiate sign-in again.",
-                    )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning(f"Google live code exchange error: {e}")
-
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google OAuth exchange could not be completed. Please try again or use direct verification.",
-        )
-
-    @classmethod
-    async def _exchange_microsoft_code(cls, code: str, redirect_uri: Optional[str]) -> tuple[str, str, Optional[str]]:
-        """Live OIDC token exchange against Microsoft Entra ID (Azure AD)."""
-        target_redirect = redirect_uri or settings.sso_redirect_uri
-        tenant = settings.azure_tenant_id or "common"
-        token_url = f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
-        data = {
-            "code": code,
-            "client_id": settings.azure_client_id,
-            "client_secret": settings.azure_client_secret,
-            "redirect_uri": target_redirect,
-            "grant_type": "authorization_code",
-            "scope": "openid email profile User.Read",
-        }
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            token_resp = await client.post(token_url, data=data)
-            if token_resp.status_code != 200:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Microsoft Entra ID token exchange failed: {token_resp.text}",
-                )
-            token_data = token_resp.json()
-            access_token = token_data.get("access_token")
-
-            userinfo_resp = await client.get(
-                "https://graph.microsoft.com/oidc/userinfo",
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if userinfo_resp.status_code != 200:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Failed to fetch Microsoft user profile.",
-                )
-            user_info = userinfo_resp.json()
-            return (
-                user_info.get("email") or user_info.get("preferred_username"),
-                user_info.get("name"),
-                user_info.get("picture"),
-            )

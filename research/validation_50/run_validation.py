@@ -152,6 +152,8 @@ class ClaimAuditor:
         )
 
         pipeline_bytes = raw_bytes if raw_bytes is not None else (parsed.full_text or "").encode("utf-8")
+        # When auditing pre-parsed text without raw binary bytes, pass .txt so binary parsers (e.g. pypdf) don't reject plain text
+        pipeline_filename = filename if raw_bytes is not None else f"{filename.rsplit('.', 1)[0]}.txt"
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -163,7 +165,7 @@ class ClaimAuditor:
                 pipeline_res = pool.submit(
                     asyncio.run,
                     UnifiedExtractionPipeline.execute(
-                        filename=filename,
+                        filename=pipeline_filename,
                         raw_bytes=pipeline_bytes,
                         options=options,
                     ),
@@ -171,7 +173,7 @@ class ClaimAuditor:
         else:
             pipeline_res = asyncio.run(
                 UnifiedExtractionPipeline.execute(
-                    filename=filename,
+                    filename=pipeline_filename,
                     raw_bytes=pipeline_bytes,
                     options=options,
                 )

@@ -43,7 +43,7 @@ class StewardAgentService:
             pass
         return uuid.UUID("22222222-2222-2222-2222-222222222222")
 
-    async def run_context_audit(self, organization_id: uuid.UUID) -> Dict[str, Any]:
+    async def run_context_audit(self, organization_id: uuid.UUID, folders=None, visible=None) -> Dict[str, Any]:
         """Runs a complete heuristic and semantic audit on the organization's context graph.
 
         Produces structured recommendations adhering to master-plan advisory schema:
@@ -58,6 +58,8 @@ class StewardAgentService:
             .where(Document.organization_id == organization_id)
             .options(selectinload(Document.versions))
         )
+        if folders is not None:
+            stmt_docs = stmt_docs.where(Document.folder_id.in_(folders))
         res_docs = await self.db.execute(stmt_docs)
         documents = res_docs.scalars().all()
 
@@ -72,6 +74,8 @@ class StewardAgentService:
                 selectinload(Claim.document_version),
             )
         )
+        if visible is not None:
+            stmt_claims = stmt_claims.where(Claim.id.in_(visible))
         res_claims = await self.db.execute(stmt_claims)
         claims = res_claims.scalars().all()
 
@@ -85,6 +89,9 @@ class StewardAgentService:
                 selectinload(ClaimConflict.claim_b),
             )
         )
+        from app.db.repositories.claim_repository import conflict_scope
+        if visible is not None:
+            stmt_conflicts = stmt_conflicts.where(conflict_scope(visible))
         res_conflicts = await self.db.execute(stmt_conflicts)
         conflicts = res_conflicts.scalars().all()
 

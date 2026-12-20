@@ -13,6 +13,12 @@ from app.mcp.server import MCP_PROTOCOL_VERSION, MCP_TOOLS
 ADMIN_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_claude_live_9a8b7c6d5e4f"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from tests.unit._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 @pytest.mark.anyio
 async def test_mcp_manifest():
     transport = httpx.ASGITransport(app=app)
@@ -43,11 +49,13 @@ async def test_mcp_tools_list():
 
 @pytest.mark.anyio
 async def test_mcp_rest_invoke_evaluate_decision():
+    from tests.unit._mcp_seed import create_workspace_mcp_headers
+    ws_headers, _ = await create_workspace_mcp_headers()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.post(
             "/v1/mcp/invoke",
-            headers=ADMIN_MCP_HEADERS,
+            headers=ws_headers,
             json={
                 "tool": "context_trust_evaluate_decision",
                 "arguments": {
@@ -68,11 +76,13 @@ async def test_mcp_rest_invoke_evaluate_decision():
 
 @pytest.mark.anyio
 async def test_mcp_rest_invoke_search_claims():
+    from tests.unit._mcp_seed import create_workspace_mcp_headers
+    ws_headers, _ = await create_workspace_mcp_headers()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.post(
             "/v1/mcp/invoke",
-            headers=ADMIN_MCP_HEADERS,
+            headers=ws_headers,
             json={
                 "tool": "context_trust_search_claims",
                 "arguments": {
@@ -131,9 +141,11 @@ async def test_mcp_jsonrpc_initialize_and_tools():
         assert len(data_list["result"]["tools"]) >= 4
 
         # 3. tools/call
+        from tests.unit._mcp_seed import create_workspace_mcp_headers
+        ws_headers, _ = await create_workspace_mcp_headers()
         res_call = await client.post(
             "/v1/mcp",
-            headers=ADMIN_MCP_HEADERS,
+            headers=ws_headers,
             json={
                 "jsonrpc": "2.0",
                 "method": "tools/call",
@@ -156,21 +168,22 @@ async def test_mcp_jsonrpc_initialize_and_tools():
 async def test_mcp_ui_jwt_studio_access_and_protocol_audience_separation():
     org_id = uuid.uuid4()
     user_id = uuid.uuid4()
+    session_id = str(uuid.uuid4())
     async with AsyncSessionLocal() as session:
-        session.add(Organization(id=org_id, name="UI Auth Org", slug=f"ui-org-{org_id.hex[:8]}"))
+        session.add(Organization(id=org_id, governance_config={"workspaces": [{"id": "studio"}]}, name="UI Auth Org", slug=f"ui-org-{org_id.hex[:8]}"))
         await session.flush()
         session.add(User(
             id=user_id,
             organization_id=org_id,
-            name="Studio Admin",
+            name="Studio Admin", active_session_id=session_id,
             email=f"studio-{user_id.hex[:8]}@trulin.test",
             role=UserRole.ADMIN,
             status=RecordStatus.ACTIVE,
         ))
         await session.commit()
 
-    jwt_token = create_access_token(subject=str(user_id))
-    ui_headers = {"Authorization": f"Bearer {jwt_token}"}
+    jwt_token = create_access_token(subject=str(user_id), claims={"session_id": session_id})
+    ui_headers = {"Authorization": f"Bearer {jwt_token}", "X-Workspace-Id": "studio"}
 
     try:
         transport = httpx.ASGITransport(app=app)

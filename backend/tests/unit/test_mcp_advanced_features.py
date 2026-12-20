@@ -7,6 +7,12 @@ DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
 ADMIN_MCP_HEADERS = {"Authorization": "Bearer trulin_mcp_claude_live_9a8b7c6d5e4f"}
 
 
+@pytest.fixture(autouse=True)
+async def _seed_demo_mcp():
+    from tests.unit._mcp_seed import ensure_demo_mcp_seed
+    await ensure_demo_mcp_seed()
+
+
 @pytest.mark.asyncio
 async def test_mcp_manifest_contains_full_primitives():
     transport = ASGITransport(app=app)
@@ -38,10 +44,12 @@ async def test_mcp_resources_and_prompts_discovery():
         assert "context://claims/verified" in uris
         assert "context://policies/active" in uris
 
-        # Read active policies resource
+        # Read active policies resource (requires workspace-bound MCP token)
+        from tests.unit._mcp_seed import create_workspace_mcp_headers
+        ws_headers, _ = await create_workspace_mcp_headers()
         read_res = await client.get(
             "/v1/mcp/resources/read?uri=context://policies/active",
-            headers=ADMIN_MCP_HEADERS,
+            headers=ws_headers,
         )
         assert read_res.status_code == 200
         assert "refund_window_days" in read_res.json()["text"]
@@ -89,12 +97,15 @@ async def test_mcp_jsonrpc_resources_and_prompts():
 
 @pytest.mark.asyncio
 async def test_mcp_telemetry_and_tokens():
+    from tests.unit._mcp_seed import create_workspace_mcp_headers
+
+    workspace_headers, _ = await create_workspace_mcp_headers()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # Execute a real tool call so Postgres telemetry contains at least 1 event
         await client.post(
             "/v1/mcp/invoke",
-            headers=ADMIN_MCP_HEADERS,
+            headers=workspace_headers,
             json={"tool": "context_trust_search_claims", "arguments": {"search_text": "refund"}},
         )
         # Telemetry stats & events
@@ -142,7 +153,8 @@ async def test_mcp_proxies_execution():
         proxies = res_p.json()["tools"]
         assert len(proxies) >= 4
 
-        # Execute safe proxy query (SELECT)
+        # Execute safe proxy query (SELECT) with non-simulated principal -> guardrail permits,
+        # real external execution fails closed without fabricating provider output (IA-03).
         exec_safe = await client.post("/v1/mcp/proxies/execute", headers=ADMIN_MCP_HEADERS, json={
             "tool_id": "tool-postgres-query",
             "arguments": {"query": "SELECT user_id, email FROM users LIMIT 10;"},
@@ -151,7 +163,9 @@ async def test_mcp_proxies_execution():
         })
         assert exec_safe.status_code == 200
         assert exec_safe.json()["guardrail_verdict"] == "PERMIT"
-        assert exec_safe.json()["simulated_output"] is not None
+        assert exec_safe.json()["success"] is False
+        assert exec_safe.json()["simulated"] is False
+        assert exec_safe.json()["simulated_output"] is None
 
         # Execute destructive SQL proxy query (DROP TABLE)
         exec_bad = await client.post("/v1/mcp/proxies/execute", headers=ADMIN_MCP_HEADERS, json={

@@ -31,7 +31,12 @@ class ClaimQualityGate:
         r"comply|complies|complied|report|reports|reported|use|uses|used|ensure|ensures|ensured|"
         r"maintain|maintains|maintained|operate|operates|operated|support|supports|supported|"
         r"manage|manages|managed|describe|describes|described|include|includes|included|"
-        r"remain|remains|remained)\b",
+        r"remain|remains|remained|assign|assigns|assigned|transfer|transfers|transferred|"
+        r"grant|grants|granted|retain|retains|retained|disclose|discloses|disclosed|"
+        r"collect|collects|collected|waive|waives|waived|indemnify|indemnifies|indemnified|"
+        r"reimburse|reimburses|reimbursed|refund|refunds|refunded|deliver|delivers|delivered|"
+        r"receive|receives|received|accrue|accrues|accrued|renew|renews|renewed|"
+        r"pay|pays|paid|own|owns|owned|bear|bears|hold|holds|held|bind|binds|bound)\b",
         re.IGNORECASE,
     )
 

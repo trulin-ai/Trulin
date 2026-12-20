@@ -56,13 +56,29 @@ async def _seed_org_corpus(
     rejected_text: str,
     conflict_counter_text: str,
 ):
-    org = Organization(id=org_id, name=org_name, slug=f"slug-{org_id.hex[:8]}")
+    org = Organization(
+        id=org_id,
+        name=org_name,
+        slug=f"slug-{org_id.hex[:8]}",
+        governance_config={"workspaces": [{"id": "default", "name": "Default"}]},
+    )
     session.add(org)
+    await session.flush()
+
+    folder = Folder(
+        id=uuid.uuid4(),
+        organization_id=org_id,
+        workspace_id="default",
+        name=f"{org_name} Root",
+        depth=0,
+    )
+    session.add(folder)
     await session.flush()
 
     source = DataSource(
         id=uuid.uuid4(),
         organization_id=org_id,
+        workspace_id="default",
         name=f"{org_name} Source",
         source_type="manual_upload",
         external_id=f"ext-{org_id.hex[:8]}",
@@ -74,6 +90,7 @@ async def _seed_org_corpus(
     doc = Document(
         id=uuid.uuid4(),
         organization_id=org_id,
+        folder_id=folder.id,
         source_id=source.id,
         title=doc_title,
         document_type="policy",
@@ -87,6 +104,7 @@ async def _seed_org_corpus(
         document_id=doc.id,
         version_number=1,
         content_hash=f"hash-{org_id.hex[:12]}",
+        is_current=True,
     )
     session.add(dv)
     await session.flush()
@@ -142,11 +160,39 @@ async def _seed_org_corpus(
         id=uuid.uuid4(),
         claim_id=c_verified.id,
         document_id=doc.id,
+        evidence_type="text",
         text_span=verified_text,
         section="Section 2.1",
         page_number=3,
     )
-    session.add(ev)
+    ev_other = ClaimEvidence(
+        id=uuid.uuid4(),
+        claim_id=c_conflict_other.id,
+        document_id=doc.id,
+        evidence_type="text",
+        text_span=conflict_counter_text,
+        section="Section 2.2",
+        page_number=4,
+    )
+    from app.db.models.claim_trust_score import ClaimTrustScore
+    import decimal
+    from datetime import datetime, timezone
+    session.add_all([ev, ev_other])
+    session.add(
+        ClaimTrustScore(
+            claim_id=c_verified.id,
+            source_score=decimal.Decimal("0.90"),
+            freshness_score=decimal.Decimal("0.95"),
+            evidence_score=decimal.Decimal("0.92"),
+            consistency_score=decimal.Decimal("0.90"),
+            authority_score=decimal.Decimal("0.90"),
+            human_score=decimal.Decimal("0.90"),
+            overall_score=decimal.Decimal("0.92"),
+            scoring_model="test_seed",
+            scoring_version="1",
+            calculated_at=datetime.now(timezone.utc),
+        )
+    )
 
     conflict = ClaimConflict(
         id=uuid.uuid4(),
@@ -167,6 +213,7 @@ async def _seed_org_corpus(
         "rejected_claim_id": c_rejected.id,
         "conflict_id": conflict.id,
         "doc_title": doc_title,
+        "folder_id": str(folder.id),
     }
 
 
@@ -186,7 +233,7 @@ async def test_mcp_e2e_context_advisory_and_sandbox_enforcement():
             rejected_text="Alpha rejected rule: never issue refunds.",
             conflict_counter_text="Alpha legacy addendum allows 90-day refund window.",
         )
-        await _seed_org_corpus(
+        org_b = await _seed_org_corpus(
             session,
             org_id=org_b_id,
             org_name="Org Beta E2E",
@@ -199,38 +246,45 @@ async def test_mcp_e2e_context_advisory_and_sandbox_enforcement():
         await session.commit()
 
     # Issue scoped MCP tokens for Org A and Org B
-    tok_a = mcp_token_service.create_token(
-        CreateAgentTokenRequest(
-            name="Org A E2E Agent",
-            agent_id="agent-alpha-01",
-            role="support",
-            allowed_tools=[
-                "context_trust_get_trusted_context",
-                "context_trust_check_conflicts",
-                "context_trust_evaluate_decision",
-                "context_trust_intercept_tool_call",
-            ],
-            organization_id=str(org_a_id),
+    async with AsyncSessionLocal() as session:
+        tok_a = await mcp_token_service.create_token(
+            session,
+            CreateAgentTokenRequest(
+                name="Org A E2E Agent",
+                agent_id="agent-alpha-01",
+                role="support",
+                allowed_tools=[
+                    "context_trust_get_trusted_context",
+                    "context_trust_check_conflicts",
+                    "context_trust_evaluate_decision",
+                    "context_trust_intercept_tool_call",
+                ],
+                organization_id=str(org_a_id),
+                workspace_id=org_a["folder_id"],
+            ),
         )
-    )
-    tok_a_restricted = mcp_token_service.create_token(
-        CreateAgentTokenRequest(
-            name="Org A ReadOnly Agent",
-            agent_id="agent-alpha-ro",
-            role="support",
-            allowed_tools=["context_trust_get_trusted_context"],
-            organization_id=str(org_a_id),
+        tok_a_restricted = await mcp_token_service.create_token(
+            session,
+            CreateAgentTokenRequest(
+                name="Org A ReadOnly Agent",
+                agent_id="agent-alpha-ro",
+                role="support",
+                allowed_tools=["context_trust_get_trusted_context"],
+                organization_id=str(org_a_id),
+                workspace_id=org_a["folder_id"],
+            ),
         )
-    )
-    tok_b = mcp_token_service.create_token(
-        CreateAgentTokenRequest(
-            name="Org B E2E Agent",
-            agent_id="agent-beta-01",
-            role="support",
-            allowed_tools=["*"],
-            organization_id=str(org_b_id),
+        tok_b = await mcp_token_service.create_token(
+            session,
+            CreateAgentTokenRequest(
+                name="Org B E2E Agent",
+                agent_id="agent-beta-01",
+                role="support",
+                allowed_tools=["*"],
+                organization_id=str(org_b_id),
+                workspace_id=org_b["folder_id"],
+            ),
         )
-    )
 
     try:
         transport = httpx.ASGITransport(app=app)
@@ -451,10 +505,12 @@ async def test_mcp_e2e_context_advisory_and_sandbox_enforcement():
             assert sandbox.execution_counter == 1
 
     finally:
-        mcp_token_service.revoke_token(tok_a.id)
-        mcp_token_service.revoke_token(tok_a_restricted.id)
-        mcp_token_service.revoke_token(tok_b.id)
         async with AsyncSessionLocal() as session:
+            await mcp_token_service.revoke_token(session, tok_a.id, str(org_a_id))
+            await mcp_token_service.revoke_token(session, tok_a_restricted.id, str(org_a_id))
+            await mcp_token_service.revoke_token(session, tok_b.id, str(org_b_id))
+            await session.execute(delete(Document).where(Document.organization_id.in_([org_a_id, org_b_id])))
+            await session.execute(delete(Folder).where(Folder.organization_id.in_([org_a_id, org_b_id])))
             await session.execute(delete(Organization).where(Organization.id.in_([org_a_id, org_b_id])))
             await session.commit()
 
@@ -475,36 +531,51 @@ async def test_mcp_workspace_isolation_replay_auth_matrix_and_stdio_process(monk
     ws2_id = uuid.uuid4()
 
     async with AsyncSessionLocal() as session:
-        org = Organization(id=org_id, name="SameOrg MultiWS", slug=f"slug-ws-{org_id.hex[:8]}")
+        org = Organization(
+            id=org_id,
+            name="SameOrg MultiWS",
+            slug=f"slug-ws-{org_id.hex[:8]}",
+            governance_config={"workspaces": [{"id": "ws1", "name": "WS1"}, {"id": "ws2", "name": "WS2"}]},
+        )
         session.add(org)
         await session.flush()
 
-        f_ws1 = Folder(id=ws1_id, organization_id=org_id, name="WS1 Root", depth=0)
-        f_ws1_child = Folder(id=ws1_child_id, organization_id=org_id, parent_id=ws1_id, name="WS1 Child", depth=1)
-        f_ws2 = Folder(id=ws2_id, organization_id=org_id, name="WS2 Sibling", depth=0)
+        f_ws1 = Folder(id=ws1_id, organization_id=org_id, workspace_id="ws1", name="WS1 Root", depth=0)
+        f_ws1_child = Folder(id=ws1_child_id, organization_id=org_id, parent_id=ws1_id, workspace_id="ws1", name="WS1 Child", depth=1)
+        f_ws2 = Folder(id=ws2_id, organization_id=org_id, workspace_id="ws2", name="WS2 Sibling", depth=0)
         session.add_all([f_ws1, f_ws1_child, f_ws2])
         await session.flush()
 
         src = DataSource(
             id=uuid.uuid4(),
             organization_id=org_id,
+            workspace_id="ws1",
             name="WS Test Source",
             source_type="manual_upload",
             external_id=f"ext-ws-{org_id.hex[:8]}",
             status=RecordStatus.ACTIVE,
         )
-        session.add(src)
+        src2 = DataSource(
+            id=uuid.uuid4(),
+            organization_id=org_id,
+            workspace_id="ws2",
+            name="WS2 Test Source",
+            source_type="manual_upload",
+            external_id=f"ext-ws2-{org_id.hex[:8]}",
+            status=RecordStatus.ACTIVE,
+        )
+        session.add_all([src, src2])
         await session.flush()
 
         doc_ws1 = Document(id=uuid.uuid4(), organization_id=org_id, folder_id=ws1_id, source_id=src.id, title="WS1 Policy", document_type="policy", content_hash="h-ws1")
         doc_ws1_child = Document(id=uuid.uuid4(), organization_id=org_id, folder_id=ws1_child_id, source_id=src.id, title="WS1 Child Policy", document_type="policy", content_hash="h-ws1c")
-        doc_ws2 = Document(id=uuid.uuid4(), organization_id=org_id, folder_id=ws2_id, source_id=src.id, title="WS2 Secret Policy", document_type="policy", content_hash="h-ws2")
+        doc_ws2 = Document(id=uuid.uuid4(), organization_id=org_id, folder_id=ws2_id, source_id=src2.id, title="WS2 Secret Policy", document_type="policy", content_hash="h-ws2")
         session.add_all([doc_ws1, doc_ws1_child, doc_ws2])
         await session.flush()
 
-        dv1 = DocumentVersion(id=uuid.uuid4(), document_id=doc_ws1.id, version_number=1, content_hash="dv-ws1")
-        dv1c = DocumentVersion(id=uuid.uuid4(), document_id=doc_ws1_child.id, version_number=1, content_hash="dv-ws1c")
-        dv2 = DocumentVersion(id=uuid.uuid4(), document_id=doc_ws2.id, version_number=1, content_hash="dv-ws2")
+        dv1 = DocumentVersion(id=uuid.uuid4(), document_id=doc_ws1.id, version_number=1, content_hash="dv-ws1", is_current=True)
+        dv1c = DocumentVersion(id=uuid.uuid4(), document_id=doc_ws1_child.id, version_number=1, content_hash="dv-ws1c", is_current=True)
+        dv2 = DocumentVersion(id=uuid.uuid4(), document_id=doc_ws2.id, version_number=1, content_hash="dv-ws2", is_current=True)
         session.add_all([dv1, dv1c, dv2])
         await session.flush()
 
@@ -515,10 +586,30 @@ async def test_mcp_workspace_isolation_replay_auth_matrix_and_stdio_process(monk
         await session.flush()
 
         session.add_all([
-            ClaimEvidence(id=uuid.uuid4(), claim_id=c_ws1.id, document_id=doc_ws1.id, text_span=c_ws1.claim_text, section="S1", page_number=1),
-            ClaimEvidence(id=uuid.uuid4(), claim_id=c_ws1c.id, document_id=doc_ws1_child.id, text_span=c_ws1c.claim_text, section="S2", page_number=1),
-            ClaimEvidence(id=uuid.uuid4(), claim_id=c_ws2.id, document_id=doc_ws2.id, text_span=c_ws2.claim_text, section="S3", page_number=1),
+            ClaimEvidence(id=uuid.uuid4(), claim_id=c_ws1.id, document_id=doc_ws1.id, evidence_type="text", text_span=c_ws1.claim_text, section="S1", page_number=1),
+            ClaimEvidence(id=uuid.uuid4(), claim_id=c_ws1c.id, document_id=doc_ws1_child.id, evidence_type="text", text_span=c_ws1c.claim_text, section="S2", page_number=1),
+            ClaimEvidence(id=uuid.uuid4(), claim_id=c_ws2.id, document_id=doc_ws2.id, evidence_type="text", text_span=c_ws2.claim_text, section="S3", page_number=1),
         ])
+        from app.db.models.claim_trust_score import ClaimTrustScore
+        import decimal
+        from datetime import datetime, timezone
+        now_ts = datetime.now(timezone.utc)
+        for seeded_claim in (c_ws1, c_ws1c, c_ws2):
+            session.add(
+                ClaimTrustScore(
+                    claim_id=seeded_claim.id,
+                    source_score=decimal.Decimal("0.90"),
+                    freshness_score=decimal.Decimal("0.95"),
+                    evidence_score=decimal.Decimal("0.92"),
+                    consistency_score=decimal.Decimal("0.90"),
+                    authority_score=decimal.Decimal("0.90"),
+                    human_score=decimal.Decimal("0.90"),
+                    overall_score=decimal.Decimal("0.92"),
+                    scoring_model="test_seed",
+                    scoring_version="1",
+                    calculated_at=now_ts,
+                )
+            )
 
         # Within-WS1 conflict (both sides in WS1 subtree) + Cross-workspace conflict (WS1 <-> WS2)
         cf_within = ClaimConflict(id=uuid.uuid4(), claim_a_id=c_ws1.id, claim_b_id=c_ws1c.id, conflict_type="contradiction", severity="medium", confidence=0.90, resolution_status=ConflictStatus.DETECTED)
@@ -526,27 +617,35 @@ async def test_mcp_workspace_isolation_replay_auth_matrix_and_stdio_process(monk
         session.add_all([cf_within, cf_cross])
         await session.commit()
 
-    tok_ws1 = mcp_token_service.create_token(
-        CreateAgentTokenRequest(
-            name="WS1 Scoped Support",
-            agent_id="agent-ws1",
-            role="support",
-            allowed_tools=["*"],
-            organization_id=str(org_id),
-            workspace_id=str(ws1_id),
+    async with AsyncSessionLocal() as session:
+        tok_ws1 = await mcp_token_service.create_token(
+            session,
+            CreateAgentTokenRequest(
+                name="WS1 Scoped Support",
+                agent_id="agent-ws1",
+                role="support",
+                allowed_tools=["*"],
+                organization_id=str(org_id),
+                workspace_id=str(ws1_id),
+            ),
         )
-    )
 
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             headers_ws1 = {"Authorization": f"Bearer {tok_ws1.token}"}
 
-            # 1. Same-org, cross-workspace isolation (WS1 + descendant WS1_child included; WS2 excluded)
-            ctx_ws1 = await client.post(
+            # 1. Spoofed sibling workspace_id is denied (fail closed), and scoped query returns WS1 + child only
+            spoof_ws = await client.post(
                 "/v1/mcp",
                 headers=headers_ws1,
                 json={"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "context_trust_get_trusted_context", "arguments": {"query": "travel expenses", "workspace_id": str(ws2_id)}}, "id": 10},
+            )
+            assert spoof_ws.json()["result"]["isError"] is True or "error" in spoof_ws.json()
+            ctx_ws1 = await client.post(
+                "/v1/mcp",
+                headers=headers_ws1,
+                json={"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "context_trust_get_trusted_context", "arguments": {"query": "travel expenses"}}, "id": 101},
             )
             ctx_data = json.loads(ctx_ws1.json()["result"]["content"][0]["text"])
             returned_ids = {i["claim_id"] for i in ctx_data["trusted_context"]}
@@ -649,11 +748,13 @@ async def test_mcp_workspace_isolation_replay_auth_matrix_and_stdio_process(monk
             assert sandbox.execution_counter == 2
 
             # Production secret guard
-            monkeypatch.setenv("ENVIRONMENT", "production")
-            monkeypatch.delenv("TRULIN_MCP_PERMIT_SECRET", raising=False)
+            from app.core.config import settings
+            monkeypatch.setattr(settings, "app_env", "production")
+            monkeypatch.setattr(settings, "mcp_permit_secret", "")
+            monkeypatch.setattr(settings, "mcp_permit_keys", "")
             with pytest.raises(RuntimeError):
                 issue_permit_token(sandbox.tool_name, args_ok, str(org_id), "agent-ws1")
-            monkeypatch.delenv("ENVIRONMENT", raising=False)
+            monkeypatch.undo()
 
             # Verify telemetry recorded denials without raw tokens
             tel_events = mcp_telemetry_service.get_events(limit=30)
@@ -670,8 +771,8 @@ async def test_mcp_workspace_isolation_replay_auth_matrix_and_stdio_process(monk
         backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
         env = os.environ.copy()
         env["CONTEXT_LAYER_API_URL"] = f"http://127.0.0.1:{port}/v1/mcp"
-        # Separate uvicorn process uses its own in-memory MCPTokenService (seeded tokens only)
-        env["TRULIN_MCP_TOKEN"] = "trulin_mcp_claude_live_9a8b7c6d5e4f"
+        # Separate uvicorn process validates real DB-backed token in the disposable test DB
+        env["TRULIN_MCP_TOKEN"] = tok_ws1.token
 
         server_proc = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -728,9 +829,14 @@ async def test_mcp_workspace_isolation_replay_auth_matrix_and_stdio_process(monk
             server_proc.terminate()
             server_proc.wait(timeout=5)
     finally:
-        mcp_token_service.revoke_token(tok_ws1.id)
         async with AsyncSessionLocal() as session:
-            # Clean up folders before org cascade (folders self-FK has RESTRICT)
+            await mcp_token_service.revoke_token(session, tok_ws1.id, str(org_id))
+            # Clean up child documents and folders before org cascade (folders self-FK has RESTRICT)
+            await session.execute(delete(ClaimConflict).where(ClaimConflict.claim_a_id.in_([c_ws1.id, c_ws1c.id, c_ws2.id])))
+            await session.execute(delete(ClaimEvidence).where(ClaimEvidence.document_id.in_([doc_ws1.id, doc_ws1_child.id, doc_ws2.id])))
+            await session.execute(delete(Claim).where(Claim.organization_id == org_id))
+            await session.execute(delete(DocumentVersion).where(DocumentVersion.document_id.in_([doc_ws1.id, doc_ws1_child.id, doc_ws2.id])))
+            await session.execute(delete(Document).where(Document.organization_id == org_id))
             await session.execute(delete(Folder).where(Folder.id == ws1_child_id))
             await session.execute(delete(Folder).where(Folder.organization_id == org_id))
             await session.execute(delete(Organization).where(Organization.id == org_id))
