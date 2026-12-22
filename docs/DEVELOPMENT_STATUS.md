@@ -1,4 +1,4 @@
-﻿# Development Status
+# Development Status
 
 ## Current unified remediation
 
