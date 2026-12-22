@@ -47,3 +47,9 @@ scratch/
 
 # E2E failure screenshots & HTML snapshots
 backend/tests/e2e/artifacts/
+
+# Local verification runs, E2E artifacts, and preserved build output
+verify-artifacts/
+frontend/e2e-artifacts/
+frontend/test-results/
+frontend/.phase3b1r-build/
