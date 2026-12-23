@@ -3,6 +3,7 @@ import uuid
 from typing import Any, Sequence
 
 import httpx
+from app.core.outbound_security import create_pinned_http_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.encryption import EncryptionService
@@ -33,10 +34,13 @@ class JiraConnector(BaseConnector):
         super().__init__(session, organization_id, source_id, owner_id=owner_id)
         config = connection_config or {}
         self.project_key = (config.get("project_key") or project_key or "OPS").upper().strip()
-        raw_url = config.get("base_url") or config.get("url") or config.get("jiraBaseUrl") or base_url or os.getenv("JIRA_BASE_URL", "")
+        raw_url = config.get("base_url") or config.get("url") or config.get("jiraBaseUrl") or base_url or ""
         self.base_url = raw_url.rstrip("/") if raw_url else ""
-        self.api_token = config.get("api_token") or config.get("token") or config.get("jiraToken") or api_token or kwargs.get("token") or kwargs.get("api_token") or os.getenv("JIRA_API_TOKEN", "")
-        self.user_email = config.get("user_email") or config.get("email") or user_email or kwargs.get("email") or kwargs.get("user_email") or os.getenv("JIRA_USER_EMAIL", "")
+        # Never fall back to ambient process environment tokens for tenant-scoped sources.
+        self.api_token = config.get("api_token") or config.get("token") or config.get("jiraToken") or api_token or kwargs.get("token") or kwargs.get("api_token") or ""
+        self.user_email = config.get("user_email") or config.get("email") or user_email or kwargs.get("email") or kwargs.get("user_email") or ""
+        self.scope_config = kwargs.get("scope_config") or {}
+        self.last_sync_meta: dict[str, Any] = {"inventory_complete": False, "warnings": [], "errors": [], "next_cursor": None}
         self.ingestion_service = DocumentIngestionService(session)
 
     async def test_connection(self) -> dict[str, Any]:
@@ -55,7 +59,7 @@ class JiraConnector(BaseConnector):
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Validator"}
 
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with create_pinned_http_client(timeout=12.0) as client:
                 # 1. Verify user authentication
                 user_resp = await client.get(f"{valid_url}/rest/api/3/myself", auth=auth, headers=headers)
                 if user_resp.status_code == 401:
@@ -147,7 +151,7 @@ class JiraConnector(BaseConnector):
             valid_url = EncryptionService.validate_external_url(base_url.rstrip("/"))
             auth = (user_email.strip(), api_token.strip())
             headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Validator"}
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with create_pinned_http_client(timeout=12.0) as client:
                 resp = await client.get(f"{valid_url}/rest/api/3/project", auth=auth, headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -208,7 +212,7 @@ class JiraConnector(BaseConnector):
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with create_pinned_http_client(timeout=25.0) as client:
             chk = await client.get(f"{valid_url}/rest/api/3/project/{self.project_key}", auth=auth, headers=headers)
             if chk.status_code == 404:
                 all_p_resp = await client.get(f"{valid_url}/rest/api/3/project", auth=auth, headers=headers)
@@ -264,7 +268,7 @@ class JiraConnector(BaseConnector):
         auth = (self.user_email, self.api_token)
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Discovery"}
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with create_pinned_http_client(timeout=10.0) as client:
             try:
                 resp = await client.get(url, auth=auth, headers=headers)
                 if resp.status_code == 200:
@@ -309,7 +313,7 @@ class JiraConnector(BaseConnector):
         auth = (self.user_email, self.api_token)
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with create_pinned_http_client(timeout=25.0) as client:
             try:
                 resp = await client.get(url, auth=auth, headers=headers)
                 if resp.status_code == 200:

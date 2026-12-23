@@ -164,11 +164,10 @@ async def test_layer1_source_creation_and_scoping_api():
             "source_intent": "governance_policy",
             "authority_level": 90,
             "connection_config": {
-                "host": "localhost",
+                "host": "hr-db.example.com",
                 "port": 5432,
                 "database": "hr_prod",
                 "username": "hr_admin",
-                "test_passed": True,
             },
             "scope_config": {
                 "schemas": ["public"],

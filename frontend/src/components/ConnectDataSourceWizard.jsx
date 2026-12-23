@@ -1938,7 +1938,13 @@ export default function ConnectDataSourceWizard({
 
                     <button
                       type="button"
-                      onClick={handleConnectNewSource}
+                      onClick={(e) => handleConnectNewSource(e, {
+                        auto_content_detection: autoContentDetection,
+                        evidence_claim_extraction: evidenceClaimExtraction,
+                        extraction_mode: String(extractionMode || 'automatic').toLowerCase().replace(/\s+/g, '_'),
+                        conflict_handling: String(conflictHandling || 'flag_for_review').toLowerCase().replace(/\s+/g, '_'),
+                        policy_evaluation: policyEvaluation,
+                      })}
                       disabled={isConnectingSource || !testConnectionResult?.success}
                       style={{
                         padding: '8px 18px',

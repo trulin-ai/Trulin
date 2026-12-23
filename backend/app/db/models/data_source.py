@@ -26,6 +26,11 @@ class DataSource(Base):
     __table_args__ = (
         UniqueConstraint(
             "organization_id",
+            "id",
+            name="uq_data_sources_org_id",
+        ),
+        UniqueConstraint(
+            "organization_id",
             "source_type",
             "external_id",
             name="uq_data_source_external",
@@ -142,6 +147,30 @@ class DataSource(Base):
         nullable=True,
         default=dict,
         server_default=text("'{}'::jsonb"),
+    )
+
+    config_revision: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+
+    credential_binding: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+    )
+
+    health_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="unverified",
+        server_default=text("'unverified'"),
+    )
+
+    health_verified_revision: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
     )
 
     status: Mapped[RecordStatus] = mapped_column(

@@ -126,12 +126,19 @@ class MongoDbConnector(BaseConnector):
                 "details": {"connection_uri": masked_uri},
             }
 
+        from app.core.outbound_security import OutboundNetworkError
+
         try:
-            client = motor.motor_asyncio.AsyncIOMotorClient(
-                self.connection_string,
-                serverSelectionTimeoutMS=15000,
-                connectTimeoutMS=15000,
-            )
+            client = self._open_validated_mongo_client(self.connection_string, timeout_ms=15000)
+        except OutboundNetworkError as exc:
+            return {
+                "success": False,
+                "status": "blocked",
+                "message": str(exc),
+                "details": {"connection_uri": masked_uri, "error_code": "network_blocked"},
+            }
+
+        try:
             # Trigger server ping
             await client.admin.command("ping")
             db = client[self.database]
@@ -212,16 +219,138 @@ class MongoDbConnector(BaseConnector):
             raise RuntimeError(f"MongoDB sync failed for '{self.database}': {str(e)}")
 
     @staticmethod
-    async def discover_databases(connection_string: str) -> list[str]:
-        """Discovers accessible databases on MongoDB cluster."""
+    def _enforce_mongo_tls_options(connection_string: str) -> tuple[bool, dict[str, Any]]:
+        """
+        NLC-10: Enforce TLS with strict certificate/hostname verification on every
+        MongoDB client path unless explicit CONNECTOR_ALLOW_PLAINTEXT_DB=true is set.
+        Returns (allow_plaintext, motor_tls_kwargs).
+        """
+        from urllib.parse import parse_qs
+        from app.core.config import settings
+        from app.core.outbound_security import OutboundNetworkError
+
+        parsed = urlparse(connection_string)
+        qs_lower = {k.lower(): [str(v).strip().lower() for v in vs] for k, vs in parse_qs(parsed.query).items()}
+        explicit_disable = (
+            "false" in qs_lower.get("tls", [])
+            or "false" in qs_lower.get("ssl", [])
+            or "0" in qs_lower.get("tls", [])
+            or "0" in qs_lower.get("ssl", [])
+        )
+        if explicit_disable:
+            if not bool(getattr(settings, "connector_allow_plaintext_db", False)):
+                raise OutboundNetworkError(
+                    "Plaintext MongoDB connections (tls=false/ssl=false) are disabled by security policy."
+                )
+            logger.warning("Audited plaintext MongoDB override enabled (tls=false/ssl=false).")
+            return True, {"tls": False}
+        if qs_lower.get("tlsallowinvalidcertificates", ["false"])[-1] in ("true", "1") or qs_lower.get("tlsallowinvalidhostnames", ["false"])[-1] in ("true", "1"):
+            raise OutboundNetworkError(
+                "Disabling MongoDB TLS certificate or hostname verification is prohibited."
+            )
+        return False, {
+            "tls": True,
+            "tlsAllowInvalidCertificates": False,
+            "tlsAllowInvalidHostnames": False,
+        }
+
+    @staticmethod
+    def _validate_uri_target(connection_string: str, *, allow_plaintext: bool = False) -> str:
+        """
+        Validate every seed host (mongodb://) or SRV/TXT-derived target (mongodb+srv://)
+        against SSRF/private/metadata policy. Blocks DNS TXT TLS downgrades on SRV URIs.
+        Returns a pinned URI when plaintext is explicitly allowed; for TLS URIs returns
+        the validated original URI so strict certificate hostname checks remain intact.
+        """
+        from pymongo import uri_parser
+        from app.core.outbound_security import OutboundNetworkError, resolve_and_pin_db_target
+
+        is_srv = connection_string.strip().lower().startswith("mongodb+srv://")
+        if is_srv:
+            # Parse SRV host syntactically FIRST so pymongo.uri_parser never resolves DNS before our policy check.
+            parsed_srv = urlparse(connection_string)
+            srv_host = (parsed_srv.hostname or "").strip().rstrip(".")
+            if not srv_host:
+                raise OutboundNetworkError("MongoDB SRV URI must specify a valid hostname.")
+            resolve_and_pin_db_target(srv_host, 27017)
+            try:
+                import dns.resolver
+            except ImportError as exc:
+                raise OutboundNetworkError("dnspython is required to validate mongodb+srv targets.") from exc
+            try:
+                srv_answers = dns.resolver.resolve(f"_mongodb._tcp.{srv_host}", "SRV")
+            except Exception as exc:
+                raise OutboundNetworkError(
+                    f"Failed to resolve MongoDB SRV records for '{srv_host}' ({type(exc).__name__})."
+                ) from exc
+            if not srv_answers:
+                raise OutboundNetworkError(f"No MongoDB SRV targets resolved for '{srv_host}'.")
+            for rr in srv_answers:
+                target_host = str(rr.target).strip().rstrip(".")
+                target_port = int(rr.port)
+                resolve_and_pin_db_target(target_host, target_port)
+            # Reject DNS TXT attempts to disable TLS.
+            try:
+                txt_answers = dns.resolver.resolve(srv_host, "TXT")
+                for txt_rr in txt_answers:
+                    txt_val = b"".join(txt_rr.strings).decode("utf-8", errors="ignore").lower()
+                    if "tls=false" in txt_val or "ssl=false" in txt_val or "tlsallowinvalid" in txt_val:
+                        raise OutboundNetworkError("MongoDB SRV TXT record attempted to weaken TLS policy.")
+            except OutboundNetworkError:
+                raise
+            except Exception:
+                # Absence of TXT options is permitted.
+                pass
+            return connection_string
+
+        parsed_mongo = uri_parser.parse_uri(connection_string, validate=False)
+        nodelist = parsed_mongo.get("nodelist") or []
+        if not nodelist:
+            parsed = urlparse(connection_string)
+            host_part = (parsed.hostname or "").strip()
+            if not host_part:
+                raise OutboundNetworkError("MongoDB URI must specify a valid host.")
+            nodelist = [(host_part, int(parsed.port or 27017))]
+
+        pinned_nodes: list[str] = []
+        for host_part, port_part in nodelist:
+            _, pinned_ip, valid_port = resolve_and_pin_db_target(str(host_part), int(port_part or 27017))
+            fmt_ip = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+            pinned_nodes.append(f"{fmt_ip}:{valid_port}")
+
+        if allow_plaintext:
+            # No TLS cert hostname mismatch possible on explicitly allowed plaintext dev dial; pin literal IPs.
+            parsed = urlparse(connection_string)
+            auth_prefix = ""
+            if parsed.username is not None:
+                auth_prefix = parsed.username
+                if parsed.password is not None:
+                    auth_prefix += f":{parsed.password}"
+                auth_prefix += "@"
+            query = f"?{parsed.query}" if parsed.query else ""
+            path = parsed.path or ""
+            return f"{parsed.scheme}://{auth_prefix}{','.join(pinned_nodes)}{path}{query}"
+        return connection_string
+
+    @staticmethod
+    def _open_validated_mongo_client(connection_string: str, timeout_ms: int = 10000):
+        """Single shared validated MongoDB client factory used by test, discovery, and sync."""
         if motor is None:
             raise RuntimeError("MongoDB driver 'motor' is not installed in this environment.")
         clean_conn = MongoDbConnector._sanitize_uri(connection_string)
-        client = motor.motor_asyncio.AsyncIOMotorClient(
-            clean_conn,
-            serverSelectionTimeoutMS=5000,
-            connectTimeoutMS=5000,
+        allow_plaintext, tls_kwargs = MongoDbConnector._enforce_mongo_tls_options(clean_conn)
+        dial_uri = MongoDbConnector._validate_uri_target(clean_conn, allow_plaintext=allow_plaintext)
+        return motor.motor_asyncio.AsyncIOMotorClient(
+            dial_uri,
+            serverSelectionTimeoutMS=timeout_ms,
+            connectTimeoutMS=timeout_ms,
+            **tls_kwargs,
         )
+
+    @staticmethod
+    async def discover_databases(connection_string: str) -> list[str]:
+        """Discovers accessible databases on MongoDB cluster."""
+        client = MongoDbConnector._open_validated_mongo_client(connection_string, timeout_ms=5000)
         try:
             dbs = await client.list_database_names()
             return [d for d in dbs if d not in ("admin", "local", "config")]
@@ -236,28 +365,19 @@ class MongoDbConnector(BaseConnector):
     @staticmethod
     async def discover_collections(connection_string: str, database: str) -> list[str]:
         """Discovers accessible collections in target MongoDB database."""
-        if motor is None:
-            raise RuntimeError("MongoDB driver 'motor' is not installed in this environment.")
-        clean_conn = MongoDbConnector._sanitize_uri(connection_string)
-        client = motor.motor_asyncio.AsyncIOMotorClient(
-            clean_conn,
-            serverSelectionTimeoutMS=5000,
-            connectTimeoutMS=5000,
-        )
+        client = MongoDbConnector._open_validated_mongo_client(connection_string, timeout_ms=5000)
         try:
             db = client[database]
             return await db.list_collection_names()
         finally:
             client.close()
 
+    def _get_validated_client(self, timeout_ms: int = 10000):
+        """Single validated MongoDB client factory — enforces outbound & TLS policy before every dial."""
+        return self._open_validated_mongo_client(self.connection_string, timeout_ms=timeout_ms)
+
     async def _sync_live_mongodb(self) -> list[tuple[Document, DocumentVersion]]:
-        if motor is None:
-            raise RuntimeError("MongoDB driver 'motor' is not installed in this environment.")
-        client = motor.motor_asyncio.AsyncIOMotorClient(
-            self.connection_string,
-            serverSelectionTimeoutMS=10000,
-            connectTimeoutMS=10000,
-        )
+        client = self._get_validated_client(timeout_ms=10000)
         synced = []
         try:
             db = client[self.database]
@@ -348,11 +468,7 @@ class MongoDbConnector(BaseConnector):
             return assets
 
         try:
-            client = motor.motor_asyncio.AsyncIOMotorClient(
-                self.connection_string,
-                serverSelectionTimeoutMS=15000,
-                connectTimeoutMS=15000,
-            )
+            client = self._get_validated_client(timeout_ms=15000)
             try:
                 db = client[self.database]
                 cols = await db.list_collection_names()
@@ -390,11 +506,7 @@ class MongoDbConnector(BaseConnector):
             return native_assets
 
         try:
-            client = motor.motor_asyncio.AsyncIOMotorClient(
-                self.connection_string,
-                serverSelectionTimeoutMS=15000,
-                connectTimeoutMS=15000,
-            )
+            client = self._get_validated_client(timeout_ms=15000)
             try:
                 db = client[self.database]
                 target_cols = self.collections

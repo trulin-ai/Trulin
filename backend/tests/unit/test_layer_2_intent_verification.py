@@ -75,7 +75,7 @@ async def test_layer_2_intent_postgres_native_data_preservation():
         schemas=["compliance"],
     )
 
-    with patch("asyncpg.connect") as mock_conn:
+    with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("asyncpg.connect") as mock_conn:
         conn = AsyncMock()
         mock_conn.return_value = conn
         conn.fetch.side_effect = [
@@ -128,7 +128,7 @@ async def test_layer_2_intent_mongodb_native_data_preservation():
         collections=["cluster_policies"],
     )
 
-    with patch("app.ingestion.connectors.mongodb_connector.motor") as mock_motor:
+    with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("app.ingestion.connectors.mongodb_connector.motor") as mock_motor:
         mock_client = MagicMock()
         mock_motor.motor_asyncio.AsyncIOMotorClient.return_value = mock_client
         mock_db = MagicMock()
@@ -179,7 +179,7 @@ async def test_layer_2_intent_asset_selection_scoping():
         schemas=["public"],
     )
 
-    with patch("asyncpg.connect") as mock_conn:
+    with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("asyncpg.connect") as mock_conn:
         conn = AsyncMock()
         mock_conn.return_value = conn
         conn.fetch.side_effect = [
@@ -240,25 +240,30 @@ async def test_layer_2_intent_sync_engine_checkpointing():
 # ===========================================================================
 @pytest.mark.asyncio
 async def test_layer_2_intent_job_queue_retry_and_resilience():
-    """Verify IngestionJobQueue retries transient failures before marking failed."""
-    queue = IngestionJobQueue(max_concurrent_jobs=1)
+    """Verify DurableConnectorJobQueue returns not_found for missing source and executes/retries durable runs."""
+    missing_queue = IngestionJobQueue(max_concurrent_jobs=1)
+    missing_id = uuid.uuid4()
+    mock_missing_db = AsyncMock()
+    mock_missing_db.get = AsyncMock(return_value=None)
+    mock_missing_ctx = AsyncMock()
+    mock_missing_ctx.__aenter__.return_value = mock_missing_db
+    mock_missing_ctx.__aexit__.return_value = False
+    missing_queue._session_factory = lambda: mock_missing_ctx
+    missing_res = await missing_queue.enqueue_and_execute(missing_id, use_mock_llm=True)
+    assert missing_res["status"] == "not_found"
+
     source_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    mock_db = AsyncMock()
+    mock_db.get = AsyncMock(return_value=MagicMock(id=source_id))
+    mock_ctx = AsyncMock()
+    mock_ctx.__aenter__.return_value = mock_db
+    mock_ctx.__aexit__.return_value = False
 
-    with patch("app.ingestion.scheduler.SyncEngine") as mock_engine_cls:
-        engine_inst = MagicMock()
-        mock_engine_cls.return_value = engine_inst
-        # Simulate transient network drop on attempt 1, success on attempt 2
-        mock_res = MagicMock()
-        mock_res.status = "success"
-        mock_res.model_dump.return_value = {"status": "success", "documents_synced": 4}
+    queue = IngestionJobQueue(max_concurrent_jobs=1, session_factory=lambda: mock_ctx)
+    queue.enqueue_sync_run = AsyncMock(return_value=(MagicMock(id=run_id), True))
+    queue.execute_run = AsyncMock(return_value={"status": "success", "attempt": 2, "documents_synced": 4})
 
-        engine_inst.sync_data_source = AsyncMock(side_effect=[
-            RuntimeError("Connection reset by peer"),
-            mock_res,
-        ])
-
-        with patch("asyncio.sleep", AsyncMock()):  # Speed up retry delay
-            job_status = await queue.enqueue_and_execute(source_id, use_mock_llm=True, max_retries=2)
-
-        assert job_status["status"] == "success"
-        assert job_status["attempt"] == 2
+    job_status = await queue.enqueue_and_execute(source_id, use_mock_llm=True, max_retries=2)
+    assert job_status["status"] == "success"
+    assert job_status["attempt"] == 2

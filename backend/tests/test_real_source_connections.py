@@ -132,7 +132,8 @@ async def test_preflight_connection_diagnostics():
             },
         )
         assert res_sf.status_code == 200
-        assert res_sf.json()["success"] is True
+        assert res_sf.json()["success"] is False
+        assert res_sf.json()["status"] == "unverified"
 
 
 @pytest.mark.anyio
@@ -214,6 +215,14 @@ async def test_create_and_sync_source_with_owner_id_attribution():
                 if url_str.endswith(".md") or "FINANCIAL_RISK" in url_str:
                     resp.json.return_value = {"content": encoded_content, "sha": "commit_123"}
                     resp.text = "# Financial Risk Policy\n\nWire transfers exceeding $100k require secondary executive authorization."
+                elif "git/trees" in url_str:
+                    resp.json.return_value = {
+                        "tree": [{"path": "docs/FINANCIAL_RISK.md", "type": "blob", "sha": "commit_123"}],
+                        "truncated": False,
+                    }
+                elif "git/blobs" in url_str:
+                    resp.text = "# Financial Risk Policy\n\nWire transfers exceeding $100k require secondary executive authorization."
+                    resp.json.return_value = {"content": encoded_content, "sha": "commit_123"}
                 elif "contents" in url_str:
                     resp.json.return_value = mock_files
                 elif "/repos/" in url_str:
@@ -228,6 +237,11 @@ async def test_create_and_sync_source_with_owner_id_attribution():
                 return resp
 
             with patch("httpx.AsyncClient.get", side_effect=mock_get_handler):
+                # Mark source connected after mock test (POST /v1/sources ignores client test_passed).
+                src_row = await session.get(DataSource, uuid.UUID(source_id))
+                src_row.connection_config = {**(src_row.connection_config or {}), "connection_status": "connected"}
+                await session.commit()
+
                 res_sync = await client.post(
                     f"/v1/sources/{source_id}/sync?user_id={test_user.id}",
                     headers=auth_headers

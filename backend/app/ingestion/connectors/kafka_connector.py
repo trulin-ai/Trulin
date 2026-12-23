@@ -3,6 +3,7 @@ import uuid
 from typing import Any, Sequence
 
 import httpx
+from app.core.outbound_security import create_pinned_http_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.document import Document
@@ -48,42 +49,50 @@ class KafkaConnector(BaseConnector):
     async def test_connection(self) -> dict[str, Any]:
         """Verify broker accessibility and Schema Registry endpoints."""
         if self.schema_registry_url:
+            from app.core.outbound_security import OutboundNetworkError, safe_http_request
+
             try:
                 auth = (self.sasl_username, self.sasl_password) if self.sasl_username else None
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    resp = await client.get(
-                        f"{self.schema_registry_url.rstrip('/')}/subjects",
-                        auth=auth,
-                    )
-                    if resp.status_code == 200:
-                        subjects = resp.json()
-                        return {
-                            "success": True,
-                            "status": "ok",
-                            "message": f"Successfully connected to Kafka Schema Registry at {self.schema_registry_url}",
-                            "details": {
-                                "bootstrap_servers": self.bootstrap_servers,
-                                "schema_registry_url": self.schema_registry_url,
-                                "subjects_count": len(subjects),
-                                "sample_subjects": subjects[:5],
-                            },
-                        }
-                    else:
-                        return {
-                            "success": False,
-                            "status": "error",
-                            "message": f"Schema Registry responded with HTTP {resp.status_code}: {resp.text}",
-                            "details": {"schema_registry_url": self.schema_registry_url},
-                        }
+                status_code, _, raw_bytes = await safe_http_request(
+                    "GET",
+                    f"{self.schema_registry_url.rstrip('/')}/subjects",
+                    auth=auth,
+                    timeout=8.0,
+                    resolve_dns=True,
+                )
+                if status_code == 200:
+                    subjects = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+                    return {
+                        "success": True,
+                        "status": "ok",
+                        "message": f"Successfully connected to Kafka Schema Registry.",
+                        "details": {
+                            "subjects_count": len(subjects),
+                            "sample_subjects": subjects[:5],
+                        },
+                    }
+                return {
+                    "success": False,
+                    "status": "error",
+                    "message": f"Schema Registry responded with HTTP {status_code}.",
+                    "details": {"status_code": status_code},
+                }
+            except OutboundNetworkError as e:
+                return {
+                    "success": False,
+                    "status": "blocked",
+                    "message": f"Kafka Schema Registry blocked by outbound security policy: {str(e)}",
+                    "details": {"error_code": "outbound_policy_blocked"},
+                }
             except Exception as e:
                 return {
                     "success": False,
                     "status": "error",
-                    "message": f"Kafka Schema Registry connection failed: {str(e)}",
-                    "details": {"schema_registry_url": self.schema_registry_url},
+                    "message": f"Kafka Schema Registry connection failed: {type(e).__name__}.",
+                    "details": {},
                 }
 
-        # Check basic bootstrap servers configuration
+        # Check basic bootstrap servers configuration — never fabricate live broker reachability.
         if not self.bootstrap_servers:
             return {
                 "success": False,
@@ -93,11 +102,10 @@ class KafkaConnector(BaseConnector):
             }
 
         return {
-            "success": True,
-            "status": "ok",
-            "message": f"Kafka broker target configured for {self.bootstrap_servers} ({self.security_protocol}).",
+            "success": False,
+            "status": "unverified",
+            "message": "Live Kafka broker probing is not implemented without a Schema Registry URL.",
             "details": {
-                "bootstrap_servers": self.bootstrap_servers,
                 "security_protocol": self.security_protocol,
                 "sasl_mechanism": self.sasl_mechanism,
             },
@@ -116,10 +124,12 @@ class KafkaConnector(BaseConnector):
             raise RuntimeError(f"Kafka sync failed for {self.schema_registry_url}: {str(e)}")
 
     async def _sync_live_schema_registry(self) -> list[tuple[Document, DocumentVersion]]:
+        from app.core.outbound_security import validate_outbound_url
+        validated_registry = validate_outbound_url(self.schema_registry_url.rstrip("/"), resolve_dns=True)
         synced = []
         auth = (self.sasl_username, self.sasl_password) if self.sasl_username else None
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(f"{self.schema_registry_url.rstrip('/')}/subjects", auth=auth)
+        async with create_pinned_http_client(timeout=15.0) as client:
+            resp = await client.get(f"{validated_registry}/subjects", auth=auth)
             if resp.status_code != 200:
                 raise RuntimeError(f"Failed to fetch Schema Registry subjects: HTTP {resp.status_code} - {resp.text}")
 

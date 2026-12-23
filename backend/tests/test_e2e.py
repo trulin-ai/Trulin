@@ -52,9 +52,9 @@ async def test_end_to_end_flow():
                 ds = await ds_repo.get_or_create(
                     organization_id=org.id,
                     workspace_id="default",
-                    name="Confluence HR Space",
-                    source_type="confluence",
-                    external_id=f"hr-wiki-{test_suffix}",
+                    name="Uploaded HR Policies",
+                    source_type="file",
+                    external_id=f"hr-upload-{test_suffix}",
                     authority_level=90,
                 )
                 await session.commit()

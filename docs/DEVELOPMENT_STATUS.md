@@ -1,5 +1,72 @@
 # Development Status
 
+## Consolidated Live Connectors Corrective Assignment (LC-01 through LC-22, 2026-12-23)
+
+**Status: CANONICAL BACKEND GREEN (`1,583/0/10`) — NLC-07, NLC-08, NLC-09 & NLC-10 FIXED; PENDING INDEPENDENT CODEX ACCEPTANCE (HOLD REMAINS).** Full register, ADRs, migration/recovery evidence, and addendum follow-ups in [LIVE_CONNECTORS_CORRECTIVE_REGISTER.md](file:///b:/Trulin/docs/LIVE_CONNECTORS_CORRECTIVE_REGISTER.md).
+
+- **Addendum 4 follow-up (`lc-codex-final4`, 2026-12-23):**
+  - **NLC-07 (High) fixed:** `PostgresConnector._sync_live_postgres()` now flags `inventory_complete=False` with a warning when no allowlist is configured and `visible_tables_count == 0` (persisted real-DB test `test_nlc07_postgres_unrestricted_empty_inventory_preserves_assets` confirms `PARTIAL`, `documents_deleted=0`, checkpoint unchanged, `Document.status=ACTIVE`, `ConnectorAsset.status="active"` with `authoritative_deletion=True`).
+  - **NLC-08 (High) fixed:** Added `resolve_and_pin_db_target()`, `PinnedAsyncHTTPTransport`, and `create_pinned_http_client()` in `outbound_security.py`; migrated **all 18 direct connector `httpx.AsyncClient` calls** (Jira `5`, Confluence `4`, GitHub `5`, Kafka `1`, Salesforce `2`, Slack `1`) and enforced via AST check (`pinned_count >= 18`, `0` raw `AsyncClient`). Real `anyio.connect_tcp` socket capture test proves dial hits `93.184.216.34` after DNS rebinds to `127.0.0.1` (`dns_calls == 1`). Added `_PinnedLoopProxy` for PostgreSQL socket pinning + SNI preservation and pre-`parse_uri` SRV/TXT validation for MongoDB.
+  - **NLC-09 (High) fixed:** Shared `_resolve_ssl_param()` and `_open_validated_connection()` across PostgreSQL `_get_connection()`, `discover_schemas()`, and `discover_tables()`. Default/`prefer` → `ssl="require"`; `disable` blocked unless `CONNECTOR_ALLOW_PLAINTEXT_DB=true` (`config.py`, default `False`), which maps to `ssl=False`.
+  - **NLC-10 (High) fixed:** Shared `_open_validated_mongo_client()` and `_enforce_mongo_tls_options()` across all 4 MongoDB client paths (`test_connection`, `discover_databases`, `discover_collections`, `_get_validated_client`). Enforces `tls=True, tlsAllowInvalidCertificates=False, tlsAllowInvalidHostnames=False`; blocks `tls=false`/`ssl=false` (unless explicit audited override) and blocks SRV TXT TLS downgrades.
+  - **Canonical Docker verifier (`scripts/verify_backend.ps1`, `verify-artifacts/lc-reverify-final6`):** **`1,583 passed, 0 failed, 10 skipped, 5 warnings, 5 subtests passed in 162.51s`** (`MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0`, `PYTEST_EXIT=0`, `VERIFY_BACKEND_EXIT=0`; `i6d2e3f4a5b7 (head)`, `SOURCE_CONTENT_SHA256=6BEC5869...0D84`, `TEST_INVENTORY_SHA256=6C13287C...86C6`). Disposable volume & image removed (`VOL_RM_EXIT=0`, `IMG_RM_EXIT=0`).
+  - **Remaining limits (HOLD):** TLS-enabled MongoDB driver-internal pool/replica-set re-resolution still requires network-level egress control (firewall/egress proxy) because Motor/PyMongo verifies certs against the URI hostname; independent Codex reproduction of populated migration recovery, live browser-to-disposable-backend E2E, real-provider sandbox qualification, and Codex re-verification remain pending. Production readiness: **NOT READY**.
+
+- **Addendum 2 follow-up (`lc-codex-final2`, 2026-12-23):**
+  - **NLC-05 (High) fixed:** `PostgresConnector._sync_live_postgres()` now returns `inventory_complete=False` with a warning on explicit empty `selected_assets` (`[]`) and whenever any requested selected table is absent from `information_schema.tables`. Verified by persisted real-DB regression `test_nlc05_postgres_empty_and_missing_selection_preserve_assets` (fresh session confirms `PARTIAL`, `inventory_complete=False`, `documents_deleted=0`, checkpoint preserved, `Document.status=ACTIVE`, `ConnectorAsset.status="active"` with `authoritative_deletion=True`).
+  - **NLC-06 (Medium) fixed:** `PostgresConnector.capabilities` now declares `supports_incremental=False` and `pagination_type="none"` (verified by `test_nlc06_postgres_capabilities_truthful`).
+  - **DNS-rebinding IP pinning (`safe_http_request()`):** Added `resolve_and_pin_outbound_url()` and `_build_pinned_request_target()` in `backend/app/core/outbound_security.py` (fixed missing `typing.Any` import, bracketed IPv6 `Host` headers on non-default ports, omitted IP literals from SNI). `safe_http_request()` resolves DNS once per hop and dials the validated literal IP with preserved `Host` and HTTPS `sni_hostname` (`httpcore 1.0.9`). Verified by `test_dns_rebinding_safe_http_request_pins_validated_ip`.
+  - **Canonical Docker verifier (`scripts/verify_backend.ps1`, `verify-artifacts/lc-reverify-final3`):** **`1,579 passed, 0 failed, 10 skipped, 5 warnings, 5 subtests passed in 144.40s`** (`MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0`, `PYTEST_EXIT=0`, `VERIFY_BACKEND_EXIT=0`; `i6d2e3f4a5b7 (head)`, `SOURCE_CONTENT_SHA256=98B29EDE...D9AA`, `TEST_INVENTORY_SHA256=BF958857...455F`). Disposable volume & image removed (`VOL_RM_EXIT=0`, `IMG_RM_EXIT=0`).
+  - **Exact 10 skips reconciled:** `2` DOC-057 seeded-DB cases + `7` absent-corpus cases (Microsoft `1`, EPCS `2`, EPCS full-stack `1`, Northbridge `3`) + `1` optional `browserstack.local` import.
+  - **Remaining limits (HOLD):** 18 direct connector `httpx.AsyncClient` call sites (Jira `5`, Confluence `4`, GitHub `5`, Kafka `1`, Salesforce `2`, Slack `1`) still connect by hostname (not yet routed through `safe_http_request()` IP pinning); live browser-to-disposable-backend E2E, authorized real-provider qualification, independent Codex reproduction of populated migration recovery, and Codex acceptance remain pending. Production readiness: **NOT READY**.
+
+- **Addendum follow-up (`lc-codex-final`):**
+  - **NLC-03 fixed:** Replaced raw `str(e)` HTTP 400 details in `POST /v1/sources/discover` and raw `str(e)` warning logging in `GET /v1/sources/{id}/inventory` with correlation-ID messages and `type(e).__name__`-only logging; verified by `test_nlc03_discover_redacts_exception_and_policy_canaries`.
+  - **NLC-04 / LC-15 fixed:** Enforced `scope_config.selected_assets` / `selected_entities` (empty list fails closed) before column/constraint/row queries and removed both `SELECT *` queries in `PostgresConnector` (`_sync_live_postgres` and `fetch_native_assets`) in favor of explicit quoted column projections filtered by `scope_config.selected_columns`; verified by `test_nlc04_postgres_sync_and_fetch_enforce_table_and_column_scope`.
+  - **Canonical Docker verifier (`scripts/verify_backend.ps1`, `verify-artifacts/lc-reverify-final`):** **`1,576 passed, 0 failed, 10 skipped, 5 warnings, 5 subtests passed in 146.85s`** (`MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0`, `PYTEST_EXIT=0`, `VERIFY_BACKEND_EXIT=0`; `SOURCE_CONTENT_SHA256=BC4C45B6...F70D`, `TEST_INVENTORY_SHA256=07CEC2C3...6ECB`).
+
+- **Re-verification follow-up (`lc-e631a987`):**
+  - **NLC-01 fixed:** `trust_env=False` (and `follow_redirects=False, verify=True`) enforced across all 18 direct `httpx.AsyncClient` instances in Jira, Confluence, GitHub, Kafka, Salesforce, and Slack (+ AST & hostile-proxy tests).
+  - **NLC-02 fixed:** Stored-source `/test-connection` and 5 preview route 500 handlers now return constant correlation-ID messages and log only `type(e).__name__` (canary absence verified in response & logs).
+  - **Persisted adversarial regressions added & green:** Real-DB `LC-17` (0 claims persisted on pipeline failure), `LC-08` (mid-fetch revocation → `FAILED`/`permission_revoked`), `LC-10` (two-worker reclaim/fencing + exhausted-lease source unstick), `LC-11` (cancel + replace + disconnect race), `LC-05` (rotation survives old key retirement).
+  - **Populated migration + recovery roundtrip:** `h5c1d2e3f4a6` → seed org/source/run/event/asset → `i6d2e3f4a5b7` → `pg_dump` → downgrade `g4b9d2e3f0c5` → re-upgrade `head` → `psql` restore: **`RECOVERY_EXITS=0/0/0/0/0/0/0/0`** (`restored_runs=1`, `restored_events=1`, `restored_assets=1`).
+  - **Canonical Docker verifier (`scripts/verify_backend.ps1`, `verify-artifacts/lc-reverify-fix`):** **`1,574 passed, 0 failed, 10 skipped, 5 subtests passed in 148.42s`** (`MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0`, `PYTEST_EXIT=0`, `VERIFY_BACKEND_EXIT=0`; `SOURCE_CONTENT_SHA256=3C0E3D2C...567`, `TEST_INVENTORY_SHA256=F7C47754...3A1B`).
+- **Remaining:** Real disposable-backend browser E2E, authorized real-provider sandbox qualification, DNS-rebinding IP pinning, Postgres column-level scoping, and independent Codex acceptance. Production readiness: **NOT READY**.
+
+- **Alembic head:** `i6d2e3f4a5b7` (`down_revision = h5c1d2e3f4a6`) — adds `config_revision`, `credential_binding`, `health_status`, `health_verified_revision`, `fencing_token`, `delegated_actor_id`, `inventory_complete`, `scope_snapshot`, source-scoped idempotency (`uq_connector_sync_source_idempotency`), composite tenant FKs, and `ON DELETE RESTRICT` on `connector_sync_runs`.
+- **Critical blockers corrected:**
+  - **LC-01:** Server-derived destination binding (`409` on origin/account change with `credential_action='preserve'`); cross-origin & HTTPS→HTTP redirect blocking on credentialed traffic (`trust_env=False`).
+  - **LC-13:** Fail-closed `inventory_complete` flag from drivers (`PARTIAL` on truncation/`missing_scope`/404; no deletion & no checkpoint advance unless complete); reappearing assets reactivate linked documents.
+  - **LC-17:** Removed silent fallback extractor in `ClaimExtractionService.extract_claims_from_version()`; `UnifiedExtractionPipeline` failures raise and persist zero active claims.
+- **High/Medium findings corrected:** Single validated dial paths for all Postgres/Mongo operations (`LC-02`), redirect/TLS/env guards (`LC-03`/`LC-05`), recursive secret/URI redaction + alias stripping (`LC-04`), Slack no auto-join + preview route authz (`LC-06`), source-scoped idempotency (`LC-07`), revocation terminalization (`LC-08`), upload namespace isolation (`LC-09`), fencing/heartbeat/atomic unstick (`LC-10`), atomic runtime JSONB patch & cancel rollback (`LC-11`), inline+bulk unified through durable queue (`LC-12`), external-ID dedup isolation (`LC-14`), pre-ingest scope filtering (`LC-15`), composite FKs (`LC-16`), strict boolean governance (`LC-18`), removed GitHub public fallback / fake Kafka / fake Salesforce policy (`LC-19`), server-derived health + empty source delete + honest UI + secret clearing (`LC-20`), `Dockerfile.test` (`selenium==4.55.0`) & `docker-compose.test.yml` mounts + 6 stale test functions (`LC-21`).
+- **Verified locally:**
+  - `python -m py_compile` (23 files): exit `0`.
+  - Fresh migration `upgrade head` / `current` / `check`: `i6d2e3f4a5b7 (head)`, `No new upgrade operations detected.` (exit `0/0/0`).
+  - Populated upgrade `h5c1d2e3f4a6` → `i6d2e3f4a5b7`: `preserved_runs=1` (exit `0/0/0`).
+  - 15-file pytest suite (incl. `test_lc_audit_regressions.py` + all 6 previously failing files): **`138 passed, 0 failed, 0 errors, 2 warnings in 31.31s`** (exit `0`).
+  - Frontend: `npm test` **`19/19 passed`**; `npm run build` **`1906 modules, 9.22s`** (exit `0`).
+- **Remaining:** Canonical Docker `verify_backend.ps1` execution, live disposable-backend browser E2E, authorized real-provider sandbox tests, DNS-rebinding IP pinning, and independent Codex re-verification. Production readiness: **NOT READY**.
+
+---
+
+## Live Connectors Production Engineering Initiative (2026-12-22)
+
+**Status: IMPLEMENTED & LOCALLY VERIFIED — PENDING INDEPENDENT CODEX AUDIT.** Full details in [LIVE_CONNECTORS_REMEDIATION.md](file:///B:/Trulin/docs/LIVE_CONNECTORS_REMEDIATION.md).
+
+- **Branch / HEAD:** `main` at `d3a50fa9f58721d27a0e00b6698509e5740f5aef` (zero Git state changes; Google OIDC edits preserved).
+- **Alembic head:** `h5c1d2e3f4a6` (`down_revision = g4b9d2e3f0c5`) — adds `connector_sync_runs`, `connector_sync_events`, and `connector_assets` with partial UNIQUE active-run and org idempotency indexes.
+- **Key fixes:** Versioned `MultiFernet` keyring with fail-closed decrypt & masked-overwrite prevention; centralized outbound SSRF/redirect/TLS/size policy (`outbound_security.py`, fixed `except ValueError:` swallowing `OutboundNetworkError` on `resolve_dns=False`); PG advisory locking & `FOR UPDATE SKIP LOCKED` durable queue (fixed caller-session self-deadlock on FK insert in `sources.py`); hardened all 6 live drivers + `UniversalConnectorDriver` (no fabricated success, no secret leakage into metadata); mounted code-split `LiveConnectorsHub.jsx` with separated health/sync/freshness states, durable run history (cancel/retry), rotate-key action, Stage 3 governance persistence, and zero hardcoded `use_mock_llm=true` or legacy `user_*` query params.
+- **Verified locally:**
+  - `python -m py_compile` (17 backend files): exit `0`.
+  - Fresh migration `upgrade head` / `current` / `check` on disposable `pgvector/pgvector:pg16`: `h5c1d2e3f4a6 (head)`, `No new upgrade operations detected.` (exit `0/0/0`).
+  - Populated upgrade `g4b9d2e3f0c5` → `h5c1d2e3f4a6` + downgrade/re-upgrade: `preserved_data_sources=1` (exit `seed:0 upg:0`).
+  - 10-file pytest suite on disposable PG (`127.0.0.1:5432`): **`94 passed, 0 failed, 0 errors, 2 warnings in 55.09s`** (exit `0`).
+  - Frontend: `npm test` **`19/19 passed`** (exit `0`); `npm run build` **`1906 modules, 20.60s`** (exit `0`).
+  - Disposable container `trulin-conn-test-62828624` removed; protected component hashes unchanged (`CandidateApprovalsStudio.jsx`: `C2011121236A...E6210B8`, `PatternApprovalBoard.jsx`: `15BCE9BC265D...D7A760A`).
+- **Limitations / Next step:** Real external provider E2E (needs authorized test credentials), full repo pytest/E2E sweep, DNS-rebinding IP pinning, and independent Codex audit remain pending. Production readiness remains **NOT READY**.
+
+---
+
 ## Current unified remediation
 
 **Status: HOLD â€” REMAINING MATERIAL DEFECTS OR VERIFICATION BLOCKERS.** Outstanding local acceptance hardening (**IA-01 semantic grounding, IA-02 17-claim reconciliation, IA-03/04/06 MCP heartbeat/concurrent recovery/sanitization, isolated 3-browser Playwright runner + abort handling, IA-07 multi-resource collision refusal, and IA-08 categorized fingerprints**) is implemented and verified locally.

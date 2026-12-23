@@ -5,6 +5,7 @@ import uuid
 from typing import Any, Sequence
 
 import httpx
+from app.core.outbound_security import create_pinned_http_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.encryption import EncryptionService
@@ -100,10 +101,13 @@ class ConfluenceConnector(BaseConnector):
         raw_space = config.get("space_keys") or config.get("space_key") or config.get("spaces") or space_key or "POLICIES"
         self.space_keys = self._parse_space_keys(raw_space)
         self.space_key = self.space_keys[0] if self.space_keys else "POLICIES"
-        raw_url = config.get("base_url") or config.get("url") or config.get("confluenceBaseUrl") or base_url or os.getenv("CONFLUENCE_BASE_URL", "")
+        raw_url = config.get("base_url") or config.get("url") or config.get("confluenceBaseUrl") or base_url or ""
         self.base_url = self._normalize_base_url(raw_url)
-        self.api_token = config.get("api_token") or config.get("token") or config.get("confluenceToken") or api_token or kwargs.get("token") or kwargs.get("api_token") or os.getenv("CONFLUENCE_API_TOKEN", "")
-        self.user_email = config.get("user_email") or config.get("email") or user_email or kwargs.get("email") or kwargs.get("user_email") or os.getenv("CONFLUENCE_USER_EMAIL", "")
+        # Never fall back to ambient process environment tokens for tenant-scoped sources.
+        self.api_token = config.get("api_token") or config.get("token") or config.get("confluenceToken") or api_token or kwargs.get("token") or kwargs.get("api_token") or ""
+        self.user_email = config.get("user_email") or config.get("email") or user_email or kwargs.get("email") or kwargs.get("user_email") or ""
+        self.scope_config = kwargs.get("scope_config") or {}
+        self.last_sync_meta: dict[str, Any] = {"inventory_complete": False, "warnings": [], "errors": [], "next_cursor": None}
         self.ingestion_service = DocumentIngestionService(session)
 
     async def test_connection(self) -> dict[str, Any]:
@@ -122,7 +126,7 @@ class ConfluenceConnector(BaseConnector):
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Validator"}
 
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with create_pinned_http_client(timeout=12.0) as client:
                 # 1. Verify user authentication
                 user_resp = await client.get(f"{valid_url}/wiki/rest/api/user/current", auth=auth, headers=headers)
                 if user_resp.status_code == 401:
@@ -232,7 +236,7 @@ class ConfluenceConnector(BaseConnector):
             valid_url = cls._normalize_base_url(EncryptionService.validate_external_url(base_url.rstrip("/")))
             auth = (user_email.strip(), api_token.strip())
             headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Validator"}
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with create_pinned_http_client(timeout=12.0) as client:
                 resp = await client.get(f"{valid_url}/wiki/rest/api/space?limit=50", auth=auth, headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -289,24 +293,52 @@ class ConfluenceConnector(BaseConnector):
         return await self._sync_live_confluence()
 
     async def _sync_live_confluence(self) -> list[tuple[Document, DocumentVersion]]:
+        from urllib.parse import urljoin
+        from app.core.outbound_security import safe_http_request, validate_outbound_url
+
         synced = []
-        valid_url = self._normalize_base_url(EncryptionService.validate_external_url(self.base_url))
+        warnings: list[str] = []
+        errors: list[str] = []
+        inventory_complete = True
+        max_pages_per_space = 20
+        selected_assets = set(str(x).strip() for x in (self.scope_config.get("selected_assets") or self.scope_config.get("selected_entities") or []) if str(x).strip())
+
+        valid_url = self._normalize_base_url(validate_outbound_url(self.base_url, resolve_dns=True))
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            for sp in self.space_keys:
-                url = f"{valid_url}/wiki/rest/api/content?spaceKey={sp}&expand=body.storage,version,history&limit=50"
-                resp = await client.get(url, auth=auth, headers=headers)
-                if resp.status_code == 404:
-                    # Space not found or empty, continue to next space
-                    continue
-                if resp.status_code != 200:
-                    raise RuntimeError(f"Confluence API returned HTTP {resp.status_code} for space '{sp}': {resp.text[:200]}")
+        for sp in self.space_keys:
+            next_url: str | None = f"{valid_url}/wiki/rest/api/content?spaceKey={sp}&expand=body.storage,version,history&limit=50"
+            pages_fetched = 0
+            while next_url:
+                if pages_fetched >= max_pages_per_space:
+                    inventory_complete = False
+                    warnings.append(f"Pagination cap reached for Confluence space '{sp}'.")
+                    break
+                status_code, _, raw_bytes = await safe_http_request(
+                    "GET",
+                    next_url,
+                    headers=headers,
+                    auth=auth,
+                    timeout=25.0,
+                    resolve_dns=True,
+                )
+                pages_fetched += 1
+                if status_code == 404:
+                    inventory_complete = False
+                    errors.append(f"Confluence space '{sp}' returned HTTP 404.")
+                    break
+                if status_code != 200:
+                    raise RuntimeError(f"Confluence API returned HTTP {status_code} for space '{sp}'.")
 
-                data = resp.json()
+                import json as _json
+                data = _json.loads(raw_bytes.decode("utf-8", errors="replace"))
                 for item in data.get("results", []):
                     pid = str(item.get("id"))
+                    ext_id = f"confluence://{sp}/{pid}"
+                    if selected_assets and "*" not in selected_assets:
+                        if ext_id not in selected_assets and pid not in selected_assets and sp not in selected_assets:
+                            continue
                     title = item.get("title", f"Confluence Page {pid}")
                     body_html = (item.get("body") or {}).get("storage", {}).get("value", "")
                     ver_num = (item.get("version") or {}).get("number", 1)
@@ -327,6 +359,26 @@ class ConfluenceConnector(BaseConnector):
                     )
                     synced.append(res)
 
+                links = data.get("_links") or data.get("links") or {}
+                raw_next = links.get("next") if isinstance(links, dict) else None
+                if raw_next:
+                    # Resolve relative next links against validated site origin.
+                    candidate = urljoin(f"{valid_url}/", raw_next) if not str(raw_next).startswith("http") else str(raw_next)
+                    if not candidate.startswith(valid_url):
+                        inventory_complete = False
+                        warnings.append(f"Blocked cross-origin Confluence pagination link in space '{sp}'.")
+                        next_url = None
+                    else:
+                        next_url = candidate
+                else:
+                    next_url = None
+
+        self.last_sync_meta = {
+            "inventory_complete": inventory_complete,
+            "warnings": warnings,
+            "errors": errors,
+            "next_cursor": None,
+        }
         return synced
 
     async def discover_assets(self) -> list[DiscoveredAsset]:
@@ -339,7 +391,7 @@ class ConfluenceConnector(BaseConnector):
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Discovery"}
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with create_pinned_http_client(timeout=15.0) as client:
             try:
                 for sp in self.space_keys:
                     assets.append(
@@ -387,7 +439,7 @@ class ConfluenceConnector(BaseConnector):
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with create_pinned_http_client(timeout=25.0) as client:
             try:
                 for sp in self.space_keys:
                     url = f"{valid_url}/wiki/rest/api/content?spaceKey={sp}&expand=body.storage,version,history&limit=50"

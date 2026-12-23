@@ -8,6 +8,7 @@ from app.db.models.claim_evidence import ClaimEvidence
 from app.db.models.claim_trust_score import ClaimTrustScore
 from app.db.models.claim_validity import ClaimValidity
 from app.db.models.data_source import DataSource
+from app.db.models.connector_sync_run import ConnectorAsset, ConnectorSyncEvent, ConnectorSyncRun
 from app.db.models.chat import ChatSession, ChatMessage
 from app.db.models.decision_evaluation import DecisionEvaluation
 from app.db.models.document import Document
@@ -30,6 +31,9 @@ __all__ = [
     "User",
     "UserActivityLog",
     "DataSource",
+    "ConnectorSyncRun",
+    "ConnectorSyncEvent",
+    "ConnectorAsset",
     "Document",
     "DocumentVersion",
     "Folder",

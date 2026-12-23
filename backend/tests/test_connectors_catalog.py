@@ -75,8 +75,8 @@ async def test_universal_driver_across_families():
             )
 
             test_res = await driver.test_connection()
-            assert test_res["success"] is True
-            assert test_res["status"] == "ok"
+            assert test_res["success"] is False
+            assert test_res["status"] == "unverified"
 
             synced = await driver.sync()
             assert len(synced) >= 1
@@ -115,13 +115,14 @@ async def test_catalog_api_endpoints():
         cat_data = res_cat.json()
         assert cat_data["total_matched"] >= 19
 
-        # 4. Test pre-flight connection for Snowflake
+        # 4. Test pre-flight connection for Snowflake (honest unverified for non-HTTP universal driver)
         res_test_sf = await client.post(
             "/v1/sources/test-connection",
             json={"source_type": "snowflake", "connection_config": {"host": "xy12345.snowflakecomputing.com"}},
         )
         assert res_test_sf.status_code == 200
-        assert res_test_sf.json()["success"] is True
+        assert res_test_sf.json()["success"] is False
+        assert res_test_sf.json()["status"] == "unverified"
 
         # 5. Test pre-flight connection for Tableau host parameter
         res_test_tab = await client.post(
@@ -129,4 +130,5 @@ async def test_catalog_api_endpoints():
             json={"source_type": "tableau", "connection_config": {"host": "tableau.corp.internal"}},
         )
         assert res_test_tab.status_code == 200
-        assert res_test_tab.json()["success"] is True
+        assert res_test_tab.json()["success"] is False
+        assert res_test_tab.json()["status"] == "unverified"

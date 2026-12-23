@@ -66,42 +66,45 @@ class ClaimExtractionService:
         raw_text = version.content_uri or ""
 
         # -------------------------------------------------------------
-        # TRULIN 11-LAYER UNIVERSAL CLAIM ARCHITECTURE PIPELINE
+        # TRULIN 11-LAYER UNIVERSAL CLAIM ARCHITECTURE PIPELINE (FAIL-CLOSED)
         # -------------------------------------------------------------
+        from app.db.enums import SourceFamily, SourceIntent
+        from app.extraction.unified_pipeline import UnifiedExtractionPipeline, UnifiedPipelineOptions
+
+        doc_meta = doc.metadata if isinstance(doc.metadata, dict) else {}
+        is_thread = (
+            doc.document_type in ("communication", "slack_message")
+            or bool(doc_meta.get("thread_ts"))
+        )
+        resolved_family = SourceFamily.CONVERSATION if is_thread else SourceFamily.DOCUMENT
+        doc_type_clean = str(doc.document_type or "policy").lower().strip()
+        is_governance = any(
+            k in doc_type_clean
+            for k in ("policy", "standard", "handbook", "guideline", "manual", "compliance", "terms", "sop", "governance")
+        )
+        resolved_intent = SourceIntent.GOVERNANCE_POLICY if is_governance else SourceIntent.OPERATIONAL_DATA
+        doc_filename = doc_meta.get("filename") or f"{doc.title}.md"
+        native_rev = str(
+            doc_meta.get("version")
+            or doc_meta.get("source_revision")
+            or doc_meta.get("commit_sha")
+            or version.version_number
+        )
+
+        pipeline_opts = UnifiedPipelineOptions(
+            organization_id=doc.organization_id,
+            source_id=doc.source_id,
+            document_type=doc.document_type or "document",
+            source_intent=resolved_intent,
+            source_family=resolved_family,
+            doc_title=doc.title,
+            external_id=doc.external_id,
+            persist_to_db=True,
+            document_version_id=version.id,
+            parsed_content=raw_text,
+        )
+
         try:
-            from app.db.enums import SourceFamily, SourceIntent
-            from app.extraction.unified_pipeline import UnifiedExtractionPipeline, UnifiedPipelineOptions
-
-            is_thread = (
-                doc.document_type in ("communication", "slack_message")
-                or (doc.metadata and isinstance(doc.metadata, dict) and doc.metadata.get("thread_ts"))
-            )
-            resolved_family = SourceFamily.CONVERSATION if is_thread else SourceFamily.DOCUMENT
-            doc_type_clean = str(doc.document_type or "policy").lower().strip()
-            is_governance = any(k in doc_type_clean for k in ("policy", "standard", "handbook", "guideline", "manual", "compliance", "terms", "sop", "governance"))
-            resolved_intent = (
-                SourceIntent.GOVERNANCE_POLICY
-                if is_governance
-                else SourceIntent.OPERATIONAL_DATA
-            )
-            doc_filename = (
-                (doc.metadata.get("filename") if (doc.metadata and isinstance(doc.metadata, dict)) else None)
-                or f"{doc.title}.md"
-            )
-
-            pipeline_opts = UnifiedPipelineOptions(
-                organization_id=doc.organization_id,
-                source_id=doc.source_id,
-                document_type=doc.document_type or "document",
-                source_intent=resolved_intent,
-                source_family=resolved_family,
-                doc_title=doc.title,
-                external_id=doc.external_id,
-                persist_to_db=True,
-                document_version_id=version.id,
-                parsed_content=raw_text,
-            )
-
             await UnifiedExtractionPipeline.execute(
                 filename=doc_filename,
                 raw_bytes=raw_text.encode("utf-8"),
@@ -110,21 +113,27 @@ class ClaimExtractionService:
                 parsed_content=raw_text,
             )
             await self.session.flush()
-
-            persisted_claims = await self.claim_repo.list_by_version(version.id)
-            if persisted_claims:
-                logger.info(
-                    "UnifiedExtractionPipeline (11-Layer) extracted and verified %d claims for version %s",
-                    len(persisted_claims),
-                    document_version_id,
-                )
-                return persisted_claims
         except Exception as exc:
-            logger.warning(
-                "UnifiedExtractionPipeline encountered note for version %s (%s). Falling back to section extractor.",
+            logger.error(
+                "UnifiedExtractionPipeline failed for version %s (external_id=%s, rev=%s): %s — failing closed (no legacy fallback).",
                 document_version_id,
+                doc.external_id,
+                native_rev,
                 exc,
             )
+            raise RuntimeError(
+                f"Unified extraction pipeline failed closed for version {document_version_id}: {type(exc).__name__}"
+            ) from exc
+
+        persisted_claims = await self.claim_repo.list_by_version(version.id)
+        logger.info(
+            "UnifiedExtractionPipeline (11-Layer) completed for version %s (external_id=%s, rev=%s): %d persisted claim(s).",
+            document_version_id,
+            doc.external_id,
+            native_rev,
+            len(persisted_claims),
+        )
+        return persisted_claims
 
         normalized = self.normalizer.normalize(
             document_id=doc.id,

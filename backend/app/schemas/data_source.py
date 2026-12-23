@@ -29,6 +29,7 @@ class DataSourceUpdate(BaseModel):
     connection_config: dict[str, Any] | None = None
     scope_config: dict[str, Any] | None = None
     capabilities: dict[str, Any] | None = None
+    credential_action: str | None = Field(default=None, description="'preserve', 'replace', or 'clear'")
 
 
 class ScheduleUpdateRequest(BaseModel):

@@ -98,10 +98,10 @@ class DocumentRepository(BaseRepository[Document]):
                 external_id=external_id,
             )
 
-        # 2. Match within same source and target folder by normalized title or content_hash.
-        # Scoping deduplication to source_id prevents distinct or reconnected connectors
-        # with identical boilerplate content from colliding on document ownership.
-        if not document and folder_id:
+        # 2. Match within same source and target folder by normalized title or content_hash
+        # ONLY when external_id is absent. Provider-supplied external_id is authoritative identity
+        # so distinct upstream assets with identical text/title never collapse into one document.
+        if not external_id and not document and folder_id:
             if title:
                 stmt = (
                     select(Document)
@@ -132,8 +132,8 @@ class DocumentRepository(BaseRepository[Document]):
                 res = await self.session.execute(stmt)
                 document = res.scalar_one_or_none()
 
-        # 3. Same-source match by title and content_hash
-        if not document and title and content_hash:
+        # 3. Same-source match by title and content_hash (only when no external_id)
+        if not external_id and not document and title and content_hash:
             stmt = (
                 select(Document)
                 .where(
@@ -148,8 +148,8 @@ class DocumentRepository(BaseRepository[Document]):
             res = await self.session.execute(stmt)
             document = res.scalar_one_or_none()
 
-        # 4. Same-source match by content_hash alone
-        if not document and content_hash:
+        # 4. Same-source match by content_hash alone (only when no external_id)
+        if not external_id and not document and content_hash:
             stmt = (
                 select(Document)
                 .where(

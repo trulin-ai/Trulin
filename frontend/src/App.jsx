@@ -1258,6 +1258,15 @@ export default function App() {
       activeWorkspace
     });
 
+    // Preserve active OAuth/OIDC callback parameters until AuthContext completes token exchange.
+    if (window.location.pathname === '/auth/callback') {
+      return;
+    }
+    const currentParams = new URLSearchParams(window.location.search);
+    if (currentParams.has('code') || currentParams.has('error')) {
+      return;
+    }
+
     const currentUrl = window.location.pathname + window.location.search;
 
     if (currentUrl !== targetUrl) {
@@ -1749,15 +1758,18 @@ export default function App() {
 
   const handleSyncSource = async (sourceId, sourceName) => {
     setSyncingSourceId(sourceId);
+    let outcome = 'error';
     try {
-      const userName = encodeURIComponent(activePersona?.name || 'Alex Rivera');
-      const userRole = encodeURIComponent(activePersona?.role || 'data_owner');
-      const userId = activePersona?.id || '';
-      const res = await fetch(`/v1/sources/${sourceId}/sync?use_mock_llm=true&user_name=${userName}&user_role=${userRole}&user_id=${userId}`, { method: 'POST' });
+      const res = await fetch(`/v1/sources/${sourceId}/sync`, { method: 'POST' });
       if (res.ok) {
         const result = await res.json();
-        if (result.status === 'error') {
+        outcome = result.status || 'success';
+        if (outcome === 'error' || outcome === 'failed') {
           showToast(result.message || `Sync failed for ${sourceName}`, 'error');
+        } else if (outcome === 'partial') {
+          showToast(result.message || `Partial sync for ${sourceName} — review warnings.`, 'info');
+        } else if (outcome === 'cancelled') {
+          showToast(result.message || `Sync cancelled for ${sourceName}.`, 'info');
         } else {
           showToast(result.message || `Successfully synced ${sourceName}!`);
         }
@@ -1774,15 +1786,62 @@ export default function App() {
     } finally {
       setSyncingSourceId(null);
     }
+    return outcome;
+  };
+
+  const handleLoadSourceRuns = async (sourceId) => {
+    const res = await fetch(`/v1/sources/${sourceId}/runs?limit=10`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    return data.runs || [];
+  };
+
+  const handleCancelSourceRun = async (sourceId, runId) => {
+    const res = await fetch(`/v1/sources/${sourceId}/runs/${runId}/cancel`, { method: 'POST' });
+    if (res.ok) {
+      showToast('Cancellation requested for sync run.');
+    } else {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      showToast(err.detail || 'Failed to cancel sync run', 'error');
+    }
+  };
+
+  const handleRetrySourceRun = async (sourceId, runId) => {
+    const res = await fetch(`/v1/sources/${sourceId}/runs/${runId}/retry`, { method: 'POST' });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data.created === false) {
+        showToast(`An active sync run is already queued or running (${data.run?.status || 'active'}).`, 'info');
+      } else {
+        showToast('Retry sync run queued.');
+      }
+      await fetchSources(activeOrg?.id);
+    } else {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      showToast(err.detail || 'Failed to retry sync run', 'error');
+    }
+  };
+
+  const handleRotateSourceCredentials = async (sourceId, sourceName) => {
+    const res = await fetch(`/v1/sources/${sourceId}/rotate-credentials`, { method: 'POST' });
+    if (res.ok) {
+      const data = await res.json();
+      showToast(data.rotated ? `Rotated credentials for '${sourceName}' (key ${data.key_id}).` : `Credentials for '${sourceName}' are already using active key ${data.key_id}.`);
+      await fetchSources(activeOrg?.id);
+    } else {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      showToast(err.detail || 'Credential rotation failed', 'error');
+    }
   };
 
   const handleSyncAllSources = async () => {
     if (!activeOrg?.id) return;
     setSyncingSourceId('all');
     try {
-      const userName = encodeURIComponent(activePersona?.name || 'Alex Rivera');
-      const userRole = encodeURIComponent(activePersona?.role || 'data_owner');
-      const res = await fetch(`/v1/sources/sync-all?organization_id=${activeOrg.id}&use_mock_llm=true&user_name=${userName}&user_role=${userRole}`, { method: 'POST' });
+      const res = await fetch(`/v1/sources/sync-all?organization_id=${activeOrg.id}`, { method: 'POST' });
       if (res.ok) {
         const results = await res.json();
         const totalDocs = results.reduce((acc, r) => acc + (r.documents_synced || 0), 0);
@@ -2038,8 +2097,8 @@ export default function App() {
     }
   };
 
-  const handleConnectNewSource = async (e) => {
-    if (e) e.preventDefault();
+  const handleConnectNewSource = async (e, governanceOptions = null) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (!newSourceForm.name.trim()) {
       showToast("Please enter a source name", "error");
       return;
@@ -2075,11 +2134,7 @@ export default function App() {
         else externalId = `${newSourceForm.sourceType}://${newSourceForm.name.trim().toLowerCase().replace(/\s+/g, '-')}/${uniqueSuffix}`;
       }
 
-      const userName = encodeURIComponent(activePersona?.name || 'Alex Rivera');
-      const userRole = encodeURIComponent(activePersona?.role || 'data_owner');
-      const userId = activePersona?.id || '';
-
-      const res = await fetch(`/v1/sources?user_name=${userName}&user_role=${userRole}&user_id=${userId}`, {
+      const res = await fetch('/v1/sources', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2089,20 +2144,40 @@ export default function App() {
           external_id: externalId,
           authority_level: Number(newSourceForm.authorityLevel) || 80,
           connection_config: config,
-          owner_id: userId || undefined
+          scope_config: governanceOptions ? { governance: governanceOptions } : undefined
         })
       });
 
       if (res.ok) {
         const created = await res.json();
-        showToast(`Connected '${created.name}'! Ingesting documents...`);
+        showToast(`Connected '${created.name}'. Starting initial sync...`);
         setShowAddSourceModal(false);
         setTestConnectionResult(null);
-        await handleSyncSource(created.id, created.name);
+        // Clear all sensitive secret fields immediately after activation so reopening never displays prior tokens.
+        setNewSourceForm(prev => ({
+          ...prev,
+          githubToken: '',
+          pgPassword: '',
+          mongoUri: '',
+          jiraToken: '',
+          confluenceToken: '',
+          slackBotToken: '',
+          kafkaSaslPassword: '',
+          sfClientSecret: '',
+          sfPassword: '',
+          sfSecurityToken: '',
+        }));
+        const syncOutcome = await handleSyncSource(created.id, created.name);
         setDocExplorerView('connectors');
         await fetchLiveDatabaseRecords(activeOrg?.id);
         await fetchSources(activeOrg?.id);
-        showToast(`'${created.name}' connected & synced! Documents are live in PostgreSQL.`);
+        if (syncOutcome === 'success') {
+          showToast(`'${created.name}' connected & synced.`);
+        } else if (syncOutcome === 'partial') {
+          showToast(`'${created.name}' saved with partial sync warnings.`, 'info');
+        } else {
+          showToast(`'${created.name}' saved, but initial sync failed (${syncOutcome}).`, 'error');
+        }
       } else {
         const errData = await res.json().catch(() => ({ detail: res.statusText }));
         showToast(`Failed to connect: ${errData.detail || res.status}`, "error");
@@ -3785,590 +3860,41 @@ export default function App() {
             height: '100%'
           }}>
             {/* VIEW 0: CONNECTORS HUB (LIVE CONNECTORS & SYNCHRONIZED CONNECTORS WORKFLOW) */}
-            {docExplorerView === 'connectors' && (() => {
-              const LIVE_CONNECTOR_TYPES = ['github', 'mongodb', 'mongodb_atlas', 'jira', 'confluence', 'postgresql', 'slack', 'slack_channel', 'slack_workspace'];
-              const liveConfiguredSources = dataSources.filter(s =>
-                LIVE_CONNECTOR_TYPES.includes((s.source_type || '').toLowerCase())
-              );
-              const synchronizedSources = liveConfiguredSources.filter(s =>
-                Boolean(s.last_synced_at || s.connection_config?.last_successful_sync_at)
-              );
-              const activeCount = liveConfiguredSources.filter(s =>
-                (s.connection_config?.connection_status || s.status) === 'connected' || s.status === 'active'
-              ).length;
-              const syncingCount = liveConfiguredSources.filter(s =>
-                s.connection_config?.connection_status === 'syncing' || syncingSourceId === s.id
-              ).length;
-
-              const supportedLiveCatalog = [
-                {
-                  id: 'github',
-                  name: 'GitHub',
-                  icon: '🐙',
-                  family: 'Version Control & Repos',
-                  category_label: 'Code & Knowledge',
-                  description: 'Live integration via GitHub REST API. Ingests READMEs, markdown documentation, architecture files, and JSON schemas.',
-                  scope: 'README, .md, .json, source files',
-                  default_port: null
-                },
-                {
-                  id: 'mongodb_atlas',
-                  name: 'MongoDB Atlas',
-                  icon: '🍃',
-                  family: 'Document Database',
-                  category_label: 'NoSQL & Document Stores',
-                  description: 'Live database connection via Motor/PyMongo driver. Discovers databases, collections, and streams document payloads.',
-                  scope: 'Collections & JSON Documents',
-                  default_port: 27017
-                },
-                {
-                  id: 'jira',
-                  name: 'Jira',
-                  icon: '🎯',
-                  family: 'Issue Tracking & Project Management',
-                  category_label: 'Work & Issue Tracking',
-                  description: 'Live connection via Atlassian Jira Cloud REST API. Extracts project issues, ADF task descriptions, and acceptance criteria.',
-                  scope: 'Project Issues, Acceptance Criteria & JQL',
-                  default_port: 443
-                },
-                {
-                  id: 'confluence',
-                  name: 'Confluence',
-                  icon: '📘',
-                  family: 'Enterprise Wiki & Documentation',
-                  category_label: 'Knowledge & Wikis',
-                  description: 'Live connection via Atlassian Confluence REST API. Crawls wiki spaces, parses storage format HTML into Markdown policies.',
-                  scope: 'Wiki Spaces, SOPs & Technical Architecture',
-                  default_port: 443
-                },
-                {
-                  id: 'postgresql',
-                  name: 'PostgreSQL',
-                  icon: '🐘',
-                  family: 'Relational Database',
-                  category_label: 'Relational Databases',
-                  description: 'Live database connection via asyncpg driver. Discovers schemas, tables, and performs read-only parameterized row extraction.',
-                  scope: 'Schemas, Tables & ACID Relational Records',
-                  default_port: 5432
-                },
-                {
-                  id: 'slack',
-                  name: 'Slack',
-                  icon: '💬',
-                  family: 'Collaboration & Chat',
-                  category_label: 'Chat & Incidents',
-                  description: 'Live integration via Slack Web API. Ingests operational decisions, approval threads, and incident channels.',
-                  scope: 'Public & Private Channels, Threads & Mentions',
-                  default_port: null
-                }
-              ];
-
-              return (
-                <div style={{ display: 'grid', gap: '24px' }}>
-                  {/* KPI Summary Strip */}
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                    gap: '14px',
-                    background: '#FAF8F5',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '12px',
-                    padding: '16px 20px',
-                    boxShadow: 'none'
-                  }}>
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Configured Live Connections</div>
-                      <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0F172A', marginTop: '2px' }}>{liveConfiguredSources.length}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Connected & Operational</div>
-                      <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#15803D', marginTop: '2px' }}>{activeCount}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Synchronized Sources</div>
-                      <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#2563EB', marginTop: '2px' }}>{synchronizedSources.length}</div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Currently Syncing</div>
-                      <div style={{ fontSize: '1.65rem', fontWeight: 800, color: syncingCount > 0 ? '#EA580C' : '#64748B', marginTop: '2px' }}>
-                        {syncingCount}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const def = supportedLiveCatalog[0];
-                          setSelectedConnectorMeta(def);
-                          setNewSourceForm(prev => ({
-                            ...prev,
-                            name: `Production ${def.name}`,
-                            sourceType: def.id,
-                            authorityLevel: 85,
-                            externalId: ''
-                          }));
-                          setTestConnectionResult(null);
-                          setConnectWizardInitialStep(1);
-                          setDocExplorerView('connect');
-                        }}
-                        className="btn btn-primary"
-                        style={{ padding: '9px 16px', fontSize: '0.82rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}
-                      >
-                        <span>+ Connect Live Source</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* SECTION 1: LIVE CONNECTORS */}
-                  <div style={{
-                    background: '#FAF8F5',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '12px',
-                    padding: '20px',
-                    boxShadow: 'none'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                            Live Connectors ({liveConfiguredSources.length})
-                          </h3>
-                          <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: '12px', background: '#F1F5F9', color: '#475569' }}>
-                            Encrypted Credentials • Per-Connection Locking
-                          </span>
-                        </div>
-                        <p style={{ fontSize: '0.76rem', color: '#64748B', margin: '4px 0 0 0' }}>
-                          Configured connections to GitHub, MongoDB Atlas, Jira, Confluence, PostgreSQL, and Slack with live health, schedule, and state.
-                        </p>
-                      </div>
-                    </div>
-
-                    {liveConfiguredSources.length === 0 ? (
-                      <div style={{ padding: '36px 20px', textAlign: 'center', background: '#F8FAFC', borderRadius: '10px', border: '1px dashed #CBD5E1' }}>
-                        <div style={{ fontSize: '1.8rem', marginBottom: '8px' }}>🔌</div>
-                        <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '0.92rem', marginBottom: '4px' }}>No live data sources connected yet</div>
-                        <div style={{ fontSize: '0.78rem', color: '#64748B', maxWidth: '500px', margin: '0 auto 16px auto' }}>
-                          Select one of the 6 supported live connectors below to configure authenticated access, test live connectivity, and synchronize source records into PostgreSQL.
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const def = supportedLiveCatalog[0];
-                            setSelectedConnectorMeta(def);
-                            setNewSourceForm(prev => ({ ...prev, name: `Production ${def.name}`, sourceType: def.id, authorityLevel: 85 }));
-                            setTestConnectionResult(null);
-                            setConnectWizardInitialStep(1);
-                            setDocExplorerView('connect');
-                          }}
-                          className="btn btn-primary"
-                          style={{ padding: '8px 18px', fontSize: '0.80rem' }}
-                        >
-                          + Configure First Connection
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'grid', gap: '14px' }}>
-                        {liveConfiguredSources.map(src => {
-                          const cfg = src.connection_config || {};
-                          const rawStatus = (cfg.connection_status || src.status || 'disconnected').toLowerCase();
-                          const isSyncing = rawStatus === 'syncing' || syncingSourceId === src.id;
-                          const isFailed = rawStatus === 'failed';
-                          const isConnected = rawStatus === 'connected' || rawStatus === 'active';
-                          const statusLabel = isSyncing ? 'Syncing' : isFailed ? 'Failed' : isConnected ? 'Connected' : 'Disconnected';
-                          const statusColor = isSyncing ? '#2563EB' : isFailed ? '#DC2626' : isConnected ? '#15803D' : '#64748B';
-                          const statusBg = isSyncing ? '#EFF6FF' : isFailed ? '#FEF2F2' : isConnected ? '#F0FDF4' : '#F1F5F9';
-
-                          const icon = src.source_type === 'github' ? '🐙'
-                            : (src.source_type === 'mongodb' || src.source_type === 'mongodb_atlas') ? '🍃'
-                            : src.source_type === 'jira' ? '🎯'
-                            : src.source_type === 'confluence' ? '📘'
-                            : src.source_type === 'postgresql' ? '🐘'
-                            : (src.source_type === 'slack' || src.source_type === 'slack_channel' || src.source_type === 'slack_workspace') ? '💬'
-                            : '🔌';
-
-                          const docCount = cfg.discovered_items_count || dbDocuments.filter(d => d.source_id === src.id).length;
-                          const currentSchedule = cfg.schedule || 'off';
-
-                          return (
-                            <div
-                              key={src.id}
-                              style={{
-                                background: '#FFFFFF',
-                                border: '1px solid #E2E8F0',
-                                borderRadius: '10px',
-                                padding: '16px 18px',
-                                display: 'grid',
-                                gap: '12px',
-                                transition: 'all 0.15s ease',
-                                boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
-                              }}
-                            >
-                              {/* Header row */}
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                  <span style={{ fontSize: '1.6rem', lineHeight: 1 }}>{icon}</span>
-                                  <div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                      <span style={{ fontWeight: 800, fontSize: '0.94rem', color: '#0F172A' }}>{src.name}</span>
-                                      <span style={{
-                                        fontSize: '0.68rem',
-                                        fontWeight: 700,
-                                        padding: '2px 8px',
-                                        borderRadius: '10px',
-                                        background: statusBg,
-                                        color: statusColor,
-                                        border: `1px solid ${statusColor}33`,
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px'
-                                      }}>
-                                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: statusColor, display: 'inline-block' }} />
-                                        {isSyncing ? 'Syncing...' : statusLabel}
-                                      </span>
-                                      <span style={{ fontSize: '0.68rem', padding: '2px 6px', borderRadius: '4px', background: '#F1F5F9', color: '#64748B', fontWeight: 600 }}>
-                                        {src.source_type.toUpperCase()}
-                                      </span>
-                                    </div>
-                                    <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '2px' }}>
-                                      Source ID: <code style={{ fontSize: '0.70rem' }}>{src.id}</code> • Authority: <strong>{src.authority_level}%</strong>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* Schedule Management Dropdown */}
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748B' }}>Schedule:</span>
-                                  <select
-                                    value={currentSchedule}
-                                    onChange={(e) => handleUpdateSchedule(src.id, e.target.value)}
-                                    style={{
-                                      padding: '4px 8px',
-                                      fontSize: '0.74rem',
-                                      fontWeight: 600,
-                                      borderRadius: '6px',
-                                      border: '1px solid #CBD5E1',
-                                      background: currentSchedule !== 'off' ? '#FFF7ED' : '#F8FAFC',
-                                      color: currentSchedule !== 'off' ? '#EA580C' : '#334155',
-                                      cursor: 'pointer'
-                                    }}
-                                  >
-                                    <option value="off">Off (Manual Sync)</option>
-                                    <option value="1m">Every 1 minute</option>
-                                    <option value="10m">Every 10 minutes</option>
-                                  </select>
-                                </div>
-                              </div>
-
-                              {/* Details Metrics Grid */}
-                              <div style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                                gap: '10px',
-                                background: '#F8FAFC',
-                                borderRadius: '8px',
-                                padding: '10px 14px',
-                                fontSize: '0.74rem'
-                              }}>
-                                <div>
-                                  <span style={{ color: '#64748B', display: 'block', fontSize: '0.68rem', fontWeight: 600 }}>DISCOVERED / STORED</span>
-                                  <strong style={{ color: '#0F172A', fontSize: '0.86rem' }}>{docCount} documents</strong>
-                                </div>
-                                <div>
-                                  <span style={{ color: '#64748B', display: 'block', fontSize: '0.68rem', fontWeight: 600 }}>LAST SUCCESSFUL SYNC</span>
-                                  <span style={{ color: '#0F172A', fontWeight: 600 }}>
-                                    {src.last_synced_at ? new Date(src.last_synced_at).toLocaleString() : 'Never'}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span style={{ color: '#64748B', display: 'block', fontSize: '0.68rem', fontWeight: 600 }}>NEXT SCHEDULED SYNC</span>
-                                  <span style={{ color: cfg.next_sync_at ? '#2563EB' : '#64748B', fontWeight: 600 }}>
-                                    {cfg.next_sync_at ? new Date(cfg.next_sync_at).toLocaleTimeString() : (currentSchedule === 'off' ? 'Disabled' : 'Pending')}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span style={{ color: '#64748B', display: 'block', fontSize: '0.68rem', fontWeight: 600 }}>LAST ATTEMPT</span>
-                                  <span style={{ color: '#0F172A' }}>
-                                    {cfg.last_attempt_at ? new Date(cfg.last_attempt_at).toLocaleTimeString() : 'N/A'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Actionable Error Callout */}
-                              {cfg.last_error && (
-                                <div style={{
-                                  background: '#FEF2F2',
-                                  border: '1px solid #FCA5A5',
-                                  borderRadius: '6px',
-                                  padding: '8px 12px',
-                                  fontSize: '0.72rem',
-                                  color: '#991B1B'
-                                }}>
-                                  <strong>⚠️ Sync Diagnostic:</strong> {cfg.last_error}
-                                </div>
-                              )}
-
-                              {/* Action Buttons Row */}
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '4px' }}>
-                                <div style={{ display: 'flex', gap: '8px' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSyncSource(src.id, src.name)}
-                                    disabled={isSyncing}
-                                    className="btn btn-primary"
-                                    style={{
-                                      padding: '5px 12px',
-                                      fontSize: '0.74rem',
-                                      fontWeight: 700,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '5px',
-                                      background: '#2563EB',
-                                      borderColor: '#2563EB'
-                                    }}
-                                  >
-                                    <span className={isSyncing ? "spin" : ""}>🔄</span>
-                                    <span>{isSyncing ? "Syncing Now..." : "Sync Now"}</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDocSourceFilter(src.id);
-                                      setDocExplorerView('folders');
-                                    }}
-                                    className="btn btn-secondary"
-                                    style={{ padding: '5px 12px', fontSize: '0.74rem', fontWeight: 600 }}
-                                  >
-                                    📄 Stored Documents ({docCount})
-                                  </button>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={() => handleDisconnectSource(src.id, src.name)}
-                                  className="btn btn-secondary"
-                                  style={{ padding: '5px 10px', fontSize: '0.72rem', color: '#DC2626', borderColor: '#FCA5A5' }}
-                                >
-                                  Disconnect
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* SECTION 2: SYNCHRONIZED CONNECTORS */}
-                  <div style={{
-                    background: '#FAF8F5',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '12px',
-                    padding: '20px',
-                    boxShadow: 'none'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                        📊 Synchronized Connectors ({synchronizedSources.length})
-                      </h3>
-                      <span className="badge badge-verified" style={{ fontSize: '0.70rem', padding: '2px 8px' }}>
-                        PostgreSQL ACID Backed
-                      </span>
-                    </div>
-                    <p style={{ fontSize: '0.76rem', color: '#64748B', margin: '0 0 16px 0' }}>
-                      Connections with at least one verified historical synchronization. Synchronized records remain queryable even during transient network errors.
-                    </p>
-
-                    {synchronizedSources.length === 0 ? (
-                      <div style={{ padding: '24px', textAlign: 'center', background: '#F8FAFC', borderRadius: '8px', border: '1px dashed #E2E8F0', fontSize: '0.78rem', color: '#64748B' }}>
-                        No connectors have completed synchronization yet. Trigger <strong>"Sync Now"</strong> on any configured live connector above to synchronize source documents.
-                      </div>
-                    ) : (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
-                        {synchronizedSources.map(src => {
-                          const icon = src.source_type === 'github' ? '🐙'
-                            : (src.source_type === 'mongodb' || src.source_type === 'mongodb_atlas') ? '🍃'
-                            : src.source_type === 'jira' ? '🎯'
-                            : src.source_type === 'confluence' ? '📘'
-                            : src.source_type === 'postgresql' ? '🐘'
-                            : (src.source_type === 'slack' || src.source_type === 'slack_channel' || src.source_type === 'slack_workspace') ? '💬'
-                            : '🔌';
-                          const count = dbDocuments.filter(d => d.source_id === src.id).length;
-
-                          return (
-                            <div
-                              key={src.id}
-                              style={{
-                                background: '#F8FAFC',
-                                border: '1px solid #E2E8F0',
-                                borderRadius: '8px',
-                                padding: '14px',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                justifyContent: 'space-between',
-                                gap: '10px'
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span style={{ fontSize: '1.4rem' }}>{icon}</span>
-                                <div>
-                                  <div style={{ fontWeight: 800, fontSize: '0.86rem', color: '#0F172A' }}>{src.name}</div>
-                                  <div style={{ fontSize: '0.70rem', color: '#64748B' }}>{src.source_type.toUpperCase()}</div>
-                                </div>
-                              </div>
-
-                              <div style={{ fontSize: '0.74rem', color: '#334155' }}>
-                                <div><strong>{count}</strong> documents synchronized</div>
-                                <div style={{ fontSize: '0.68rem', color: '#64748B', marginTop: '2px' }}>
-                                  Last synced: {src.last_synced_at ? new Date(src.last_synced_at).toLocaleDateString() : 'N/A'}
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDocSourceFilter(src.id);
-                                  setDocExplorerView('folders');
-                                }}
-                                style={{
-                                  padding: '5px 10px',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 700,
-                                  background: '#FFFFFF',
-                                  border: '1px solid #CBD5E1',
-                                  borderRadius: '6px',
-                                  cursor: 'pointer',
-                                  color: '#2563EB',
-                                  textAlign: 'center'
-                                }}
-                              >
-                                View Ingested Documents →
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* SECTION 3: AVAILABLE LIVE DATA PROVIDERS (5 SUPPORTED PROVIDERS) */}
-                  <div style={{
-                    background: '#FAF8F5',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '12px',
-                    padding: '20px',
-                    boxShadow: 'none'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                        🔌 Available Live Connectors (6 Supported Providers)
-                      </h3>
-                      <span className="badge badge-verified" style={{ fontSize: '0.70rem', padding: '2px 8px' }}>
-                        Production Drivers & Pluggable Sync
-                      </span>
-                    </div>
-                    <p style={{ fontSize: '0.76rem', color: '#64748B', margin: '0 0 18px 0' }}>
-                      Connect to real external systems with genuine API handshakes, database drivers, schema discovery, and encrypted credentials.
-                    </p>
-
-                    <div style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                      gap: '16px'
-                    }}>
-                      {supportedLiveCatalog.map(connector => {
-                        const existingCount = liveConfiguredSources.filter(s =>
-                          (s.source_type || '').toLowerCase() === connector.id.toLowerCase()
-                        ).length;
-
-                        return (
-                          <div
-                            key={connector.id}
-                            style={{
-                              background: '#FFFFFF',
-                              border: '1px solid #E2E8F0',
-                              borderRadius: '12px',
-                              padding: '18px',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              justifyContent: 'space-between',
-                              gap: '14px',
-                              transition: 'all 0.15s ease',
-                              boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
-                            }}
-                          >
-                            <div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                                <span style={{ fontSize: '2rem' }}>{connector.icon}</span>
-                                <span style={{
-                                  fontSize: '0.64rem',
-                                  fontWeight: 700,
-                                  textTransform: 'uppercase',
-                                  padding: '2px 6px',
-                                  borderRadius: '4px',
-                                  background: '#F1F5F9',
-                                  color: '#475569'
-                                }}>
-                                  {connector.category_label}
-                                </span>
-                              </div>
-
-                              <div style={{ fontSize: '0.94rem', fontWeight: 800, color: '#0F172A' }}>
-                                {connector.name}
-                              </div>
-                              <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '4px', lineHeight: 1.4 }}>
-                                {connector.description}
-                              </div>
-                              <div style={{ fontSize: '0.68rem', color: '#2563EB', fontWeight: 600, marginTop: '8px' }}>
-                                Scope: {connector.scope}
-                              </div>
-                            </div>
-
-                            <div>
-                              {existingCount > 0 && (
-                                <div style={{ fontSize: '0.68rem', color: '#15803D', fontWeight: 700, marginBottom: '6px' }}>
-                                  ✓ {existingCount} independent {existingCount === 1 ? 'connection' : 'connections'} active
-                                </div>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedConnectorMeta(connector);
-                                  setNewSourceForm(prev => ({
-                                    ...prev,
-                                    name: `Production ${connector.name} ${existingCount > 0 ? `#${existingCount + 1}` : ''}`.trim(),
-                                    sourceType: connector.id,
-                                    authorityLevel: connector.id === 'slack' ? 50 : 85,
-                                    pgPort: connector.default_port || 5432,
-                                    schedule: 'off',
-                                    externalId: ''
-                                  }));
-                                  setTestConnectionResult(null);
-                                  setConnectWizardInitialStep(2);
-                                  setDocExplorerView('connect');
-                                }}
-                                className="btn btn-primary"
-                                style={{
-                                  width: '100%',
-                                  padding: '7px 0',
-                                  fontSize: '0.76rem',
-                                  fontWeight: 700,
-                                  background: '#EA580C',
-                                  borderColor: '#EA580C',
-                                  textAlign: 'center'
-                                }}
-                              >
-                                + Connect {connector.name}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
+            {docExplorerView === 'connectors' && (
+              <Suspense fallback={<div style={{ padding: '24px', color: '#64748B', fontSize: '0.82rem' }}>Loading Live Connectors...</div>}>
+                <LiveConnectorsHub
+                  dataSources={dataSources}
+                  dbDocuments={dbDocuments}
+                  syncingSourceId={syncingSourceId}
+                  onSyncSource={handleSyncSource}
+                  onDisconnectSource={handleDisconnectSource}
+                  onUpdateSchedule={handleUpdateSchedule}
+                  onViewDocuments={(srcId) => {
+                    setDocSourceFilter(srcId);
+                    setDocExplorerView('folders');
+                  }}
+                  onStartConnect={(connector, existingCount = 0) => {
+                    setSelectedConnectorMeta(connector);
+                    setNewSourceForm(prev => ({
+                      ...prev,
+                      name: `Production ${connector.name} ${existingCount > 0 ? `#${existingCount + 1}` : ''}`.trim(),
+                      sourceType: connector.id,
+                      authorityLevel: connector.id === 'slack' ? 50 : 85,
+                      pgPort: connector.default_port || 5432,
+                      schedule: 'off',
+                      externalId: ''
+                    }));
+                    setTestConnectionResult(null);
+                    setConnectWizardInitialStep(2);
+                    setDocExplorerView('connect');
+                  }}
+                  onLoadRuns={handleLoadSourceRuns}
+                  onCancelRun={handleCancelSourceRun}
+                  onRetryRun={handleRetrySourceRun}
+                  onRotateCredentials={handleRotateSourceCredentials}
+                />
+              </Suspense>
+            )}
 
             {/* VIEW: FULL PAGE CONNECT REAL ENTERPRISE DATA SOURCE */}
             {docExplorerView === 'connect' && (

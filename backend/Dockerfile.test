@@ -16,7 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt ./requirements.txt
 COPY constraints-test.txt ./constraints-test.txt
-RUN python -m pip install --no-cache-dir -r requirements.txt -c constraints-test.txt
+RUN python -m pip install --no-cache-dir -r requirements.txt -c constraints-test.txt \
+    && python -m pip install --no-cache-dir selenium==4.55.0
 
 COPY app ./app
 COPY alembic ./alembic

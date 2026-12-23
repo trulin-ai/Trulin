@@ -124,6 +124,18 @@ function formatSyncDate(iso) {
   return isToday ? `Today, ${timeStr}` : d.toLocaleDateString();
 }
 
+function formatRelativeFreshness(iso) {
+  if (!iso) return 'Never synced';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Unknown';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
 export default function LiveConnectorsHub({
   dataSources = [],
   dbDocuments = [],
@@ -133,11 +145,63 @@ export default function LiveConnectorsHub({
   onUpdateSchedule,
   onViewDocuments,
   onStartConnect,
+  onLoadRuns,
+  onCancelRun,
+  onRetryRun,
+  onRotateCredentials,
 }) {
   const [viewMode, setViewMode] = useState('all'); // 'all' | 'active' | 'catalog'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'connected' | 'failed'
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredCardId, setHoveredCardId] = useState(null);
+  const [expandedRunsSourceId, setExpandedRunsSourceId] = useState(null);
+  const [runsBySource, setRunsBySource] = useState({});
+  const [runsLoadingId, setRunsLoadingId] = useState(null);
+  const [runsErrorBySource, setRunsErrorBySource] = useState({});
+  const [rotatingSourceId, setRotatingSourceId] = useState(null);
+
+  const toggleRunHistory = async (sourceId) => {
+    if (expandedRunsSourceId === sourceId) {
+      setExpandedRunsSourceId(null);
+      return;
+    }
+    setExpandedRunsSourceId(sourceId);
+    if (!onLoadRuns) return;
+    setRunsLoadingId(sourceId);
+    setRunsErrorBySource((prev) => ({ ...prev, [sourceId]: null }));
+    try {
+      const runs = await onLoadRuns(sourceId);
+      setRunsBySource((prev) => ({ ...prev, [sourceId]: Array.isArray(runs) ? runs : [] }));
+    } catch (err) {
+      setRunsErrorBySource((prev) => ({ ...prev, [sourceId]: err?.message || 'Failed to load run history.' }));
+    } finally {
+      setRunsLoadingId(null);
+    }
+  };
+
+  const refreshRunHistory = async (sourceId) => {
+    if (!onLoadRuns) return;
+    setRunsLoadingId(sourceId);
+    setRunsErrorBySource((prev) => ({ ...prev, [sourceId]: null }));
+    try {
+      const runs = await onLoadRuns(sourceId);
+      setRunsBySource((prev) => ({ ...prev, [sourceId]: Array.isArray(runs) ? runs : [] }));
+    } catch (err) {
+      setRunsErrorBySource((prev) => ({ ...prev, [sourceId]: err?.message || 'Failed to refresh runs.' }));
+    } finally {
+      setRunsLoadingId(null);
+    }
+  };
+
+  const handleRotateClick = async (sourceId, sourceName) => {
+    if (!onRotateCredentials) return;
+    setRotatingSourceId(sourceId);
+    try {
+      await onRotateCredentials(sourceId, sourceName);
+    } finally {
+      setRotatingSourceId(null);
+    }
+  };
 
   const liveConfiguredSources = useMemo(
     () =>
@@ -461,27 +525,71 @@ export default function LiveConnectorsHub({
                 const isSyncing = rawStatus === 'syncing' || syncingSourceId === src.id;
                 const isFailed = rawStatus === 'failed';
                 const isConnected = rawStatus === 'connected' || rawStatus === 'active';
-                const statusLabel = isSyncing
-                  ? 'Syncing...'
+                const isBlocked = rawStatus === 'blocked';
+                const isPartial = rawStatus === 'partial';
+                const isQueued = rawStatus === 'queued';
+                const isUnverified = rawStatus === 'unverified' || src.health_status === 'unverified';
+                const healthLabel = isBlocked
+                  ? 'Blocked'
                   : isFailed
-                    ? 'Failed'
-                    : isConnected
-                      ? 'Connected'
-                      : 'Disconnected';
-                const statusColor = isSyncing
-                  ? '#2563EB'
-                  : isFailed
-                    ? '#DC2626'
+                    ? 'Health error'
+                    : isSyncing
+                      ? 'Syncing'
+                      : isQueued
+                        ? 'Queued'
+                        : isConnected
+                          ? 'Connected'
+                          : isUnverified
+                            ? 'Unverified'
+                            : 'Disconnected';
+                const healthColor = isBlocked || isFailed
+                  ? '#DC2626'
+                  : isSyncing || isQueued
+                    ? '#2563EB'
                     : isConnected
                       ? '#059669'
-                      : '#64748B';
-                const statusBg = isSyncing
-                  ? '#EFF6FF'
-                  : isFailed
-                    ? '#FEF2F2'
+                      : isUnverified
+                        ? '#B45309'
+                        : '#64748B';
+                const healthBg = isBlocked || isFailed
+                  ? '#FEF2F2'
+                  : isSyncing || isQueued
+                    ? '#EFF6FF'
                     : isConnected
                       ? '#ECFDF5'
-                      : '#F1F5F9';
+                      : isUnverified
+                        ? '#FFFBEB'
+                        : '#F1F5F9';
+
+                const syncStatusLabel = isSyncing
+                  ? 'Syncing'
+                  : isQueued
+                    ? 'Queued'
+                    : isPartial
+                      ? 'Partial'
+                      : isFailed
+                        ? 'Sync failed'
+                        : src.last_synced_at
+                          ? 'Synced'
+                          : 'Never synced';
+                const syncStatusColor = isSyncing || isQueued
+                  ? '#2563EB'
+                  : isPartial
+                    ? '#B45309'
+                    : isFailed
+                      ? '#DC2626'
+                      : src.last_synced_at
+                        ? '#0F766E'
+                        : '#64748B';
+                const syncStatusBg = isSyncing || isQueued
+                  ? '#EFF6FF'
+                  : isPartial
+                    ? '#FFFBEB'
+                    : isFailed
+                      ? '#FEF2F2'
+                      : src.last_synced_at
+                        ? '#F0FDFA'
+                        : '#F1F5F9';
 
                 const meta = getProviderMeta(src.source_type);
                 const docCount =
@@ -489,6 +597,12 @@ export default function LiveConnectorsHub({
                   dbDocuments.filter((d) => d.source_id === src.id).length;
                 const currentSchedule = cfg.schedule || 'off';
                 const isHovered = hoveredCardId === src.id;
+                const isRunsExpanded = expandedRunsSourceId === src.id;
+                const sourceRuns = runsBySource[src.id] || [];
+                const runsError = runsErrorBySource[src.id];
+                const isRunsLoading = runsLoadingId === src.id;
+                const keyId = src.credential_key_id || cfg.credential_key_id;
+                const hasCreds = Boolean(src.credentials_configured ?? cfg.credentials_configured);
 
                 return (
                   <div
@@ -534,22 +648,46 @@ export default function LiveConnectorsHub({
                           <div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0F172A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {src.name}
                           </div>
-                          <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                             <span
+                              title="Connection health"
                               style={{
-                                fontSize: '0.67rem',
+                                fontSize: '0.65rem',
                                 fontWeight: 600,
                                 padding: '1px 7px',
                                 borderRadius: '999px',
-                                backgroundColor: statusBg,
-                                color: statusColor,
+                                backgroundColor: healthBg,
+                                color: healthColor,
                               }}
                             >
-                              {statusLabel}
+                              {healthLabel}
+                            </span>
+                            <span
+                              title="Latest sync status"
+                              style={{
+                                fontSize: '0.65rem',
+                                fontWeight: 600,
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                backgroundColor: syncStatusBg,
+                                color: syncStatusColor,
+                              }}
+                            >
+                              {syncStatusLabel}
+                            </span>
+                            <span
+                              title="Knowledge freshness"
+                              style={{
+                                fontSize: '0.65rem',
+                                fontWeight: 500,
+                                color: '#64748B',
+                              }}
+                            >
+                              · {formatRelativeFreshness(src.last_synced_at)}
                             </span>
                           </div>
                           <div style={{ fontSize: '0.71rem', color: '#64748B', marginTop: '4px' }}>
-                            {meta.name} · Authority {src.authority_level}%
+                            {meta.name} · Authority {src.authority_level}%{keyId ? ` · Key ${keyId}` : ''}
                           </div>
                         </div>
                       </div>
@@ -636,8 +774,8 @@ export default function LiveConnectorsHub({
                     </div>
 
                     {/* Actions */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                      <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           onClick={() => onSyncSource?.(src.id, src.name)}
@@ -661,38 +799,184 @@ export default function LiveConnectorsHub({
                           type="button"
                           onClick={() => onViewDocuments?.(src.id)}
                           style={{
-                            padding: '6px 12px',
+                            padding: '6px 10px',
                             borderRadius: '7px',
                             border: '1px solid #E5E7EB',
                             backgroundColor: '#FFFFFF',
                             color: '#1E293B',
-                            fontSize: '0.74rem',
+                            fontSize: '0.73rem',
                             fontWeight: 600,
                             cursor: 'pointer',
                           }}
                         >
                           Docs ({docCount.toLocaleString()})
                         </button>
+
+                        {onLoadRuns && (
+                          <button
+                            type="button"
+                            onClick={() => toggleRunHistory(src.id)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '7px',
+                              border: `1px solid ${isRunsExpanded ? '#CBD5E1' : '#E5E7EB'}`,
+                              backgroundColor: isRunsExpanded ? '#F8FAFC' : '#FFFFFF',
+                              color: '#334155',
+                              fontSize: '0.73rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {isRunsExpanded ? 'Hide runs' : 'Runs'}
+                          </button>
+                        )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => onDisconnectSource?.(src.id, src.name)}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          color: '#64748B',
-                          fontSize: '0.72rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          padding: '4px 6px',
-                        }}
-                        onMouseEnter={(e) => { e.currentTarget.style.color = '#DC2626'; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.color = '#64748B'; }}
-                      >
-                        Disconnect
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {onRotateCredentials && hasCreds && (
+                          <button
+                            type="button"
+                            disabled={rotatingSourceId === src.id}
+                            onClick={() => handleRotateClick(src.id, src.name)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#475569',
+                              fontSize: '0.71rem',
+                              fontWeight: 500,
+                              cursor: rotatingSourceId === src.id ? 'wait' : 'pointer',
+                              padding: '4px 6px',
+                            }}
+                          >
+                            {rotatingSourceId === src.id ? 'Rotating...' : 'Rotate key'}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => onDisconnectSource?.(src.id, src.name)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#64748B',
+                            fontSize: '0.72rem',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            padding: '4px 6px',
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.color = '#DC2626'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.color = '#64748B'; }}
+                        >
+                          Disconnect
+                        </button>
+                      </div>
                     </div>
+
+                    {isRunsExpanded && (
+                      <div
+                        style={{
+                          marginTop: '2px',
+                          padding: '10px',
+                          borderRadius: '8px',
+                          backgroundColor: '#F8FAFC',
+                          border: '1px solid #E2E8F0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.71rem', fontWeight: 700, color: '#0F172A' }}>
+                            Durable sync runs
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => refreshRunHistory(src.id)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#2563EB',
+                              fontSize: '0.69rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              padding: 0,
+                            }}
+                          >
+                            Refresh
+                          </button>
+                        </div>
+
+                        {isRunsLoading && (
+                          <div style={{ fontSize: '0.71rem', color: '#64748B' }}>Loading run history...</div>
+                        )}
+                        {runsError && (
+                          <div style={{ fontSize: '0.71rem', color: '#DC2626' }}>{runsError}</div>
+                        )}
+                        {!isRunsLoading && !runsError && sourceRuns.length === 0 && (
+                          <div style={{ fontSize: '0.71rem', color: '#64748B' }}>
+                            No durable sync runs recorded yet.
+                          </div>
+                        )}
+                        {!isRunsLoading && !runsError && sourceRuns.slice(0, 5).map((run) => {
+                          const canCancel = run.status === 'QUEUED' || run.status === 'RUNNING';
+                          const canRetry = run.status === 'FAILED' || run.status === 'CANCELLED' || run.status === 'PARTIAL';
+                          return (
+                            <div
+                              key={run.id}
+                              style={{
+                                backgroundColor: '#FFFFFF',
+                                border: '1px solid #E2E8F0',
+                                borderRadius: '6px',
+                                padding: '7px 9px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '3px',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: run.status === 'FAILED' ? '#DC2626' : run.status === 'SUCCEEDED' ? '#059669' : '#1E293B' }}>
+                                  {run.status} · {run.stage || 'PENDING'} (att {run.attempt ?? 1})
+                                </span>
+                                <div style={{ display: 'flex', gap: '6px' }}>
+                                  {canCancel && onCancelRun && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await onCancelRun(src.id, run.id);
+                                        await refreshRunHistory(src.id);
+                                      }}
+                                      style={{ border: '1px solid #FCA5A5', background: '#FEF2F2', color: '#DC2626', borderRadius: '5px', fontSize: '0.66rem', fontWeight: 600, padding: '1px 6px', cursor: 'pointer' }}
+                                    >
+                                      Cancel
+                                    </button>
+                                  )}
+                                  {canRetry && onRetryRun && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await onRetryRun(src.id, run.id);
+                                        await refreshRunHistory(src.id);
+                                      }}
+                                      style={{ border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F172A', borderRadius: '5px', fontSize: '0.66rem', fontWeight: 600, padding: '1px 6px', cursor: 'pointer' }}
+                                    >
+                                      Retry
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div style={{ fontSize: '0.67rem', color: '#64748B' }}>
+                                {run.documents_synced ?? 0} docs · {run.documents_deleted ?? 0} deleted · {run.claims_extracted ?? 0} claims · {run.conflicts_detected ?? 0} conflicts · {run.execution_time_ms ?? 0}ms
+                              </div>
+                              {run.error_summary && (
+                                <div style={{ fontSize: '0.67rem', color: '#B91C1C' }}>
+                                  {run.error_summary}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}

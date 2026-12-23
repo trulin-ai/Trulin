@@ -1,3 +1,5 @@
+import asyncio
+import ipaddress
 import uuid
 import logging
 from typing import Any, Sequence
@@ -16,6 +18,41 @@ from app.schemas.document import DocumentCreate
 from urllib.parse import urlparse, unquote, parse_qs
 
 logger = logging.getLogger(__name__)
+
+
+class _PinnedLoopProxy:
+    """
+    Per-call event loop proxy for asyncpg that pins TCP socket creation to the
+    exact pre-validated IP literal while preserving the original DNS hostname for
+    TLS SNI / certificate hostname verification.
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, original_host: str, pinned_ip: str) -> None:
+        self._loop = loop
+        self._original_host = original_host
+        self._pinned_ip = pinned_ip
+        try:
+            ipaddress.ip_address(original_host)
+            self._is_ip_literal = True
+        except ValueError:
+            self._is_ip_literal = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._loop, name)
+
+    async def create_connection(self, protocol_factory, host=None, port=None, *args, **kwargs):
+        target_host = self._pinned_ip if host is not None else host
+        return await self._loop.create_connection(protocol_factory, target_host, port, *args, **kwargs)
+
+    async def start_tls(self, transport, protocol, sslcontext, *, server_hostname=None, **kwargs):
+        effective_sni = self._original_host if not self._is_ip_literal else server_hostname
+        return await self._loop.start_tls(
+            transport,
+            protocol,
+            sslcontext,
+            server_hostname=effective_sni,
+            **kwargs,
+        )
 
 
 class PostgresConnector(BaseConnector):
@@ -92,7 +129,7 @@ class PostgresConnector(BaseConnector):
                 elif "ssl" in query_params:
                     parsed_ssl = "require" if query_params["ssl"][0].lower() in ("true", "1", "require") else "prefer"
             except Exception as e:
-                logger.warning("Failed to parse PostgreSQL URI: %s", str(e))
+                logger.warning("Failed to parse PostgreSQL URI (error_type=%s)", type(e).__name__)
 
         self.host = config.get("host", parsed_host)
         self.port = int(config.get("port", parsed_port))
@@ -101,8 +138,107 @@ class PostgresConnector(BaseConnector):
         self.password = config.get("password", parsed_pwd)
         self.ssl_mode = config.get("ssl_mode", parsed_ssl)
         self.schemas = config.get("schemas", schemas or ["public"])
+        self.tables = config.get("tables")
         self.include_views = config.get("include_views", include_views)
+        self.scope_config = scope_config if isinstance(scope_config, dict) else {}
+        self.last_sync_meta: dict[str, Any] = {
+            "inventory_complete": False,
+            "warnings": [],
+            "errors": [],
+            "next_cursor": None,
+        }
         self.ingestion_service = DocumentIngestionService(session)
+
+    def _resolve_selected_table_filter(self) -> set[str] | None:
+        """
+        Return normalized table selection allowlist, or None if unrestricted.
+        An empty set means explicit empty selection (sync zero tables, fail closed).
+        """
+        raw = None
+        if "selected_assets" in self.scope_config:
+            raw = self.scope_config.get("selected_assets")
+        elif "selected_entities" in self.scope_config:
+            raw = self.scope_config.get("selected_entities")
+        elif isinstance(self.tables, list) and len(self.tables) > 0:
+            raw = self.tables
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            items = [x.strip() for x in raw.split(",") if x.strip()]
+        elif isinstance(raw, (list, tuple, set)):
+            items = [str(x).strip() for x in raw if str(x).strip()]
+        else:
+            return set()
+        if "*" in items:
+            return None
+        return set(items)
+
+    def _is_table_selected(
+        self,
+        schema: str,
+        table_name: str,
+        selected: set[str] | None,
+        matched_out: set[str] | None = None,
+    ) -> bool:
+        if selected is None:
+            return True
+        if not selected:
+            return False
+        candidates = {
+            table_name,
+            f"{schema}.{table_name}",
+            f"postgres://{self.database}/{schema}/{table_name}",
+            f"postgresql://{self.host}:{self.port}/{self.database}/{schema}/{table_name}",
+        }
+        candidates_lower = {c.lower() for c in candidates}
+        matched = False
+        for sel in selected:
+            s = sel.strip().rstrip("/")
+            if s.lower() in candidates_lower:
+                matched = True
+                if matched_out is not None:
+                    matched_out.add(s.lower())
+        return matched
+
+    def _resolve_selected_columns(self, schema: str, table_name: str, available_columns: list[str]) -> list[str]:
+        """
+        Enforce column-level allowlist from scope_config.selected_columns.
+        Always returns an explicit ordered column list (never SELECT *).
+        """
+        raw = self.scope_config.get("selected_columns")
+        if raw is None:
+            return list(available_columns)
+        allowed: list[str] | None = None
+        if isinstance(raw, dict):
+            table_keys = [
+                f"{schema}.{table_name}",
+                f"postgres://{self.database}/{schema}/{table_name}",
+                table_name,
+            ]
+            for tk in table_keys:
+                if tk in raw:
+                    val = raw[tk]
+                    allowed = [str(c).strip() for c in val] if isinstance(val, (list, tuple, set)) else []
+                    break
+            if allowed is None:
+                return list(available_columns)
+        elif isinstance(raw, (list, tuple, set)):
+            qualified_prefix = f"{schema}.{table_name}."
+            matched_specific = [
+                str(c).strip()[len(qualified_prefix):]
+                for c in raw
+                if str(c).strip().lower().startswith(qualified_prefix.lower())
+            ]
+            if matched_specific:
+                allowed = matched_specific
+            else:
+                allowed = [str(c).strip() for c in raw if str(c).strip() and "." not in str(c).strip()]
+        else:
+            return []
+        if "*" in allowed:
+            return list(available_columns)
+        allowed_lower = {a.lower() for a in allowed}
+        return [col for col in available_columns if col.lower() in allowed_lower]
 
     @property
     def source_family(self) -> SourceFamily:
@@ -114,48 +250,89 @@ class PostgresConnector(BaseConnector):
 
     @property
     def capabilities(self) -> dict[str, Any]:
+        # NLC-06: Truthful capability declaration matching actual full-snapshot execution.
         return {
-            "supports_incremental": True,
+            "supports_incremental": False,
             "supports_cdc": False,
             "supports_schema_discovery": True,
             "supports_granular_selection": True,
             "supports_snapshots": True,
-            "pagination_type": "cursor",
+            "pagination_type": "none",
             "native_identifier_field": "primary_key",
         }
 
-    async def _get_connection(self, timeout: float = 8.0) -> asyncpg.Connection:
-        """Establishes connection to PostgreSQL with Docker-host port fallback."""
-        ssl_val = None if self.ssl_mode in ("disable", "prefer") else self.ssl_mode
-        candidates = [(self.host, self.port)]
-        if self.host in ("localhost", "127.0.0.1") and self.port == 5433:
-            candidates.append(("postgres", 5432))
-        elif self.host == "postgres" and self.port == 5432:
-            candidates.append(("localhost", 5433))
+    @staticmethod
+    def _resolve_ssl_param(ssl_mode: str | None) -> str | bool:
+        """
+        NLC-09: Require TLS by default across ALL PostgreSQL paths (sync, test, discovery).
+        Explicit 'disable' is rejected unless CONNECTOR_ALLOW_PLAINTEXT_DB=true is set,
+        and maps to ssl=False (never ssl=None, which permits PGSSLMODE/prefer fallback).
+        """
+        from app.core.config import settings
+        from app.core.outbound_security import OutboundNetworkError
 
-        last_err = None
-        for h, p in candidates:
-            try:
-                conn = await asyncpg.connect(
-                    host=h,
-                    port=p,
-                    database=self.database,
-                    user=self.username,
-                    password=self.password,
-                    ssl=ssl_val,
-                    timeout=timeout,
+        mode = (ssl_mode or "require").strip().lower()
+        if mode in ("", "prefer", "require"):
+            return "require"
+        if mode in ("verify-ca", "verify-full"):
+            return mode
+        if mode == "disable":
+            if not bool(getattr(settings, "connector_allow_plaintext_db", False)):
+                raise OutboundNetworkError(
+                    "Plaintext PostgreSQL connections (ssl_mode=disable) are disabled by security policy."
                 )
-                self.host = h
-                self.port = p
-                return conn
-            except Exception as e:
-                last_err = e
-        if last_err:
-            raise last_err
-        raise RuntimeError("No valid PostgreSQL connection candidates available.")
+            logger.warning("Audited plaintext PostgreSQL override enabled (ssl_mode=disable).")
+            return False
+        raise OutboundNetworkError(f"Unsupported PostgreSQL ssl_mode '{mode}'.")
+
+    @staticmethod
+    async def _open_validated_connection(
+        *,
+        host: str,
+        port: int,
+        database: str,
+        username: str,
+        password: str,
+        ssl_mode: str = "require",
+        timeout: float = 8.0,
+    ) -> asyncpg.Connection:
+        """
+        Single shared validated PostgreSQL dial path used by test_connection, sync,
+        discover_schemas, and discover_tables: resolves DNS once, pins the TCP dial
+        to the validated IP literal, preserves TLS SNI/hostname, and enforces TLS.
+        """
+        from app.core.outbound_security import resolve_and_pin_db_target
+
+        clean_host, pinned_ip, valid_port = resolve_and_pin_db_target(str(host), int(port))
+        ssl_val = PostgresConnector._resolve_ssl_param(ssl_mode)
+        pinned_loop = _PinnedLoopProxy(asyncio.get_running_loop(), clean_host, pinned_ip)
+        return await asyncpg.connect(
+            host=pinned_ip,
+            port=valid_port,
+            database=database,
+            user=username,
+            password=password,
+            ssl=ssl_val,
+            timeout=timeout,
+            loop=pinned_loop,
+        )
+
+    async def _get_connection(self, timeout: float = 8.0) -> asyncpg.Connection:
+        """Shared validated PostgreSQL dial path for instance operations."""
+        return await self._open_validated_connection(
+            host=str(self.host),
+            port=int(self.port),
+            database=self.database,
+            username=self.username,
+            password=self.password,
+            ssl_mode=self.ssl_mode,
+            timeout=timeout,
+        )
 
     async def test_connection(self) -> dict[str, Any]:
         """Verify connectivity, credentials, and schema access against live PostgreSQL cluster."""
+        from app.core.outbound_security import OutboundNetworkError
+
         try:
             conn = await self._get_connection(timeout=8.0)
             try:
@@ -176,6 +353,18 @@ class PostgresConnector(BaseConnector):
                 }
             finally:
                 await conn.close()
+        except OutboundNetworkError as e:
+            return {
+                "success": False,
+                "status": "blocked",
+                "message": f"PostgreSQL connection blocked by outbound security policy: {str(e)}",
+                "details": {
+                    "host": self.host,
+                    "port": self.port,
+                    "database": self.database,
+                    "error_code": "outbound_policy_blocked",
+                },
+            }
         except Exception as e:
             return {
                 "success": False,
@@ -203,17 +392,16 @@ class PostgresConnector(BaseConnector):
         database: str = "postgres",
         username: str = "postgres",
         password: str = "",
-        ssl_mode: str = "prefer",
+        ssl_mode: str = "require",
     ) -> list[str]:
-        """Discovers non-system schemas in PostgreSQL database."""
-        ssl_val = None if ssl_mode in ("disable", "prefer") else ssl_mode
-        conn = await asyncpg.connect(
+        """Discovers non-system schemas in PostgreSQL database using the shared TLS-enforced pinned dial."""
+        conn = await PostgresConnector._open_validated_connection(
             host=host,
             port=port,
             database=database,
-            user=username,
+            username=username,
             password=password,
-            ssl=ssl_val,
+            ssl_mode=ssl_mode,
             timeout=8.0,
         )
         try:
@@ -232,17 +420,16 @@ class PostgresConnector(BaseConnector):
         username: str = "postgres",
         password: str = "",
         schema: str = "public",
-        ssl_mode: str = "prefer",
+        ssl_mode: str = "require",
     ) -> list[dict[str, str]]:
-        """Discovers tables and views in target schema."""
-        ssl_val = None if ssl_mode in ("disable", "prefer") else ssl_mode
-        conn = await asyncpg.connect(
+        """Discovers tables and views in target schema using the shared TLS-enforced pinned dial."""
+        conn = await PostgresConnector._open_validated_connection(
             host=host,
             port=port,
             database=database,
-            user=username,
+            username=username,
             password=password,
-            ssl=ssl_val,
+            ssl_mode=ssl_mode,
             timeout=8.0,
         )
         try:
@@ -260,8 +447,23 @@ class PostgresConnector(BaseConnector):
             await conn.close()
 
     async def _sync_live_postgres(self) -> list[tuple[Document, DocumentVersion]]:
+        selected_tables = self._resolve_selected_table_filter()
+        # NLC-05: Explicit empty allowlist MUST NOT claim complete authoritative inventory!
+        if selected_tables is not None and len(selected_tables) == 0:
+            self.last_sync_meta = {
+                "inventory_complete": False,
+                "warnings": ["Explicit empty table selection; refusing authoritative reconciliation."],
+                "errors": [],
+                "next_cursor": None,
+            }
+            return []
+
         conn = await self._get_connection(timeout=15.0)
         synced = []
+        warnings: list[str] = []
+        errors: list[str] = []
+        matched_selections: set[str] = set()
+        visible_tables_count = 0
         try:
             for schema in self.schemas:
                 table_types = "('BASE TABLE', 'VIEW')" if self.include_views else "('BASE TABLE')"
@@ -274,10 +476,15 @@ class PostgresConnector(BaseConnector):
                     """,
                     schema,
                 )
+                visible_tables_count += len(tables_rows)
 
                 for t_row in tables_rows:
                     t_name = t_row["table_name"]
                     t_type = t_row["table_type"]
+
+                    # NLC-04 / LC-15: Enforce table allowlist BEFORE reading columns or rows!
+                    if not self._is_table_selected(schema, t_name, selected_tables, matched_out=matched_selections):
+                        continue
 
                     cols_rows = await conn.fetch(
                         """
@@ -289,6 +496,11 @@ class PostgresConnector(BaseConnector):
                         schema,
                         t_name,
                     )
+
+                    available_col_names = [str(c["column_name"]) for c in cols_rows]
+                    allowed_col_names = self._resolve_selected_columns(schema, t_name, available_col_names)
+                    allowed_col_set = {c.lower() for c in allowed_col_names}
+                    scoped_cols_rows = [c for c in cols_rows if str(c["column_name"]).lower() in allowed_col_set]
 
                     constraints_rows = await conn.fetch(
                         """
@@ -302,9 +514,12 @@ class PostgresConnector(BaseConnector):
                         schema,
                         t_name,
                     )
+                    scoped_constraints_rows = [
+                        c for c in constraints_rows if str(c.get("column_name") or "").lower() in allowed_col_set
+                    ]
 
-                    # 1. Ingest table contract / schema
-                    content = self._format_table_markdown(schema, t_name, t_type, cols_rows, constraints_rows)
+                    # 1. Ingest table contract / schema (ONLY scoped columns!)
+                    content = self._format_table_markdown(schema, t_name, t_type, scoped_cols_rows, scoped_constraints_rows)
                     doc_in = DocumentCreate(
                         organization_id=self.organization_id,
                         source_id=self.source_id,
@@ -319,23 +534,26 @@ class PostgresConnector(BaseConnector):
                             "schema": schema,
                             "table": t_name,
                             "table_type": t_type,
-                            "columns_count": len(cols_rows),
+                            "columns_count": len(scoped_cols_rows),
                             "owner_id": str(self.owner_id) if self.owner_id else None,
                         },
                     )
                     doc, ver, _, is_changed = await self.ingestion_service.ingest_document_with_dedup(doc_in)
                     synced.append((doc, ver))
 
-                    # 2. Ingest sample records for Stored Documents visibility (read-only query: up to 2 representative rows)
-                    # Sanitize schema and table identifiers to prevent injection
+                    # 2. Ingest sample records with EXPLICIT column projection (NEVER SELECT *!)
+                    if not allowed_col_names:
+                        continue
                     clean_s = schema.replace('"', '').replace("'", "")
                     clean_t = t_name.replace('"', '').replace("'", "")
+                    quoted_cols = ", ".join('"' + c.replace('"', '') + '"' for c in allowed_col_names)
                     try:
-                        record_rows = await conn.fetch(f'SELECT * FROM "{clean_s}"."{clean_t}" LIMIT 2;')
+                        record_rows = await conn.fetch(f'SELECT {quoted_cols} FROM "{clean_s}"."{clean_t}" LIMIT 2;')
                         for r_idx, r_val in enumerate(record_rows):
-                            row_dict = dict(r_val)
-                            # Find primary key or stable identifier
-                            pk_col = next((c.get("column_name") for c in constraints_rows if c.get("constraint_type") == "PRIMARY KEY"), None)
+                            row_dict = {
+                                k: v for k, v in dict(r_val).items() if str(k).lower() in allowed_col_set
+                            }
+                            pk_col = next((c.get("column_name") for c in scoped_constraints_rows if c.get("constraint_type") == "PRIMARY KEY"), None)
                             row_pk = str(row_dict.get(pk_col)) if pk_col and pk_col in row_dict else str(r_idx + 1)
 
                             row_lines = [
@@ -366,9 +584,29 @@ class PostgresConnector(BaseConnector):
                             )
                             r_doc, r_ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(rec_in)
                             synced.append((r_doc, r_ver))
-                    except Exception:
-                        # If table query restricted or empty, proceed with schema document
-                        pass
+                    except Exception as row_err:
+                        warnings.append(f"Row sample skipped for {clean_s}.{clean_t} ({type(row_err).__name__}).")
+            # NLC-05: Any requested selected table missing from visible inventory marks run partial!
+            if selected_tables is not None:
+                unmatched = sorted(
+                    s for s in selected_tables if s.strip().rstrip("/").lower() not in matched_selections
+                )
+                if unmatched:
+                    warnings.append(
+                        f"{len(unmatched)} selected table(s) were not visible in configured schemas; refusing authoritative deletion."
+                    )
+            # NLC-07: An unrestricted empty visible inventory cannot distinguish empty schema from revoked permissions.
+            elif visible_tables_count == 0:
+                warnings.append(
+                    "No visible tables found in configured schemas; refusing authoritative reconciliation because an empty inventory cannot be distinguished from revoked permissions."
+                )
+
+            self.last_sync_meta = {
+                "inventory_complete": len(warnings) == 0 and len(errors) == 0,
+                "warnings": warnings,
+                "errors": errors,
+                "next_cursor": None,
+            }
         finally:
             await conn.close()
         return synced
@@ -377,16 +615,7 @@ class PostgresConnector(BaseConnector):
         """Discovers relational tables and schemas as hierarchical DiscoveredAssets."""
         assets: list[DiscoveredAsset] = []
         try:
-            ssl_val = None if self.ssl_mode in ("disable", "prefer") else self.ssl_mode
-            conn = await asyncpg.connect(
-                host=self.host,
-                port=self.port,
-                database=self.database,
-                user=self.username,
-                password=self.password,
-                ssl=ssl_val,
-                timeout=8.0,
-            )
+            conn = await self._get_connection(timeout=8.0)
             try:
                 for schema in self.schemas:
                     tables = await conn.fetch(
@@ -430,17 +659,12 @@ class PostgresConnector(BaseConnector):
     ) -> list[RawSourceAsset]:
         """Fetches native schema dictionaries and structured table records."""
         native_assets: list[RawSourceAsset] = []
+        selected_tables = (
+            set(selected_asset_ids) if (selected_asset_ids is not None and "*" not in selected_asset_ids)
+            else (None if (selected_asset_ids is not None and "*" in selected_asset_ids) else self._resolve_selected_table_filter())
+        )
         try:
-            ssl_val = None if self.ssl_mode in ("disable", "prefer") else self.ssl_mode
-            conn = await asyncpg.connect(
-                host=self.host,
-                port=self.port,
-                database=self.database,
-                user=self.username,
-                password=self.password,
-                ssl=ssl_val,
-                timeout=8.0,
-            )
+            conn = await self._get_connection(timeout=8.0)
             try:
                 for schema in self.schemas:
                     tables = await conn.fetch(
@@ -455,23 +679,8 @@ class PostgresConnector(BaseConnector):
                     for t in tables:
                         tname = t["table_name"]
                         asset_id = f"postgres://{self.database}/{schema}/{tname}"
-                        if selected_asset_ids and "*" not in selected_asset_ids:
-                            matched = False
-                            for sel in selected_asset_ids:
-                                sel_clean = (sel or "").strip().rstrip("/")
-                                if not sel_clean:
-                                    continue
-                                if (
-                                    sel_clean == asset_id
-                                    or sel_clean == tname
-                                    or sel_clean == f"{schema}.{tname}"
-                                    or sel_clean.endswith(f"/{schema}/{tname}")
-                                    or sel_clean.endswith(f"/{tname}")
-                                ):
-                                    matched = True
-                                    break
-                            if not matched:
-                                continue
+                        if not self._is_table_selected(schema, tname, selected_tables):
+                            continue
 
                         cols = await conn.fetch(
                             """
@@ -483,7 +692,10 @@ class PostgresConnector(BaseConnector):
                             schema,
                             tname,
                         )
-                        columns_data = [dict(c) for c in cols]
+                        available_col_names = [str(c["column_name"]) for c in cols]
+                        allowed_col_names = self._resolve_selected_columns(schema, tname, available_col_names)
+                        allowed_col_set = {c.lower() for c in allowed_col_names}
+                        columns_data = [dict(c) for c in cols if str(c["column_name"]).lower() in allowed_col_set]
 
                         # 1. Schema metadata asset
                         native_assets.append(
@@ -507,9 +719,14 @@ class PostgresConnector(BaseConnector):
                             )
                         )
 
-                        # 2. Sample records asset
+                        # 2. Sample records asset (explicit column projection; NEVER SELECT *)
+                        if not allowed_col_names:
+                            continue
+                        clean_s = schema.replace('"', '').replace("'", "")
+                        clean_t = tname.replace('"', '').replace("'", "")
+                        quoted_cols = ", ".join('"' + c.replace('"', '') + '"' for c in allowed_col_names)
                         try:
-                            rows = await conn.fetch(f'SELECT * FROM "{schema}"."{tname}" LIMIT 20;')
+                            rows = await conn.fetch(f'SELECT {quoted_cols} FROM "{clean_s}"."{clean_t}" LIMIT 20;')
                             if rows:
                                 native_assets.append(
                                     RawSourceAsset(
@@ -517,7 +734,10 @@ class PostgresConnector(BaseConnector):
                                         source_family=SourceFamily.STRUCTURED,
                                         native_format="sql_rows",
                                         source_version="1",
-                                        raw_payload=[dict(r) for r in rows],
+                                        raw_payload=[
+                                            {k: v for k, v in dict(r).items() if str(k).lower() in allowed_col_set}
+                                            for r in rows
+                                        ],
                                         locator_metadata={
                                             "database": self.database,
                                             "schema": schema,

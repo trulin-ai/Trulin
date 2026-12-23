@@ -10,7 +10,19 @@ logger = logging.getLogger(__name__)
 
 from sqlalchemy import select
 from app.api.resource_access import workspace_access, workspace_sources
-from app.core.encryption import EncryptionService
+from app.core.encryption import (
+    CredentialDecryptionError,
+    EncryptionService,
+    MASKED_SECRET_VALUE,
+    is_masked_secret,
+)
+from app.core.outbound_security import (
+    OutboundNetworkError,
+    credential_bindings_match,
+    derive_credential_binding,
+    validate_db_target,
+    validate_outbound_url,
+)
 from app.core.permissions import Permission
 from app.api.resource_access import active_member, folder_scope, require_isolated_document, workspace_claim_ids
 from app.core.permissions import normalize_role_str
@@ -18,6 +30,7 @@ from app.services.folder_service import FolderService
 from app.db.repositories.claim_repository import conflict_scope
 from app.db.database import get_db
 from app.db.enums import SourceFamily, SourceIntent
+from app.db.models.connector_sync_run import ConnectorAsset, ConnectorSyncEvent, ConnectorSyncRun
 from app.db.models.data_source import DataSource
 from app.db.models.user import User
 from app.db.repositories.data_source_repository import DataSourceRepository
@@ -37,7 +50,8 @@ from app.ingestion.connectors.postgres_connector import PostgresConnector
 from app.ingestion.connectors.salesforce_connector import SalesforceConnector
 from app.ingestion.connectors.slack_connector import SlackConnector
 from app.ingestion.connectors.universal_driver import UniversalConnectorDriver
-from app.ingestion.sync_engine import SyncEngine, SyncResult
+from app.ingestion.scheduler import job_queue
+from app.ingestion.sync_engine import SyncEngine, SyncResult, resolve_connector_llm_policy
 from app.schemas.data_source import (
     ConnectionTestRequest,
     ConnectionTestResult,
@@ -68,19 +82,57 @@ LIVE_SUPPORTED_PROVIDERS = {
 
 def _mask_source_response(source: DataSource) -> DataSourceResponse:
     """Creates a safe DataSourceResponse with all credentials and secrets redacted."""
-    safe_config = EncryptionService.redact_credentials(source.connection_config)
+    cfg = source.connection_config or {}
+    safe_config = EncryptionService.redact_credentials(cfg)
+    enc = cfg.get("_encrypted_credentials")
+    if enc:
+        safe_config["credentials_configured"] = True
+        safe_config["credential_key_id"] = EncryptionService.extract_key_id(enc)
+    else:
+        safe_config["credentials_configured"] = False
     res = DataSourceResponse.model_validate(source)
     res.connection_config = safe_config
     return res
 
 
-def _secure_and_validate_config(source_type: str, raw_config: dict[str, Any], test_passed: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+def _clean_secret(value: Any) -> str:
+    """Return stripped non-masked secret string, or empty string if absent/redacted placeholder."""
+    if not isinstance(value, str):
+        return ""
+    stripped = value.strip()
+    if not stripped or is_masked_secret(stripped):
+        return ""
+    return stripped
+
+
+def _secure_and_validate_config(
+    source_type: str,
+    raw_config: dict[str, Any],
+    test_passed: bool,
+    *,
+    existing_encrypted: str | None = None,
+    credential_action: str = "preserve",
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """
-    Validates connector configuration, extracts credentials into encrypted payload,
-    and returns (persisted_config, redacted_safe_config).
+    Validate connector configuration and safely handle credentials:
+    - preserve: keep existing encrypted credentials unless new non-masked values are supplied.
+    - replace: require/store new non-masked credentials under the active key.
+    - clear: remove stored encrypted credentials and mark disconnected.
+    Never encrypts masked placeholders ('••••••••').
     """
     stype = (source_type or "").lower().strip()
+    action = (credential_action or "preserve").lower().strip()
+    if action not in ("preserve", "replace", "clear"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid credential_action. Must be 'preserve', 'replace', or 'clear'.",
+        )
+
     clean_cfg = dict(raw_config or {})
+    clean_cfg.pop("_encrypted_credentials", None)
+    clean_cfg.pop("credentials_configured", None)
+    clean_cfg.pop("credential_key_id", None)
+
     schedule_val = str(clean_cfg.get("schedule", "off")).lower().strip()
     if schedule_val not in ("off", "1m", "10m"):
         raise HTTPException(
@@ -88,84 +140,126 @@ def _secure_and_validate_config(source_type: str, raw_config: dict[str, Any], te
             detail=f"Invalid synchronization schedule '{schedule_val}'. Must be 'off', '1m', or '10m'."
         )
 
+    # Start from existing secrets only when preserving and caller did not clear them.
+    existing_secrets: dict[str, Any] = {}
+    if existing_encrypted and action == "preserve":
+        try:
+            existing_secrets = EncryptionService.decrypt_payload(existing_encrypted)
+        except CredentialDecryptionError:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Stored credentials could not be decrypted; use credential_action='replace' to re-enter them.",
+            )
+
     # Provider specific validations & secret extractions
-    secret_payload: dict[str, Any] = {}
+    secret_payload: dict[str, Any] = {} if action == "clear" else dict(existing_secrets)
 
     if stype in ("github", "repo", "git"):
         repo = clean_cfg.get("repo") or clean_cfg.get("repository") or ""
         if not repo.strip():
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="GitHub repository name is required.")
-        token = clean_cfg.get("token") or clean_cfg.get("access_token") or ""
-        if token:
+        token = _clean_secret(clean_cfg.get("token")) or _clean_secret(clean_cfg.get("access_token"))
+        if action == "replace" and not token:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="A non-masked GitHub token is required when replacing credentials.")
+        if token and action != "clear":
             secret_payload["token"] = token
             secret_payload["access_token"] = token
 
     elif stype in ("mongodb", "mongodb_atlas", "mongo"):
-        uri = clean_cfg.get("connection_string") or clean_cfg.get("uri") or ""
+        # Canonicalize & encrypt ALL URI aliases; never leave plaintext URI alias in persisted JSON.
+        raw_uri = str(
+            clean_cfg.get("connection_string")
+            or clean_cfg.get("uri")
+            or clean_cfg.get("mongo_uri")
+            or clean_cfg.get("mongoUri")
+            or ""
+        ).strip()
+        for alias in ("uri", "mongo_uri", "mongoUri"):
+            clean_cfg.pop(alias, None)
         database = clean_cfg.get("database") or ""
-        if not uri.strip() or not database.strip():
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="MongoDB connection string and database name are required.")
-        clean_uri = MongoDbConnector._sanitize_uri(uri.strip())
-        clean_cfg["connection_string"] = clean_uri
-        secret_payload["connection_string"] = clean_uri
-        if clean_cfg.get("password"):
-            secret_payload["password"] = clean_cfg["password"]
+        if not database.strip():
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="MongoDB database name is required.")
+        if action == "clear":
+            clean_cfg["connection_string"] = ""
+        elif raw_uri and MASKED_SECRET_VALUE not in raw_uri:
+            clean_uri = MongoDbConnector._sanitize_uri(raw_uri)
+            clean_cfg["connection_string"] = clean_uri
+            secret_payload["connection_string"] = clean_uri
+        elif existing_secrets.get("connection_string"):
+            clean_cfg["connection_string"] = existing_secrets["connection_string"]
+        else:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="MongoDB connection string is required.")
+        pwd = _clean_secret(clean_cfg.get("password"))
+        if pwd and action != "clear":
+            secret_payload["password"] = pwd
 
     elif stype in ("jira", "jira_issues"):
         base_url = clean_cfg.get("base_url") or clean_cfg.get("url") or ""
         email = clean_cfg.get("user_email") or clean_cfg.get("email") or ""
-        token = clean_cfg.get("api_token") or clean_cfg.get("token") or ""
+        token = _clean_secret(clean_cfg.get("api_token")) or _clean_secret(clean_cfg.get("token"))
         project = clean_cfg.get("project_key") or ""
-        if not base_url.strip() or not email.strip() or not token.strip() or not project.strip():
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Jira requires base URL, user email, API token, and project key.")
+        if not base_url.strip() or not email.strip() or not project.strip():
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Jira requires base URL, user email, and project key.")
+        if action != "clear" and not (token or secret_payload.get("api_token")):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Jira requires a valid API token.")
         try:
-            clean_cfg["base_url"] = EncryptionService.validate_external_url(base_url)
+            clean_cfg["base_url"] = validate_outbound_url(base_url, resolve_dns=False)
         except ValueError as err:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err))
-        secret_payload["api_token"] = token
-        secret_payload["token"] = token
+        if token and action != "clear":
+            secret_payload["api_token"] = token
+            secret_payload["token"] = token
 
     elif stype in ("confluence", "wiki"):
         base_url = clean_cfg.get("base_url") or clean_cfg.get("url") or ""
         email = clean_cfg.get("user_email") or clean_cfg.get("email") or ""
-        token = clean_cfg.get("api_token") or clean_cfg.get("token") or ""
+        token = _clean_secret(clean_cfg.get("api_token")) or _clean_secret(clean_cfg.get("token"))
         raw_space = clean_cfg.get("space_key") or clean_cfg.get("space_keys") or clean_cfg.get("spaces") or ""
         parsed_spaces = ConfluenceConnector._parse_space_keys(raw_space)
-        if not base_url.strip() or not email.strip() or not token.strip() or not parsed_spaces:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Confluence requires base URL, user email, API token, and at least one target space key.")
+        if not base_url.strip() or not email.strip() or not parsed_spaces:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Confluence requires base URL, user email, and at least one target space key.")
+        if action != "clear" and not (token or secret_payload.get("api_token")):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Confluence requires a valid API token.")
         clean_cfg["space_key"] = ",".join(parsed_spaces)
         clean_cfg["space_keys"] = parsed_spaces
         try:
-            clean_cfg["base_url"] = ConfluenceConnector._normalize_base_url(EncryptionService.validate_external_url(base_url))
+            clean_cfg["base_url"] = ConfluenceConnector._normalize_base_url(validate_outbound_url(base_url, resolve_dns=False))
         except ValueError as err:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err))
-        secret_payload["api_token"] = token
-        secret_payload["token"] = token
+        if token and action != "clear":
+            secret_payload["api_token"] = token
+            secret_payload["token"] = token
 
     elif stype in ("postgresql", "postgres"):
         host = clean_cfg.get("host") or ""
         port = int(clean_cfg.get("port") or 5432)
         database = clean_cfg.get("database") or ""
         username = clean_cfg.get("username") or ""
-        password = clean_cfg.get("password") or ""
+        password = _clean_secret(clean_cfg.get("password"))
         if not host.strip() or not database.strip() or not username.strip():
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="PostgreSQL requires host, database, and username.")
-        if port < 1 or port > 65535:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Port must be between 1 and 65535.")
-        if password:
+        try:
+            validate_db_target(host.strip(), port, resolve_dns=False)
+        except OutboundNetworkError as err:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err))
+        if action == "replace" and not password:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="A non-masked password is required when replacing PostgreSQL credentials.")
+        if password and action != "clear":
             secret_payload["password"] = password
 
     elif stype in ("slack", "slack_channel", "slack_workspace"):
-        token = clean_cfg.get("bot_token") or clean_cfg.get("token") or clean_cfg.get("access_token") or ""
-        if not token or not token.startswith("xoxb-"):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Slack Bot User OAuth Token is required and must start with 'xoxb-'."
-            )
-        secret_payload["bot_token"] = token
-        secret_payload["token"] = token
+        token = _clean_secret(clean_cfg.get("bot_token")) or _clean_secret(clean_cfg.get("token")) or _clean_secret(clean_cfg.get("access_token"))
+        if action != "clear":
+            effective_token = token or str(secret_payload.get("bot_token") or "")
+            if not effective_token or not effective_token.startswith("xoxb-"):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Slack Bot User OAuth Token is required and must start with 'xoxb-'."
+                )
+            if token:
+                secret_payload["bot_token"] = token
+                secret_payload["token"] = token
 
-        # Normalize channels
         raw_ch = clean_cfg.get("channels", [])
         if isinstance(raw_ch, str):
             clean_cfg["channels"] = [c.strip().lstrip("#") for c in raw_ch.split(",") if c.strip()]
@@ -173,25 +267,33 @@ def _secure_and_validate_config(source_type: str, raw_config: dict[str, Any], te
             clean_cfg["channels"] = [str(c).strip().lstrip("#") for c in raw_ch if str(c).strip()]
         clean_cfg["lookback_days"] = max(1, min(365, int(clean_cfg.get("lookback_days", 30))))
 
-    # State transition rule: Connected ONLY after successful test
-    connection_status = "connected" if test_passed else "disconnected"
+    # Also encrypt generic/specialized secrets (universal API keys, Kafka SASL, Salesforce tokens).
+    if action != "clear":
+        for sec_field in ("api_key", "token", "access_token", "api_token", "bot_token", "password", "secret", "client_secret", "security_token", "sasl_password", "private_key"):
+            val = _clean_secret(clean_cfg.get(sec_field))
+            if val and sec_field not in secret_payload:
+                secret_payload[sec_field] = val
 
-    # Encrypt secrets into envelope token
+    # State transition rule: Connected ONLY after server-side verified test and never when cleared
+    connection_status = "disconnected" if action == "clear" else ("connected" if test_passed else "disconnected")
+
     persisted_config = dict(clean_cfg)
-    if secret_payload:
+    if action != "clear" and secret_payload:
         persisted_config["_encrypted_credentials"] = EncryptionService.encrypt_payload(secret_payload)
+    elif action == "clear":
+        persisted_config.pop("_encrypted_credentials", None)
 
-    # Redact raw secrets before storing or exposing
-    for k in ("password", "token", "access_token", "api_token", "bot_token", "api_key", "secret", "client_secret"):
+    for k in ("password", "token", "access_token", "api_token", "bot_token", "api_key", "secret", "client_secret", "security_token", "sasl_password", "private_key"):
         if k in persisted_config and persisted_config[k]:
-            persisted_config[k] = "••••••••"
-    if "connection_string" in persisted_config and persisted_config["connection_string"]:
-        persisted_config["connection_string"] = EncryptionService.mask_uri(persisted_config["connection_string"])
+            persisted_config[k] = MASKED_SECRET_VALUE
+    for uri_k in ("connection_string", "uri", "mongo_uri", "mongoUri"):
+        if uri_k in persisted_config and persisted_config[uri_k]:
+            persisted_config[uri_k] = EncryptionService.mask_uri(str(persisted_config[uri_k]))
 
     persisted_config["connection_status"] = connection_status
-    persisted_config["schedule"] = schedule_val
-    if schedule_val in ("1m", "10m"):
-        interval_secs = 60 if schedule_val == "1m" else 600
+    persisted_config["schedule"] = "off" if action == "clear" else schedule_val
+    if persisted_config["schedule"] in ("1m", "10m"):
+        interval_secs = 60 if persisted_config["schedule"] == "1m" else 600
         persisted_config["next_sync_at"] = (datetime.now(timezone.utc) + timedelta(seconds=interval_secs)).isoformat()
     else:
         persisted_config["next_sync_at"] = None
@@ -240,7 +342,16 @@ async def get_connector_catalog(
     connector_dicts = []
     for c in filtered:
         c_dict = c.model_dump()
-        c_dict["live_supported"] = c.id in LIVE_SUPPORTED_PROVIDERS
+        is_live = c.id in LIVE_SUPPORTED_PROVIDERS
+        c_dict["live_supported"] = is_live
+        c_dict["capability_manifest"] = {
+            "live_supported": is_live,
+            "supports_inventory": c.id in {"github", "postgresql", "postgres", "mongodb", "mongodb_atlas", "jira", "confluence", "slack"},
+            "supports_delta_sync": is_live,
+            "supports_deletion_reconciliation": is_live,
+            "supports_webhooks": False,
+            "credential_rotation": is_live,
+        }
         connector_dicts.append(c_dict)
 
     return {
@@ -370,12 +481,12 @@ async def test_source_connection(
         )
 
     except Exception as e:
-        logger.error("Connection test encountered unexpected exception for '%s': %s", stype, str(e), exc_info=True)
+        logger.error("Connection test encountered unexpected exception for '%s': %s", stype, type(e).__name__)
         return ConnectionTestResult(
             success=False,
             status="error",
-            message=f"Connection diagnostic check failed: {str(e)}",
-            details={"source_type": data.source_type},
+            message="Connection diagnostic check failed.",
+            details={"source_type": data.source_type, "error_type": type(e).__name__},
             tested_at=datetime.now(timezone.utc),
         )
 
@@ -450,8 +561,29 @@ async def discover_source_resources(
 
         return ResourceDiscoveryResponse(source_type=stype, target_resource=data.target_resource, items=[], total_count=0)
 
+    except OutboundNetworkError:
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.warning(
+            "Discovery blocked by outbound security policy (source_type=%s, correlation_id=%s)",
+            stype,
+            correlation_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Discovery blocked by outbound security policy (reference ID: {correlation_id}).",
+        )
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Discovery failed: {str(e)}")
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.warning(
+            "Discovery failed (source_type=%s, correlation_id=%s, error_type=%s)",
+            stype,
+            correlation_id,
+            type(e).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Discovery failed (reference ID: {correlation_id}).",
+        )
 
 
 @router.get("", response_model=list[DataSourceResponse])
@@ -512,9 +644,11 @@ async def create_data_source(
     effective_owner_id = _authorized_user.id
     user_name, user_role = _authorized_user.name, _authorized_user.role.value
 
-    # 1. State transition & credential security
-    test_passed = bool((data.connection_config or {}).get("test_passed", False))
-    persisted_config, _ = _secure_and_validate_config(data.source_type, data.connection_config or {}, test_passed)
+    # Never trust client-attested test_passed on creation; health is verified server-side only.
+    raw_create_cfg = dict(data.connection_config or {})
+    raw_create_cfg.pop("test_passed", None)
+    persisted_config, _ = _secure_and_validate_config(data.source_type, raw_create_cfg, test_passed=False)
+    create_binding = derive_credential_binding(data.source_type, raw_create_cfg) if persisted_config.get("_encrypted_credentials") else None
 
     # 2. Determine external identifier (unique per independent connection)
     ext_id = data.external_id
@@ -553,6 +687,10 @@ async def create_data_source(
         scope_config=scope_cfg,
         capabilities=caps,
     )
+    if create_binding is not None:
+        source.credential_binding = create_binding
+    source.health_status = "unverified"
+    source.health_verified_revision = None
 
     await activity_service.log_activity(
         organization_id=scope[0],
@@ -603,18 +741,83 @@ async def update_data_source(
     if data.authority_level is not None:
         source.authority_level = data.authority_level
 
-    if data.connection_config:
+    cred_action = (data.credential_action or "preserve").lower().strip()
+    if data.connection_config is not None or cred_action in ("clear", "replace"):
         current_cfg = dict(source.connection_config or {})
-        # Check if new test was run
-        test_passed = bool(data.connection_config.get("test_passed", current_cfg.get("connection_status") == "connected"))
-        merged = {**current_cfg, **data.connection_config}
-        persisted_config, _ = _secure_and_validate_config(source.source_type, merged, test_passed)
+        existing_enc = current_cfg.get("_encrypted_credentials")
+        merged = {**current_cfg, **(data.connection_config or {})}
+        new_binding = derive_credential_binding(source.source_type, merged)
+
+        # LC-01: Refuse to silently reuse stored credentials when the destination/origin/account changed!
+        if existing_enc and cred_action == "preserve":
+            prior_binding = source.credential_binding or derive_credential_binding(source.source_type, current_cfg)
+            if not credential_bindings_match(prior_binding, new_binding):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Destination or account changed. Provide fresh credentials with credential_action='replace' or clear existing credentials first.",
+                )
+
+        # Server-side health resets to unverified on destination or credential change.
+        persisted_config, _ = _secure_and_validate_config(
+            source.source_type,
+            merged,
+            test_passed=False if (cred_action in ("clear", "replace") or data.connection_config) else (current_cfg.get("connection_status") == "connected"),
+            existing_encrypted=existing_enc,
+            credential_action=cred_action,
+        )
         source.connection_config = persisted_config
+        source.config_revision = int(getattr(source, "config_revision", 1) or 1) + 1
+        if cred_action == "clear":
+            source.credential_binding = None
+            source.health_status = "unverified"
+            source.health_verified_revision = None
+        elif persisted_config.get("_encrypted_credentials"):
+            source.credential_binding = new_binding
+            source.health_status = "unverified"
+            source.health_verified_revision = None
 
     source.updated_at = datetime.now(timezone.utc)
     await db.flush()
     await db.commit()
     return _mask_source_response(source)
+
+
+@router.post("/{source_id}/rotate-credentials")
+async def rotate_source_credentials(
+    source_id: uuid.UUID,
+    _authorized_user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Re-encrypt stored connector credentials under the current active keyring key without exposing plaintext."""
+    repo = DataSourceRepository(db)
+    source = await repo.get_by_id(source_id)
+    if not source:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Data source {source_id} not found.")
+    cfg = dict(source.connection_config or {})
+    enc = cfg.get("_encrypted_credentials")
+    if not enc:
+        return {
+            "source_id": str(source.id),
+            "rotated": False,
+            "credentials_configured": False,
+            "key_id": EncryptionService.get_active_key_id(),
+        }
+    try:
+        new_token, active_kid, changed = EncryptionService.rotate_payload(enc)
+    except CredentialDecryptionError:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Stored credentials could not be decrypted for rotation.")
+    if changed:
+        cfg["_encrypted_credentials"] = new_token
+        source.connection_config = cfg
+        source.config_revision = int(getattr(source, "config_revision", 1) or 1) + 1
+        source.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+    return {
+        "source_id": str(source.id),
+        "rotated": changed,
+        "credentials_configured": True,
+        "key_id": active_kid,
+    }
 
 
 @router.get("/{source_id}/inventory", response_model=SourceInventoryResponse)
@@ -700,8 +903,31 @@ async def get_source_inventory(
                     "metadata": {},
                 }
             ]
+        elif stype in ("slack", "slack_channel", "slack_workspace"):
+            token = cfg.get("bot_token") or cfg.get("token") or cfg.get("access_token") or ""
+            channels = await SlackConnector.discover_channels(bot_token=token) if token else []
+            items = [
+                {
+                    "id": str(ch.get("id") or ch.get("name")),
+                    "name": f"#{ch.get('name', ch.get('id', 'channel'))}",
+                    "item_type": "channel",
+                    "parent": None,
+                    "is_selectable": True,
+                    "metadata": {
+                        "is_private": bool(ch.get("is_private", False)),
+                        "num_members": ch.get("num_members"),
+                    },
+                }
+                for ch in channels
+            ]
     except Exception as e:
-        logger.warning("Inventory discovery failed for source %s: %s", str(source_id), str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.warning(
+            "Inventory discovery failed for source %s (correlation_id=%s, error_type=%s)",
+            str(source_id),
+            correlation_id,
+            type(e).__name__,
+        )
 
     inventory_items = [
         SourceInventoryItem(
@@ -863,6 +1089,7 @@ async def disconnect_source(
     cfg["next_sync_at"] = None
 
     source.connection_config = cfg
+    source.config_revision = int(getattr(source, "config_revision", 1) or 1) + 1
     source.updated_at = datetime.now(timezone.utc)
     await db.flush()
     await db.commit()
@@ -872,11 +1099,13 @@ async def disconnect_source(
 @router.post("/{source_id}/sync", response_model=SyncResult)
 async def sync_single_source(
     source_id: uuid.UUID,
-    use_mock_llm: bool = Query(True, description="Use fast deterministic rule-based LLM for extraction"),
+    use_mock_llm: Optional[bool] = Query(None, description="Dev/test only; server policy governs production extraction"),
+    async_mode: bool = Query(False, description="When true, enqueue a durable run and return immediately with run_id"),
+    idempotency_key: Optional[str] = Query(None, max_length=128),
     _authorized_user: Optional[User] = Depends(source_access(Permission.SOURCES_SYNC)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Trigger an immediate live sync for a specific connector. Automatically extracts claims and detects conflicts."""
+    """Trigger a durable synchronization run for a specific connector."""
     sync_engine = SyncEngine(db)
     activity_service = ActivityService(db)
     repo = DataSourceRepository(db)
@@ -884,14 +1113,81 @@ async def sync_single_source(
     if not source:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Data source {source_id} not found.")
 
+    try:
+        provider_name, effective_use_mock = resolve_connector_llm_policy(use_mock_llm)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
     user_id = _authorized_user.id
     user_name, user_role = _authorized_user.name, _authorized_user.role.value
     source_org_id = source.organization_id
     source_name = source.name
+    source_type = source.source_type
     source_id_str = str(source.id)
 
     try:
-        result = await sync_engine.sync_data_source(source_id=source_id, use_mock_llm=use_mock_llm, user_id=user_id)
+        from types import SimpleNamespace
+        source_snapshot = SimpleNamespace(
+            id=source.id,
+            organization_id=source.organization_id,
+            workspace_id=source.workspace_id,
+            owner_id=source.owner_id,
+            name=source.name,
+            status=source.status,
+            config_revision=int(getattr(source, "config_revision", 1) or 1),
+            scope_config=dict(source.scope_config or {}),
+            connection_config=dict(source.connection_config or {}),
+        )
+        # Release caller session transaction lock before separate durable-queue session inserts FK row.
+        await db.commit()
+        try:
+            run, created = await job_queue.enqueue_sync_run(
+                source_snapshot,
+                trigger_type="manual",
+                initiated_by_user_id=user_id,
+                idempotency_key=idempotency_key,
+                use_mock_llm=effective_use_mock,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        if not created:
+            return SyncResult(
+                run_id=run.id,
+                source_id=source_id,
+                source_name=source_name,
+                source_type=source_type,
+                documents_synced=run.documents_synced,
+                documents_created=run.documents_created,
+                documents_updated=run.documents_updated,
+                documents_skipped=run.documents_skipped,
+                documents_deleted=run.documents_deleted,
+                claims_extracted=run.claims_extracted,
+                conflicts_detected=run.conflicts_detected,
+                execution_time_ms=run.execution_time_ms,
+                status="running" if run.status in ("QUEUED", "RUNNING") else run.status.lower(),
+                synced_at=run.updated_at or datetime.now(timezone.utc),
+                message=f"Existing durable sync run {run.id} returned (status={run.status}).",
+            )
+        if async_mode:
+            return SyncResult(
+                run_id=run.id,
+                source_id=source.id,
+                source_name=source_name,
+                source_type=source_type,
+                documents_synced=0,
+                claims_extracted=0,
+                conflicts_detected=0,
+                execution_time_ms=0,
+                status="queued",
+                synced_at=datetime.now(timezone.utc),
+                message=f"Durable sync run {run.id} queued (provider={provider_name}).",
+            )
+
+        # LC-12: Route inline sync through the EXACT same claimed, fenced, heartbeated queue execution!
+        raw_res = await job_queue.execute_run(run.id)
+        result = SyncResult.model_validate(raw_res)
         if result.status == "success":
             await activity_service.log_activity(
                 organization_id=source_org_id,
@@ -904,9 +1200,11 @@ async def sync_single_source(
                 target_title=source_name,
                 domain="Engineering & Platform",
                 details={
+                    "run_id": str(run.id),
                     "documents_synced": result.documents_synced,
                     "documents_created": result.documents_created,
                     "documents_skipped": result.documents_skipped,
+                    "documents_deleted": result.documents_deleted,
                     "claims_extracted": result.claims_extracted,
                     "execution_time_ms": result.execution_time_ms,
                 },
@@ -915,18 +1213,23 @@ async def sync_single_source(
         return result
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Sync failed: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Connector sync failed.")
 
 
 @router.post("/sync-all", response_model=list[SyncResult])
 async def sync_all_sources(
-    use_mock_llm: bool = Query(True, description="Use fast deterministic rule-based LLM for extraction"),
+    use_mock_llm: Optional[bool] = Query(None, description="Dev/test only; server policy governs production extraction"),
+    actor: User = Depends(active_member),
     scope=Depends(workspace_access(Permission.SOURCES_SYNC)),
     db: AsyncSession = Depends(get_db),
 ):
     """Trigger synchronization across all registered connectors for an organization."""
     organization_id = scope[0]
+    try:
+        _, effective_use_mock = resolve_connector_llm_policy(use_mock_llm)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     if await db.scalar(select(DataSource.id).where(
         DataSource.organization_id == organization_id,
         ~DataSource.id.in_(workspace_sources(db, scope)),
@@ -936,11 +1239,196 @@ async def sync_all_sources(
     try:
         results = await sync_engine.sync_all_organization_sources(
             organization_id=organization_id,
-            use_mock_llm=use_mock_llm,
+            use_mock_llm=effective_use_mock,
+            user_id=actor.id,
         )
         return results
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Bulk sync failed: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Bulk sync failed.")
+
+
+def _serialize_run(run: ConnectorSyncRun) -> dict[str, Any]:
+    return {
+        "id": str(run.id),
+        "source_id": str(run.source_id),
+        "organization_id": str(run.organization_id),
+        "workspace_id": run.workspace_id,
+        "initiated_by_user_id": str(run.initiated_by_user_id) if run.initiated_by_user_id else None,
+        "retry_of_run_id": str(run.retry_of_run_id) if run.retry_of_run_id else None,
+        "trigger_type": run.trigger_type,
+        "status": run.status,
+        "stage": run.stage,
+        "attempt": run.attempt,
+        "max_retries": run.max_retries,
+        "extraction_provider": run.extraction_provider,
+        "use_mock_llm": run.use_mock_llm,
+        "cancel_requested": run.cancel_requested,
+        "documents_discovered": run.documents_discovered,
+        "documents_synced": run.documents_synced,
+        "documents_created": run.documents_created,
+        "documents_updated": run.documents_updated,
+        "documents_skipped": run.documents_skipped,
+        "documents_deleted": run.documents_deleted,
+        "claims_extracted": run.claims_extracted,
+        "conflicts_detected": run.conflicts_detected,
+        "execution_time_ms": run.execution_time_ms,
+        "error_code": run.error_code,
+        "error_summary": run.error_summary,
+        "lease_expires_at": run.lease_expires_at.isoformat() if run.lease_expires_at else None,
+        "heartbeat_at": run.heartbeat_at.isoformat() if run.heartbeat_at else None,
+        "started_at": run.started_at.isoformat() if run.started_at else None,
+        "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+    }
+
+
+@router.get("/{source_id}/runs")
+async def list_source_sync_runs(
+    source_id: uuid.UUID,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    _actor: User = Depends(source_access(Permission.SOURCES_READ)),
+    db: AsyncSession = Depends(get_db),
+):
+    runs = (
+        await db.scalars(
+            select(ConnectorSyncRun)
+            .where(ConnectorSyncRun.source_id == source_id)
+            .order_by(ConnectorSyncRun.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    return {"source_id": str(source_id), "runs": [_serialize_run(r) for r in runs], "count": len(runs)}
+
+
+@router.get("/{source_id}/runs/{run_id}")
+async def get_source_sync_run(
+    source_id: uuid.UUID,
+    run_id: uuid.UUID,
+    _actor: User = Depends(source_access(Permission.SOURCES_READ)),
+    db: AsyncSession = Depends(get_db),
+):
+    run = await db.get(ConnectorSyncRun, run_id)
+    if run is None or run.source_id != source_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync run not found.")
+    events = (
+        await db.scalars(
+            select(ConnectorSyncEvent)
+            .where(ConnectorSyncEvent.run_id == run_id)
+            .order_by(ConnectorSyncEvent.created_at.asc())
+        )
+    ).all()
+    return {
+        **_serialize_run(run),
+        "events": [
+            {
+                "id": str(ev.id),
+                "level": ev.level,
+                "event_type": ev.event_type,
+                "message": ev.message,
+                "details": EncryptionService.redact_credentials(ev.details),
+                "created_at": ev.created_at.isoformat() if ev.created_at else None,
+            }
+            for ev in events
+        ],
+    }
+
+
+@router.post("/{source_id}/runs/{run_id}/cancel")
+async def cancel_source_sync_run(
+    source_id: uuid.UUID,
+    run_id: uuid.UUID,
+    _actor: User = Depends(source_access(Permission.SOURCES_SYNC)),
+    db: AsyncSession = Depends(get_db),
+):
+    run = await db.get(ConnectorSyncRun, run_id)
+    if run is None or run.source_id != source_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync run not found.")
+    await db.commit()
+    updated = await job_queue.cancel_run(run_id)
+    return _serialize_run(updated) if updated is not None else {"id": str(run_id), "status": "NOT_FOUND"}
+
+
+@router.post("/{source_id}/runs/{run_id}/retry")
+async def retry_source_sync_run(
+    source_id: uuid.UUID,
+    run_id: uuid.UUID,
+    actor: User = Depends(source_access(Permission.SOURCES_SYNC)),
+    db: AsyncSession = Depends(get_db),
+):
+    old_run = await db.get(ConnectorSyncRun, run_id)
+    if old_run is None or old_run.source_id != source_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sync run not found.")
+    if old_run.status not in ("FAILED", "CANCELLED", "PARTIAL"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot retry sync run in status '{old_run.status}'. Only FAILED, CANCELLED, or PARTIAL runs are retryable.",
+        )
+    source = await db.get(DataSource, source_id)
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Data source not found.")
+    old_run_id = old_run.id
+    from types import SimpleNamespace
+    source_snapshot = SimpleNamespace(
+        id=source.id,
+        organization_id=source.organization_id,
+        workspace_id=source.workspace_id,
+        owner_id=source.owner_id,
+        name=source.name,
+        status=source.status,
+        config_revision=int(getattr(source, "config_revision", 1) or 1),
+        scope_config=dict(source.scope_config or {}),
+        connection_config=dict(source.connection_config or {}),
+    )
+    await db.commit()
+    try:
+        new_run, created = await job_queue.enqueue_sync_run(
+            source_snapshot,
+            trigger_type="retry",
+            initiated_by_user_id=actor.id,
+            retry_of_run_id=old_run_id,
+            use_mock_llm=None,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    return {"created": created, "run": _serialize_run(new_run)}
+
+
+@router.get("/{source_id}/assets")
+async def list_source_assets(
+    source_id: uuid.UUID,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    _actor: User = Depends(source_access(Permission.SOURCES_READ)),
+    db: AsyncSession = Depends(get_db),
+):
+    assets = (
+        await db.scalars(
+            select(ConnectorAsset)
+            .where(ConnectorAsset.source_id == source_id)
+            .order_by(ConnectorAsset.updated_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    return {
+        "source_id": str(source_id),
+        "count": len(assets),
+        "assets": [
+            {
+                "id": str(a.id),
+                "external_asset_id": a.external_asset_id,
+                "document_id": str(a.document_id) if a.document_id else None,
+                "asset_type": a.asset_type,
+                "source_version": a.source_version,
+                "content_hash": a.content_hash,
+                "status": a.status,
+                "last_synced_at": a.last_synced_at.isoformat() if a.last_synced_at else None,
+            }
+            for a in assets
+        ],
+    }
 
 
 @router.get("/{source_id}/artifacts")
@@ -1226,7 +1714,10 @@ async def delete_or_decommission_source(
     res_docs = await db.execute(select(Document).where(Document.source_id == source_id).options(selectinload(Document.versions)))
     docs = res_docs.scalars().all()
     folders = set(await db.scalars(FolderService(db, scope[1]).folder_ids(scope[0])))
-    if not docs or any(d.organization_id != scope[0] or d.folder_id not in folders for d in docs):
+    if not docs:
+        if src.workspace_id != scope[1]:
+            raise HTTPException(404, "Source not found.")
+    elif any(d.organization_id != scope[0] or d.folder_id not in folders for d in docs):
         raise HTTPException(404, "Source not found.")
     for doc in docs:
         await require_isolated_document(db, doc.id, visible_ids)
@@ -1302,6 +1793,10 @@ async def delete_or_decommission_source(
                 "conflicts_purged": len(conflicts),
             },
         )
+        from sqlalchemy import delete as sa_delete
+        # Composite FK on connector_sync_runs uses ON DELETE RESTRICT to block accidental cascades.
+        # Explicit admin permanent purge removes operational run rows after recording the audit entry.
+        await db.execute(sa_delete(ConnectorSyncRun).where(ConnectorSyncRun.source_id == source_id))
         await db.delete(src)
         await db.commit()
         return {
@@ -1320,7 +1815,7 @@ async def delete_or_decommission_source(
 async def test_existing_source_connection_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(source_access(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
 ):
     """Layer 2 Connectivity Verification: Verifies live connection to an already registered data source."""
     engine = SyncEngine(db)
@@ -1332,25 +1827,45 @@ async def test_existing_source_connection_endpoint(
         connector = engine.get_connector_for_source(source)
         if hasattr(connector, "test_connection"):
             res = await connector.test_connection()
+            safe_details = EncryptionService.redact_credentials(res.get("details", {}))
+            success = bool(res.get("success", False))
+            res_status = str(res.get("status", "ok" if success else "error"))
+            # Persist server-derived health bound to the tested config_revision!
+            source.health_status = "healthy" if success else (res_status if res_status in ("blocked", "unverified", "error") else "error")
+            source.health_verified_revision = int(getattr(source, "config_revision", 1) or 1)
+            cfg = dict(source.connection_config or {})
+            if success:
+                cfg["connection_status"] = "connected"
+                cfg["last_error"] = None
+            elif res_status in ("error", "blocked"):
+                cfg["connection_status"] = "failed"
+            source.connection_config = cfg
+            await db.commit()
             return ConnectionTestResult(
-                success=res.get("success", True),
-                status=res.get("status", "ok"),
-                message=res.get("message", "Connection verified successfully."),
-                details=res.get("details", {}),
+                success=success,
+                status=res_status,
+                message=res.get("message", "Connection verification completed."),
+                details=safe_details,
             )
         return ConnectionTestResult(
-            success=True,
-            status="ok",
-            message=f"Connector '{source.source_type}' verified (ready for ingestion).",
+            success=False,
+            status="unverified",
+            message=f"Live connectivity verification is not implemented for connector '{source.source_type}'.",
             details={"source_id": str(source.id), "source_type": source.source_type},
         )
     except Exception as e:
-        logger.error("Connection test failed for source %s: %s", source_id, str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.error(
+            "Connection test failed for source %s (correlation_id=%s, error_type=%s)",
+            source_id,
+            correlation_id,
+            type(e).__name__,
+        )
         return ConnectionTestResult(
             success=False,
             status="error",
-            message=f"Connection test failed: {str(e)}",
-            details={"error": str(e)},
+            message=f"Connection test failed (reference ID: {correlation_id}).",
+            details={"error_code": "connection_test_error", "correlation_id": correlation_id},
         )
 
 
@@ -1358,7 +1873,7 @@ async def test_existing_source_connection_endpoint(
 async def fetch_native_assets_preview(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(source_access(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
 ):
     """Layer 2 Native Payload Extraction: Retrieves un-flattened raw assets with locators."""
     engine = SyncEngine(db)
@@ -1367,14 +1882,19 @@ async def fetch_native_assets_preview(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.error("Source operation failed (correlation_id=%s, error_type=%s)", correlation_id, type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Source operation failed (reference ID: {correlation_id}).",
+        )
 
 
 @router.get("/{source_id}/envelopes")
 async def fetch_canonical_envelopes_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(source_access(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
 ):
     """Layer 3 Canonical Source Envelopes: Retrieves standardized, sealed multi-tenant envelopes."""
     engine = SyncEngine(db)
@@ -1384,14 +1904,19 @@ async def fetch_canonical_envelopes_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.error("Source operation failed (correlation_id=%s, error_type=%s)", correlation_id, type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Source operation failed (reference ID: {correlation_id}).",
+        )
 
 
 @router.get("/{source_id}/envelopes-preview")
 async def fetch_envelopes_routing_preview(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(source_access(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
 ):
     """Layer 3 Routing Preview: Evaluates type detection and resolves Layer 4 target parsers."""
     from app.ingestion.dispatcher import global_envelope_router
@@ -1402,7 +1927,12 @@ async def fetch_envelopes_routing_preview(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.error("Source operation failed (correlation_id=%s, error_type=%s)", correlation_id, type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Source operation failed (reference ID: {correlation_id}).",
+        )
 
 
 @router.get("/router/telemetry")
@@ -1417,7 +1947,7 @@ async def get_router_telemetry_endpoint(
 async def fetch_parsed_evidence_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(source_access(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
 ):
     """Layer 4 Parsed Evidence Extraction: Routes canonical envelopes to specialized parsers and returns structured evidence."""
     from app.ingestion.dispatcher import global_envelope_router
@@ -1435,14 +1965,19 @@ async def fetch_parsed_evidence_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.error("Source operation failed (correlation_id=%s, error_type=%s)", correlation_id, type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Source operation failed (reference ID: {correlation_id}).",
+        )
 
 
 @router.get("/{source_id}/extract-candidates")
 async def extract_and_verify_candidates_endpoint(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(source_access(Permission.SOURCES_READ)),
+    user: User = Depends(source_access(Permission.SOURCES_MANAGE)),
 ):
     """Layer 5 Candidate Extraction & Source-Aware Verification: Extracts and validates candidate claims across evidence plugins."""
     from app.ingestion.dispatcher import global_envelope_router
@@ -1481,7 +2016,12 @@ async def extract_and_verify_candidates_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        correlation_id = uuid.uuid4().hex[:12]
+        logger.error("Source operation failed (correlation_id=%s, error_type=%s)", correlation_id, type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Source operation failed (reference ID: {correlation_id}).",
+        )
 
 
 
