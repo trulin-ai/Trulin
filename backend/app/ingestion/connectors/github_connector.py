@@ -4,6 +4,7 @@ import uuid
 from typing import Any, Sequence
 
 import httpx
+from app.core.outbound_security import create_pinned_http_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.enums import SourceFamily, SourceIntent
@@ -81,7 +82,10 @@ class GitHubConnector(BaseConnector):
         )
         self.repo = sanitize_github_repo(repo)
         self.branch = branch.strip() if branch and branch.strip() else None
-        self.token = (token or os.getenv("GITHUB_TOKEN", "")).strip()
+        # Never fall back to ambient process environment tokens for tenant-scoped sources.
+        self.token = (token or "").strip()
+        self.scope_config = scope_config or {}
+        self.last_sync_meta: dict[str, Any] = {"inventory_complete": False, "warnings": [], "errors": [], "next_cursor": None}
         self.paths = paths or ["", "docs", "policies", ".github"]
         self.ingestion_service = DocumentIngestionService(session)
 
@@ -118,7 +122,7 @@ class GitHubConnector(BaseConnector):
             headers["Authorization"] = f"Bearer {self.token}" if not self.token.startswith(("Bearer ", "token ")) else self.token
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with create_pinned_http_client(timeout=10.0) as client:
                 trees_url = f"https://api.github.com/repos/{clean_repo}/git/trees/{active_branch}?recursive=1"
                 resp = await client.get(trees_url, headers=headers)
                 if resp.status_code == 200:
@@ -126,13 +130,18 @@ class GitHubConnector(BaseConnector):
                     for it in tree_data:
                         path = it.get("path", "")
                         if it.get("type") == "blob" and path.lower().endswith((".md", ".txt", ".json", ".yaml", ".yml")):
+                            fam = (
+                                SourceFamily.STRUCTURED
+                                if path.lower().endswith((".json", ".yaml", ".yml"))
+                                else SourceFamily.DOCUMENT
+                            )
                             assets.append(
                                 DiscoveredAsset(
                                     id=path,
                                     asset_id=path,
                                     name=path.split("/")[-1],
                                     asset_type="file",
-                                    source_family=SourceFamily.DOCUMENT,
+                                    source_family=fam,
                                     parent_scope=path.rsplit("/", 1)[0] if "/" in path else "",
                                     is_selectable=True,
                                     metadata={"path": path, "sha": it.get("sha"), "size": it.get("size")},
@@ -169,7 +178,7 @@ class GitHubConnector(BaseConnector):
             headers["Authorization"] = f"Bearer {self.token}" if not self.token.startswith(("Bearer ", "token ")) else self.token
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with create_pinned_http_client(timeout=10.0) as client:
                 resp = await client.get(f"https://api.github.com/repos/{clean_repo}", headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -259,7 +268,7 @@ class GitHubConnector(BaseConnector):
             clean_token = token.strip()
             headers["Authorization"] = f"Bearer {clean_token}" if not clean_token.startswith(("Bearer ", "token ")) else clean_token
 
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with create_pinned_http_client(timeout=12.0) as client:
             if owner and owner.strip():
                 clean_owner = owner.strip()
                 # Try org repos first then user repos
@@ -335,119 +344,104 @@ class GitHubConnector(BaseConnector):
             auth_header = f"Bearer {self.token}" if not self.token.startswith(("Bearer ", "token ")) else self.token
             headers["Authorization"] = auth_header
 
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with create_pinned_http_client(timeout=25.0) as client:
             # 1. Inspect repository metadata
             repo_url = f"https://api.github.com/repos/{self.repo}"
             repo_resp = await client.get(repo_url, headers=headers)
-            
-            is_rate_limited = repo_resp.status_code in (401, 403, 429)
-            
+
+            if repo_resp.status_code == 401:
+                raise RuntimeError(f"GitHub authentication failed (HTTP 401) for repository '{self.repo}'.")
+            if repo_resp.status_code == 403:
+                raise RuntimeError(f"GitHub access forbidden or rate-limited (HTTP 403) for repository '{self.repo}'.")
+            if repo_resp.status_code == 429:
+                raise RuntimeError(f"GitHub API rate limit exceeded (HTTP 429) for repository '{self.repo}'.")
             if repo_resp.status_code == 404:
-                # Could be private without valid token, or not found.
-                # Try raw probe on default branches before failing.
-                probed = await self._probe_raw_candidates(client, branches=["main", "master"])
-                if probed:
-                    return probed
-                raise RuntimeError(
-                    f"GitHub repository '{self.repo}' not found. Make sure repository exists and is public, or provide a GITHUB_TOKEN."
-                )
+                raise RuntimeError(f"GitHub repository '{self.repo}' not found or inaccessible.")
+            if repo_resp.status_code != 200:
+                raise RuntimeError(f"GitHub API returned HTTP {repo_resp.status_code} for repository '{self.repo}'.")
 
             active_branch = self.branch
-            repo_info = {}
-
-            if repo_resp.status_code == 200:
-                raw_data = repo_resp.json()
-                if isinstance(raw_data, dict):
-                    repo_info = raw_data
-                    if not active_branch:
-                        active_branch = repo_info.get("default_branch", "main")
-            
+            raw_data = repo_resp.json()
+            if isinstance(raw_data, dict) and not active_branch:
+                active_branch = raw_data.get("default_branch", "main")
             if not active_branch:
                 active_branch = "main"
             self.branch = active_branch
 
-            # 2. Try single-call Git Trees API if not rate limited
-            synced = []
-            if not is_rate_limited:
-                tree_url = f"https://api.github.com/repos/{self.repo}/git/trees/{active_branch}?recursive=1"
-                tree_resp = await client.get(tree_url, headers=headers)
-                
-                if tree_resp.status_code == 200:
-                    tree_data = tree_resp.json()
-                    items = tree_data.get("tree", []) if isinstance(tree_data, dict) else []
-                    
-                    # Filter for documentation, markdown, and governance files
-                    doc_items = [
-                        it for it in items
-                        if it.get("type") == "blob"
-                        and it.get("path", "").lower().endswith((".md", ".txt", ".yaml", ".yml", ".json"))
-                        and not it.get("path", "").lower().endswith(("package-lock.json", ".min.json", "tsconfig.tsbuildinfo"))
-                        and not any(ignored in it.get("path", "").lower() for ignored in ("node_modules/", ".git/", "vendor/"))
-                    ]
-
-                    # Prioritize docs/, policies/, and markdown files
-                    doc_items.sort(
-                        key=lambda x: (
-                            0 if any(p in x.get("path", "").lower() for p in ("docs/", "policies/", "mandate", "secops", "governance"))
-                            else 1 if x.get("path", "").lower().endswith(".md")
-                            else 2
-                        )
-                    )
-
-                    # Ingest matching documentation files (capped to 50 files per sync for performance)
-                    for item in doc_items[:50]:
-                        path = item.get("path")
-                        file_sha = item.get("sha", "latest")
-                        
-                        # Download raw content using Raw CDN (0 API quota consumption!)
-                        raw_url = f"https://raw.githubusercontent.com/{self.repo}/{active_branch}/{path}"
-                        raw_resp = await client.get(raw_url, headers={"User-Agent": "Context-Trust-Layer-Bot"})
-                        
-                        if raw_resp.status_code == 200:
-                            content = raw_resp.text
-                            clean_name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
-                            res = await self.ingest_markdown(
-                                title=clean_name,
-                                content=content,
-                                file_path=path,
-                                commit_sha=file_sha,
-                            )
-                            synced.append(res)
-
-                    if synced:
-                        return synced
-
-            # 3. Fallback: If Trees API was rate-limited (403/429) or yielded 0 items, probe raw GitHub CDN
-            probed = await self._probe_raw_candidates(client, branches=[active_branch, "main", "master"])
-            if probed:
-                return probed
-
-            # 4. If repository was reachable but had no markdown docs, create a repository overview
-            if repo_info or not is_rate_limited:
-                desc = repo_info.get("description") or "Live connected repository"
-                stars = repo_info.get("stargazers_count", 0)
-                lang = repo_info.get("language") or "Code"
-                overview_text = (
-                    f"# GitHub Repository: {self.repo}\n\n"
-                    f"Branch: `{active_branch}`\n"
-                    f"Primary Language: {lang}\n"
-                    f"Description: {desc}\n"
-                    f"Stars: {stars}\n\n"
-                    f"Connected to Context Trust Gate."
-                )
-                res = await self.ingest_markdown(
-                    title=f"{self.repo.split('/')[-1]} Repository Overview",
-                    content=overview_text,
-                    file_path="REPO_OVERVIEW.md",
-                    commit_sha="HEAD",
-                )
-                return [res]
-
-            # If all avenues were rate limited and no files could be probed:
-            raise RuntimeError(
-                f"GitHub API rate limit exceeded for repository '{self.repo}'. "
-                f"Please configure a GitHub Personal Access Token (GITHUB_TOKEN) in settings or connector configuration."
+            selected_assets = set(
+                str(x).strip()
+                for x in (self.scope_config.get("selected_assets") or self.scope_config.get("selected_entities") or [])
+                if str(x).strip()
             )
+
+            # 2. Single-call Git Trees API
+            synced = []
+            warnings: list[str] = []
+            inventory_complete = True
+            tree_url = f"https://api.github.com/repos/{self.repo}/git/trees/{active_branch}?recursive=1"
+            tree_resp = await client.get(tree_url, headers=headers)
+            if tree_resp.status_code != 200:
+                raise RuntimeError(f"GitHub Trees API returned HTTP {tree_resp.status_code} for '{self.repo}@{active_branch}'.")
+
+            tree_data = tree_resp.json()
+            if isinstance(tree_data, dict) and tree_data.get("truncated"):
+                inventory_complete = False
+                warnings.append("GitHub tree listing was truncated by the provider.")
+            items = tree_data.get("tree", []) if isinstance(tree_data, dict) else []
+
+            doc_items = [
+                it for it in items
+                if it.get("type") == "blob"
+                and it.get("path", "").lower().endswith((".md", ".txt", ".yaml", ".yml", ".json"))
+                and not it.get("path", "").lower().endswith(("package-lock.json", ".min.json", "tsconfig.tsbuildinfo"))
+                and not any(ignored in it.get("path", "").lower() for ignored in ("node_modules/", ".git/", "vendor/"))
+            ]
+            if selected_assets and "*" not in selected_assets:
+                doc_items = [
+                    it for it in doc_items
+                    if it.get("path") in selected_assets or f"github://{self.repo}/{it.get('path')}" in selected_assets
+                ]
+
+            doc_items.sort(
+                key=lambda x: (
+                    0 if any(p in x.get("path", "").lower() for p in ("docs/", "policies/", "mandate", "secops", "governance"))
+                    else 1 if x.get("path", "").lower().endswith(".md")
+                    else 2
+                )
+            )
+
+            max_files = 50
+            if len(doc_items) > max_files:
+                inventory_complete = False
+                warnings.append(f"GitHub sync capped at {max_files}/{len(doc_items)} matching files.")
+
+            for item in doc_items[:max_files]:
+                path = item.get("path")
+                file_sha = item.get("sha", "latest")
+                # Same-origin GitHub Blobs API with bearer auth (never forwarding token to raw CDN).
+                blob_url = f"https://api.github.com/repos/{self.repo}/git/blobs/{file_sha}"
+                raw_resp = await client.get(blob_url, headers={**headers, "Accept": "application/vnd.github.raw+json"})
+                if raw_resp.status_code != 200:
+                    inventory_complete = False
+                    warnings.append(f"Failed to read '{path}' (HTTP {raw_resp.status_code}).")
+                    continue
+                content = raw_resp.text
+                clean_name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].replace("-", " ").replace("_", " ").title()
+                res = await self.ingest_markdown(
+                    title=clean_name,
+                    content=content,
+                    file_path=path,
+                    commit_sha=file_sha,
+                )
+                synced.append(res)
+
+            self.last_sync_meta = {
+                "inventory_complete": inventory_complete,
+                "warnings": warnings,
+                "errors": [],
+                "next_cursor": active_branch,
+            }
+            return synced
 
     async def _probe_raw_candidates(
         self,
@@ -477,56 +471,7 @@ class GitHubConnector(BaseConnector):
                         synced.append(res)
                 except Exception:
                     continue
-    async def discover_assets(self) -> list[DiscoveredAsset]:
-        """Discovers markdown policies, documentation, and configuration files in the target repository."""
-        assets: list[DiscoveredAsset] = []
-        headers = {"Accept": "application/vnd.github.v3+json", "User-Agent": "Context-Trust-Layer-App"}
-        if self.token:
-            headers["Authorization"] = f"token {self.token}"
-
-        api_base = "https://api.github.com"
-        branch = self.branch or "main"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            try:
-                tree_url = f"{api_base}/repos/{self.repo}/git/trees/{branch}?recursive=1"
-                resp = await client.get(tree_url, headers=headers)
-                if resp.status_code == 200:
-                    tree_data = resp.json().get("tree", [])
-                    for item in tree_data:
-                        path = item.get("path", "")
-                        if item.get("type") == "blob" and (path.endswith(".md") or path.endswith(".markdown") or path.endswith(".json")):
-                            assets.append(
-                                DiscoveredAsset(
-                                    asset_id=f"github://{self.repo}/{branch}/{path}",
-                                    name=path,
-                                    asset_type="file",
-                                    source_family=SourceFamily.DOCUMENT if path.endswith((".md", ".markdown")) else SourceFamily.STRUCTURED,
-                                    parent_id=f"github://{self.repo}/{branch}",
-                                    metadata={
-                                        "repository": self.repo,
-                                        "branch": branch,
-                                        "path": path,
-                                        "sha": item.get("sha"),
-                                        "size": item.get("size"),
-                                    },
-                                )
-                            )
-                else:
-                    # Fallback candidate probe
-                    for candidate in self.COMMON_PROBE_PATHS:
-                        assets.append(
-                            DiscoveredAsset(
-                                asset_id=f"github://{self.repo}/{branch}/{candidate}",
-                                name=candidate,
-                                asset_type="file",
-                                source_family=SourceFamily.DOCUMENT,
-                                parent_id=f"github://{self.repo}/{branch}",
-                                metadata={"repository": self.repo, "branch": branch, "path": candidate},
-                            )
-                        )
-            except Exception:
-                pass
-        return assets
+        return synced
 
     async def fetch_native_assets(
         self,
@@ -542,7 +487,7 @@ class GitHubConnector(BaseConnector):
 
         api_base = "https://api.github.com"
         branch = self.branch or "main"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with create_pinned_http_client(timeout=10.0) as client:
             try:
                 # 1. Fetch latest commit SHA
                 commit_sha = "HEAD"

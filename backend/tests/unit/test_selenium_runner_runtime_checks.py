@@ -178,8 +178,16 @@ def test_database_readiness_timeout_is_bounded() -> None:
         wait_for_tcp_endpoint("127.0.0.1", unused_port, timeout_seconds=0.15)
 
 
+def _resolve_backend_dir(repository_root: Path) -> Path:
+    host_backend = repository_root / "backend"
+    if (host_backend / "tests" / "e2e").is_dir():
+        return host_backend
+    return Path(__file__).resolve().parents[2]
+
+
 def test_runner_makes_startup_migration_and_cleanup_failures_visible() -> None:
     repository_root = Path(__file__).resolve().parents[3]
+    backend_dir = _resolve_backend_dir(repository_root)
     runner = (repository_root / "scripts" / "run_selenium_isolated.ps1").read_text(encoding="utf-8")
     assert '"config", "--format", "json"' in runner
     assert "internal: false" in runner
@@ -191,7 +199,7 @@ def test_runner_makes_startup_migration_and_cleanup_failures_visible() -> None:
     assert '"verify-database"' in runner
     assert '$start.UseShellExecute = $false' in runner
     assert '$env:DATABASE_URL =' in runner and '$env:PYTHONPATH = Join-Path $repoRoot "backend"' in runner
-    assert "CHECKPOINT=SELENIUM_AUTHENTICATED_UI_READY" in (repository_root / "backend" / "tests" / "e2e" / "conftest.py").read_text(encoding="utf-8")
+    assert "CHECKPOINT=SELENIUM_AUTHENTICATED_UI_READY" in (backend_dir / "tests" / "e2e" / "conftest.py").read_text(encoding="utf-8")
     assert '"upgrade", "head"' in runner and "Invoke-CheckedNative" in runner
     assert '"current"' in runner and "MIGRATION_HEAD_VERIFIED" in runner
     assert "Wait-HttpReady -Uri \"http://127.0.0.1:${apiPort}/ready\"" in runner
@@ -206,7 +214,8 @@ def test_runner_makes_startup_migration_and_cleanup_failures_visible() -> None:
 
 def test_selenium_fixture_authenticates_seeded_password_and_verifies_active_browser_session() -> None:
     repository_root = Path(__file__).resolve().parents[3]
-    fixture = (repository_root / "backend" / "tests" / "e2e" / "conftest.py").read_text(encoding="utf-8")
+    backend_dir = _resolve_backend_dir(repository_root)
+    fixture = (backend_dir / "tests" / "e2e" / "conftest.py").read_text(encoding="utf-8")
     assert 'hashed_password=get_password_hash(test_password)' in fixture
     assert '"/v1/auth/login"' in fixture
     assert 'state["token"] = login["access_token"]' in fixture
@@ -218,7 +227,8 @@ def test_selenium_fixture_authenticates_seeded_password_and_verifies_active_brow
 
 def test_selenium_scenario_selectors_match_current_documents_and_export_controls() -> None:
     repository_root = Path(__file__).resolve().parents[3]
-    tests = (repository_root / "backend" / "tests" / "e2e" / "test_smoke_e2e.py").read_text(encoding="utf-8")
+    backend_dir = _resolve_backend_dir(repository_root)
+    tests = (backend_dir / "tests" / "e2e" / "test_smoke_e2e.py").read_text(encoding="utf-8")
     app = (repository_root / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
     reader = (repository_root / "frontend" / "src" / "components" / "DocumentReader.jsx").read_text(encoding="utf-8")
     assert '_GLOBAL_DOCUMENTS_BUTTON' in tests and 'global-top-bar' in app
@@ -229,7 +239,8 @@ def test_selenium_scenario_selectors_match_current_documents_and_export_controls
 
 def test_selenium_click_targets_use_the_visible_global_header_navigation() -> None:
     repository_root = Path(__file__).resolve().parents[3]
-    tests = (repository_root / "backend" / "tests" / "e2e" / "test_smoke_e2e.py").read_text(encoding="utf-8")
+    backend_dir = _resolve_backend_dir(repository_root)
+    tests = (backend_dir / "tests" / "e2e" / "test_smoke_e2e.py").read_text(encoding="utf-8")
     assert 'header[contains(@class, "global-top-bar")]//nav//button[normalize-space(.)="AI Copilot"]' in tests
     assert 'header[contains(@class, "global-top-bar")]//nav//button[normalize-space(.)="Documents"]' in tests
 

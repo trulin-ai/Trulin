@@ -42,6 +42,10 @@ services:
     volumes:
       - ./backend/tests:/app/tests:ro
       - ./backend/scripts:/app/scripts:ro
+      - ./scripts:/scripts:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+      - ./frontend/src:/frontend/src:ro
       - ./docs:/docs:ro
       - ./docs:/app/docs:ro
       - ./research:/research:ro

@@ -64,7 +64,7 @@ async def test_postgres_connector_layer_2_discovery():
         schemas=["public"],
     )
 
-    with patch("asyncpg.connect") as mock_conn:
+    with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("asyncpg.connect") as mock_conn:
         conn_instance = AsyncMock()
         mock_conn.return_value = conn_instance
         conn_instance.fetch.return_value = [
@@ -95,7 +95,7 @@ async def test_postgres_connector_native_asset_fetching():
         schemas=["public"],
     )
 
-    with patch("asyncpg.connect") as mock_conn:
+    with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("asyncpg.connect") as mock_conn:
         conn_instance = AsyncMock()
         mock_conn.return_value = conn_instance
         # 1. tables query
@@ -139,7 +139,7 @@ async def test_mongodb_connector_layer_2_discovery_and_fetch():
         collections=["billing_rules"],
     )
 
-    with patch("app.ingestion.connectors.mongodb_connector.motor") as mock_motor:
+    with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("app.ingestion.connectors.mongodb_connector.motor") as mock_motor:
         mock_client = MagicMock()
         mock_motor.motor_asyncio.AsyncIOMotorClient.return_value = mock_client
         mock_db = MagicMock()
@@ -206,23 +206,33 @@ async def test_github_connector_layer_2_discovery_and_fetch():
 
 @pytest.mark.asyncio
 async def test_ingestion_job_queue_concurrency():
-    queue = IngestionJobQueue(max_concurrent_jobs=2)
     src_1 = uuid.uuid4()
     src_2 = uuid.uuid4()
+    run_1 = MagicMock(id=uuid.uuid4())
+    run_2 = MagicMock(id=uuid.uuid4())
 
-    with patch("app.ingestion.scheduler.SyncEngine") as mock_engine_cls:
-        engine_inst = MagicMock()
-        mock_engine_cls.return_value = engine_inst
-        mock_result = MagicMock()
-        mock_result.status = "success"
-        mock_result.model_dump.return_value = {"status": "success", "claims_extracted": 5}
-        engine_inst.sync_data_source = AsyncMock(return_value=mock_result)
+    mock_db = AsyncMock()
+    mock_db.get = AsyncMock(side_effect=[MagicMock(id=src_1), MagicMock(id=src_2)])
+    mock_ctx = AsyncMock()
+    mock_ctx.__aenter__.return_value = mock_db
+    mock_ctx.__aexit__.return_value = False
 
-        res1, res2 = await asyncio.gather(
-            queue.enqueue_and_execute(src_1, use_mock_llm=True),
-            queue.enqueue_and_execute(src_2, use_mock_llm=True),
-        )
+    queue = IngestionJobQueue(max_concurrent_jobs=2, session_factory=lambda: mock_ctx)
+    queue.enqueue_sync_run = AsyncMock(side_effect=[(run_1, True), (run_2, True)])
+    queue.execute_run = AsyncMock(
+        side_effect=[
+            {"status": "success", "attempt": 1, "claims_extracted": 5},
+            {"status": "success", "attempt": 1, "claims_extracted": 3},
+        ]
+    )
 
-        assert res1["status"] == "success"
-        assert res2["status"] == "success"
-        assert res1["attempt"] == 1
+    res1, res2 = await asyncio.gather(
+        queue.enqueue_and_execute(src_1, use_mock_llm=True),
+        queue.enqueue_and_execute(src_2, use_mock_llm=True),
+    )
+
+    assert res1["status"] == "success"
+    assert res2["status"] == "success"
+    assert res1["attempt"] == 1
+    assert queue.enqueue_sync_run.await_count == 2
+    assert queue.execute_run.await_count == 2

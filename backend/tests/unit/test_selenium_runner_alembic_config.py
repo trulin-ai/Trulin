@@ -8,7 +8,8 @@ from alembic.script import ScriptDirectory
 
 def test_runner_resolves_backend_alembic_config_from_repository_root() -> None:
     repository_root = Path(__file__).resolve().parents[3]
-    backend_dir = repository_root / "backend"
+    host_backend = repository_root / "backend"
+    backend_dir = host_backend if (host_backend / "alembic.ini").is_file() else Path(__file__).resolve().parents[2]
     config_path = backend_dir / "alembic.ini"
     migration_dir = backend_dir / "alembic"
     runner_path = repository_root / "scripts" / "run_selenium_isolated.ps1"

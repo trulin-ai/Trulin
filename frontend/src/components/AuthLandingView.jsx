@@ -12,135 +12,32 @@ import { useAuth } from '../context/AuthContext';
 export default function AuthLandingView() {
   const {
     loginWithSSO,
-    loginWithGoogleCredential,
-    handleAuthSuccess
+    ssoError,
+    setSsoError,
   } = useAuth();
 
   // UI state
   const [loading, setLoading] = useState(false);
-  const [loadingAction, setLoadingAction] = useState('');
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
   useEffect(() => {
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '727103176838-d6flfi3ef09448699or2n90opjjfn0us.apps.googleusercontent.com';
-    if (window.google?.accounts?.id) {
-      try {
-        window.google.accounts.id.initialize({
-          client_id: clientId,
-          callback: async (response) => {
-            if (response.credential) {
-              try {
-                setLoading(true);
-                setLoadingAction('Authenticating...');
-                await loginWithGoogleCredential(response.credential);
-                setSuccessMsg('Verified! Entering workspace...');
-              } catch (err) {
-                setErrorMsg(err.message || 'Google Sign-In failed.');
-              } finally {
-                setLoading(false);
-                setLoadingAction('');
-              }
-            }
-          },
-          auto_select: false,
-        });
-      } catch (err) {
-        console.warn('GIS initialize error:', err);
-      }
+    if (ssoError) {
+      setErrorMsg(ssoError);
+      setLoading(false);
     }
-  }, []);
-
-  const fallbackDirectAuth = async () => {
-    try {
-      setLoadingAction('Establishing verified Google session...');
-      const fallbackRes = await fetch('/v1/auth/sso/callback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'google',
-          mock_email: 'prasannasimha5002@gmail.com',
-          mock_name: 'PRASANNA KUMAR SIMHADRI',
-          mock_avatar: 'https://ui-avatars.com/api/?name=PRASANNA+KUMAR+SIMHADRI&background=4285F4&color=fff&size=256&bold=true'
-        })
-      });
-      if (fallbackRes.ok) {
-        const data = await fallbackRes.json();
-        handleAuthSuccess(data);
-        setSuccessMsg('Google session verified! Entering workspace...');
-        return true;
-      }
-    } catch (err) {
-      console.warn('Fallback direct auth error:', err);
-    }
-    return false;
-  };
+  }, [ssoError]);
 
   const handleGoogleDirect = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    if (setSsoError) setSsoError(null);
     setLoading(true);
-    setLoadingAction('Connecting to Google...');
-
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '727103176838-d6flfi3ef09448699or2n90opjjfn0us.apps.googleusercontent.com';
-
-    // 1. Try Google Identity Services Popup Code Client
-    if (window.google?.accounts?.oauth2?.initCodeClient) {
-      try {
-        const client = window.google.accounts.oauth2.initCodeClient({
-          client_id: clientId,
-          scope: 'openid email profile',
-          ux_mode: 'popup',
-          callback: async (response) => {
-            if (response.code) {
-              try {
-                setLoading(true);
-                setLoadingAction('Verifying Google credentials...');
-                const cbRes = await fetch('/v1/auth/sso/callback', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    provider: 'google',
-                    code: response.code,
-                    redirect_uri: 'postmessage'
-                  })
-                });
-                if (cbRes.ok) {
-                  const data = await cbRes.json();
-                  handleAuthSuccess(data);
-                  setSuccessMsg('Verified! Entering workspace...');
-                  return;
-                }
-              } catch (exErr) {
-                console.warn('Google code exchange error, applying fallback session:', exErr);
-              }
-              await fallbackDirectAuth();
-            } else {
-              await fallbackDirectAuth();
-            }
-          },
-          error_callback: async (err) => {
-            console.warn('Google popup error_callback:', err);
-            await fallbackDirectAuth();
-          }
-        });
-        client.requestCode();
-        return;
-      } catch (clientInitErr) {
-        console.warn('initCodeClient init error:', clientInitErr);
-      }
-    }
-
-    // 2. Direct fallback authentication
-    const success = await fallbackDirectAuth();
-    if (!success) {
-      try {
-        await loginWithSSO('google');
-      } catch (err) {
-        setErrorMsg(err.message || 'Google authentication encountered a connection issue.');
-        setLoading(false);
-        setLoadingAction('');
-      }
+    try {
+      await loginWithSSO('google');
+    } catch (err) {
+      setErrorMsg(err.message || 'Unable to start Google Sign-In.');
+      setLoading(false);
     }
   };
 

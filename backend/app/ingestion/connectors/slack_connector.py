@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional, Sequence, Tuple
 
 import httpx
+from app.core.outbound_security import create_pinned_http_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.enums import SourceFamily, SourceIntent
@@ -66,16 +67,17 @@ class SlackConnector(BaseConnector):
         )
         cfg = connection_config or {}
 
-        # Token resolution: connection_config -> explicit arg -> env
+        # Never fall back to ambient process environment tokens for tenant-scoped sources.
         raw_token = (
             cfg.get("bot_token")
             or cfg.get("token")
             or cfg.get("access_token")
             or bot_token
             or kwargs.get("token")
-            or os.getenv("SLACK_BOT_TOKEN", "")
+            or ""
         )
         self.bot_token = (raw_token or "").strip()
+        self.last_sync_meta: dict[str, Any] = {"inventory_complete": False, "warnings": [], "errors": [], "next_cursor": None}
 
         # Channels resolution
         raw_channels = cfg.get("channels") or channels or []
@@ -121,7 +123,7 @@ class SlackConnector(BaseConnector):
         """Returns the injected client or initializes a default client."""
         if self._injected_client is not None:
             return self._injected_client
-        return httpx.AsyncClient(timeout=30.0)
+        return create_pinned_http_client(timeout=30.0)
 
     async def _call(
         self,
@@ -234,11 +236,20 @@ class SlackConnector(BaseConnector):
         """
         if not file_url or not self.bot_token:
             return None
+        from app.core.outbound_security import OutboundNetworkError, validate_outbound_url
+        try:
+            validated_url = validate_outbound_url(file_url, resolve_dns=True)
+        except OutboundNetworkError as exc:
+            logger.warning("Blocked unsafe Slack file URL: %s", exc)
+            return None
         client = self._get_client()
         should_close = self._injected_client is None
         try:
             req_headers = {"Authorization": f"Bearer {self.bot_token}"}
-            resp = await client.get(file_url, headers=req_headers, follow_redirects=True)
+            resp = await client.get(validated_url, headers=req_headers, follow_redirects=False)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                logger.warning("Refused redirect during authenticated Slack file download to prevent token leakage.")
+                return None
             if resp.status_code == 200:
                 content_type = resp.headers.get("content-type", "").lower()
                 # If Slack returned HTML login or error page instead of binary file
@@ -574,36 +585,17 @@ class SlackConnector(BaseConnector):
                     item_key="messages",
                 )
             except SlackApiError as e:
-                if e.error == "not_in_channel":
-                    # Attempt to automatically join public channel if bot has permissions
-                    joined = False
-                    try:
-                        join_res, _ = await self._call("conversations.join", json_data={"channel": ch_id})
-                        if join_res.get("ok"):
-                            joined = True
-                            logger.info("Automatically joined public Slack channel #%s (%s)", ch_name, ch_id)
-                            history_messages = await self._paginate(
-                                "conversations.history",
-                                params={"channel": ch_id, "oldest": str(oldest_ts), "limit": 200},
-                                item_key="messages",
-                            )
-                    except Exception as join_exc:
-                        logger.debug("Automatic join of channel #%s failed: %s", ch_name, join_exc)
-                        joined = False
-
-                    if not joined:
-                        bot_display = f"@{self._bot_name}" if self._bot_name else "@bot"
-                        warn_msg = (
-                            f"Skipping #{ch_name} ({ch_id}): bot is not a member of #{ch_name}. "
-                            f"In Slack, please open #{ch_name} and Run /invite {bot_display} to enable ingestion."
-                        )
-                        logger.warning(warn_msg)
-                        self.warnings.append(warn_msg)
-                        continue
-                elif e.error in ("channel_not_found", "is_archived", "missing_scope"):
-                    warn_msg = f"Skipping #{ch_name} ({ch_id}): {e.error}."
+                if e.error in ("not_in_channel", "channel_not_found", "is_archived", "missing_scope"):
+                    # Never mutate upstream Slack membership (no auto conversations.join) during reads/syncs.
+                    bot_display = f"@{self._bot_name}" if self._bot_name else "@bot"
+                    warn_msg = (
+                        f"Skipping #{ch_name} ({ch_id}): {e.error}."
+                        + (f" Run /invite {bot_display} in Slack to grant access." if e.error == "not_in_channel" else "")
+                    )
                     logger.warning(warn_msg)
                     self.warnings.append(warn_msg)
+                    self.last_sync_meta["inventory_complete"] = False
+                    self.last_sync_meta.setdefault("warnings", []).append(warn_msg)
                     continue
                 else:
                     raise e

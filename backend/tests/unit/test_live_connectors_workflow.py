@@ -42,7 +42,7 @@ from app.ingestion.connectors.mongodb_connector import MongoDbConnector
 from app.ingestion.connectors.jira_connector import JiraConnector
 from app.ingestion.connectors.confluence_connector import ConfluenceConnector
 from app.ingestion.connectors.postgres_connector import PostgresConnector
-from app.ingestion.sync_engine import SyncEngine, _SYNC_LOCKS
+from app.ingestion.sync_engine import SyncEngine
 from app.ingestion.scheduler import SyncScheduler
 
 
@@ -91,17 +91,19 @@ def test_slack_configuration_validation_and_encryption():
 # ---------------------------------------------------------------------------
 def test_ssrf_url_validation():
     """Verify external URLs prevent SSRF on localhost, 127.0.0.1, internal IP addresses."""
-    # Permitted valid URLs
-    valid_url = validate_external_url("https://api.github.com")
-    assert valid_url == "https://api.github.com"
-    valid_jira = validate_external_url("https://mycompany.atlassian.net")
-    assert "atlassian.net" in valid_jira
+    public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    with patch("app.core.outbound_security.socket.getaddrinfo", return_value=public_dns):
+        # Permitted valid URLs
+        valid_url = validate_external_url("https://api.github.com")
+        assert valid_url == "https://api.github.com"
+        valid_jira = validate_external_url("https://mycompany.atlassian.net")
+        assert "atlassian.net" in valid_jira
 
     # Disallowed internal/loopback
-    with pytest.raises(ValueError, match="Internal or loopback addresses are not permitted"):
+    with pytest.raises(ValueError, match="Internal, loopback, or cloud metadata addresses are not permitted"):
         validate_external_url("http://localhost:8080")
 
-    with pytest.raises(ValueError, match="Internal or loopback addresses are not permitted"):
+    with pytest.raises(ValueError, match="restricted IP range"):
         validate_external_url("http://127.0.0.1:9000")
 
     with pytest.raises(ValueError, match="Access to cloud metadata endpoints is prohibited"):
@@ -192,8 +194,10 @@ async def test_github_connection_success_and_failure():
 
 
 @pytest.mark.asyncio
-async def test_mongodb_connection_success_and_failure():
+async def test_mongodb_connection_success_and_failure(monkeypatch):
     """Verify MongoDbConnector tests database and collection access."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "connector_allow_private_hosts", "localhost")
     mock_session = AsyncMock()
     connector = MongoDbConnector(
         session=mock_session,
@@ -239,7 +243,10 @@ async def test_jira_connection_success_and_failure():
     mock_project.status_code = 200
     mock_project.json.return_value = {"key": "PROJ", "name": "Main Project"}
     
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+    with patch(
+        "app.core.outbound_security.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+    ), patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
         mock_get.side_effect = [mock_myself, mock_project]
         result = await connector.test_connection()
         assert result["success"] is True
@@ -268,7 +275,10 @@ async def test_confluence_connection_success_and_failure():
     mock_space.status_code = 200
     mock_space.json.return_value = {"id": "123", "key": "ENG", "name": "Engineering"}
     
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+    with patch(
+        "app.core.outbound_security.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+    ), patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
         mock_get.side_effect = [mock_user, mock_space]
         result = await connector.test_connection()
         assert result["success"] is True
@@ -294,22 +304,24 @@ async def test_confluence_url_normalization_with_wiki_suffix():
     mock_resp.status_code = 200
     mock_resp.json.return_value = {"results": []}
 
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
-        mock_get.return_value = mock_resp
-        await connector.sync()
-        assert mock_get.call_count == 1
-        called_url = mock_get.call_args[0][0]
-        assert "/wiki/wiki" not in called_url
-        assert called_url.startswith("https://acme-corp-1.atlassian.net/wiki/rest/api/content")
+    public_dns = [(2, 1, 6, "", ("93.184.216.34", 443))]
+    with patch("app.core.outbound_security.socket.getaddrinfo", return_value=public_dns):
+        with patch("app.core.outbound_security.safe_http_request", new_callable=AsyncMock) as mock_req:
+            mock_req.return_value = (200, {}, b'{"results": []}')
+            await connector.sync()
+            assert mock_req.call_count == 1
+            called_url = mock_req.call_args[0][1]
+            assert "/wiki/wiki" not in called_url
+            assert called_url.startswith("https://acme-corp-1.atlassian.net/wiki/rest/api/content")
 
-    # Verify discover_spaces also normalizes
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
-        mock_get.return_value = mock_resp
-        await ConfluenceConnector.discover_spaces("https://acme-corp-1.atlassian.net/wiki/", "praga@example.com", "tok123")
-        assert mock_get.call_count == 1
-        called_url = mock_get.call_args[0][0]
-        assert "/wiki/wiki" not in called_url
-        assert called_url == "https://acme-corp-1.atlassian.net/wiki/rest/api/space?limit=50"
+        # Verify discover_spaces also normalizes
+        with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = mock_resp
+            await ConfluenceConnector.discover_spaces("https://acme-corp-1.atlassian.net/wiki/", "praga@example.com", "tok123")
+            assert mock_get.call_count == 1
+            called_url = mock_get.call_args[0][0]
+            assert "/wiki/wiki" not in called_url
+            assert called_url == "https://acme-corp-1.atlassian.net/wiki/rest/api/space?limit=50"
 
 
 @pytest.mark.asyncio
@@ -342,7 +354,10 @@ async def test_confluence_multi_space_parsing_and_connection():
     mock_sd.status_code = 200
     mock_sd.json.return_value = {"id": "2", "key": "SD", "name": "Service Desk"}
 
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+    with patch(
+        "app.core.outbound_security.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+    ), patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
         mock_get.side_effect = [mock_user, mock_policies, mock_technicality, mock_sd]
         result = await connector.test_connection()
         assert result["success"] is True
@@ -353,8 +368,10 @@ async def test_confluence_multi_space_parsing_and_connection():
 
 
 @pytest.mark.asyncio
-async def test_postgres_connection_success_and_failure():
+async def test_postgres_connection_success_and_failure(monkeypatch):
     """Verify PostgresConnector tests database, schema, and table access."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "connector_allow_private_hosts", "10.0.0.5")
     mock_session = AsyncMock()
     connector = PostgresConnector(
         session=mock_session,
@@ -435,6 +452,8 @@ async def test_sync_engine_skips_unchanged_and_reprocesses_changed():
     fake_source.organization_id = uuid.uuid4()
     fake_source.workspace_id = "default"
     fake_source.connection_config = {"repo": "org/repo"}
+    fake_source.scope_config = {}
+    fake_source.config_revision = 1
     fake_source.documents = []
     
     mock_doc = MagicMock()
@@ -452,6 +471,7 @@ async def test_sync_engine_skips_unchanged_and_reprocesses_changed():
     
     # 1. Sync with changed document (is_changed = True)
     mock_connector = MagicMock()
+    mock_connector.last_sync_meta = {"inventory_complete": True, "warnings": [], "errors": []}
     mock_connector.sync = AsyncMock(return_value=[(mock_doc, mock_version, True)])
     
     with patch.object(engine, "_authorize_source", AsyncMock()), patch.object(engine, "get_connector_for_source", return_value=mock_connector):
@@ -485,24 +505,25 @@ async def test_sync_engine_skips_unchanged_and_reprocesses_changed():
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_per_connection_lock_prevents_overlap():
-    """Verify that multiple concurrent sync requests for the same source don't overlap."""
-    source_id = uuid.uuid4()
-    _SYNC_LOCKS[source_id] = asyncio.Lock()
-    lock = _SYNC_LOCKS[source_id]
-    
-    order = []
-    
-    async def delayed_sync():
-        async with lock:
-            order.append("start")
-            await asyncio.sleep(0.05)
-            order.append("end")
+    """Verify PostgreSQL advisory lock rejects overlapping sync attempts for the same source."""
+    from unittest.mock import patch
 
-    # Run two concurrent tasks on the same source
-    await asyncio.gather(delayed_sync(), delayed_sync())
-    
-    # Must execute sequentially: start, end, start, end
-    assert order == ["start", "end", "start", "end"]
+    source_id = uuid.uuid4()
+    engine = SyncEngine(session=AsyncMock())
+
+    mock_guard = AsyncMock()
+    mock_guard.scalar = AsyncMock(return_value=False)
+    mock_ctx = AsyncMock()
+    mock_ctx.__aenter__.return_value = mock_guard
+    mock_ctx.__aexit__.return_value = False
+
+    with patch("app.db.database.AsyncSessionLocal", return_value=mock_ctx):
+        with pytest.raises(ValueError, match="already in progress"):
+            await engine.sync_data_source(source_id)
+
+    mock_guard.scalar.assert_awaited_once()
+    sql_text = str(mock_guard.scalar.call_args.args[0])
+    assert "pg_try_advisory_xact_lock" in sql_text
 
 
 # ---------------------------------------------------------------------------

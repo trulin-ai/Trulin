@@ -19,6 +19,29 @@ class Settings(BaseSettings):
     enable_dev_identities: bool = False
     secret_key: str = "context-trust-master-encryption-secret-key-32b"
     credential_encryption_key: str | None = None
+    credential_encryption_keys: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CREDENTIAL_ENCRYPTION_KEYS", "TRULIN_CREDENTIAL_ENCRYPTION_KEYS"),
+    )
+    credential_encryption_active_kid: str = Field(
+        default="v1",
+        validation_alias=AliasChoices("CREDENTIAL_ENCRYPTION_ACTIVE_KID", "TRULIN_CREDENTIAL_ENCRYPTION_ACTIVE_KID"),
+    )
+    connector_allow_private_hosts: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CONNECTOR_ALLOW_PRIVATE_HOSTS", "TRULIN_CONNECTOR_ALLOW_PRIVATE_HOSTS"),
+    )
+    connector_allow_plaintext_db: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("CONNECTOR_ALLOW_PLAINTEXT_DB", "TRULIN_CONNECTOR_ALLOW_PLAINTEXT_DB"),
+    )
+    connector_llm_provider: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CONNECTOR_LLM_PROVIDER", "TRULIN_CONNECTOR_LLM_PROVIDER"),
+    )
+    connector_sync_lease_seconds: int = 300
+    connector_sync_max_retries: int = 3
+    connector_max_response_bytes: int = 10 * 1024 * 1024  # 10 MiB
 
     # MCP Permit Keyring (supports JSON {"v1": "..."} or "v1:secret1,v2:secret2", plus single-key fallback)
     mcp_permit_keys: str | None = Field(

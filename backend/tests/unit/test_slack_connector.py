@@ -496,7 +496,12 @@ async def test_sync_downloads_and_ingests_document_content():
         return_value=(MagicMock(), MagicMock(), MagicMock(), True)
     )
 
-    results = await connector.sync()
+    from unittest.mock import patch
+    with patch(
+        "app.core.outbound_security.socket.getaddrinfo",
+        return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+    ):
+        results = await connector.sync()
     # 2 documents should be ingested: 1 for Slack Thread, 1 for the attached file!
     assert len(results) == 2
 

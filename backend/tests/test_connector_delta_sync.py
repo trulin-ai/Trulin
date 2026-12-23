@@ -65,6 +65,12 @@ async def test_connector_initial_sync_and_deduplication():
             source_data = create_res.json()
             source_id = source_data["id"]
 
+            # Mark source server-verified for sync delta test (POST /v1/sources always starts disconnected).
+            from app.db.models.data_source import DataSource
+            src_row = await session.get(DataSource, uuid.UUID(source_id))
+            src_row.connection_config = {**(src_row.connection_config or {}), "connection_status": "connected"}
+            await session.commit()
+
             try:
                 # 2. First Sync: Ingests documents and extracts claims
                 sync1_res = await client.post(f"/v1/sources/{source_id}/sync?use_mock_llm=true", headers=auth_headers)
@@ -136,6 +142,11 @@ async def test_universal_driver_content_hash_deduplication():
             )
             assert create_res.status_code in (200, 201)
             source_id = create_res.json()["id"]
+
+            from app.db.models.data_source import DataSource
+            src_row2 = await session.get(DataSource, uuid.UUID(source_id))
+            src_row2.connection_config = {**(src_row2.connection_config or {}), "connection_status": "connected"}
+            await session.commit()
 
             try:
                 # 1. First sync -> creates document

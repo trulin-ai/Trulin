@@ -61,7 +61,7 @@ async def test_postgres_connector_test_and_sync():
             [{"constraint_type": "PRIMARY KEY", "constraint_name": "pk_orders", "column_name": "order_id"}],  # constraints
         ]
 
-        with patch("asyncpg.connect", new_callable=AsyncMock) as mock_connect:
+        with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("asyncpg.connect", new_callable=AsyncMock) as mock_connect:
             mock_connect.return_value = mock_conn
             test_res = await connector.test_connection()
             assert test_res["success"] is True
@@ -124,7 +124,7 @@ async def test_kafka_connector_test_and_sync():
             "schema": '{"fields": [{"name": "order_id", "type": "string"}]}',
         }
 
-        with patch("httpx.AsyncClient.get") as mock_get:
+        with patch("app.core.outbound_security.settings.connector_allow_private_hosts", "localhost"), patch("httpx.AsyncClient.get") as mock_get:
             mock_get.side_effect = [mock_resp_subjects, mock_resp_schema]
             synced = await connector.sync()
             assert len(synced) >= 1
@@ -179,7 +179,10 @@ async def test_salesforce_connector_test_and_sync():
             "fields": [{"name": "ContractNumber", "label": "Contract Number", "type": "string"}],
         }
 
-        with patch("httpx.AsyncClient.post", return_value=mock_token_resp):
+        with patch(
+            "app.core.outbound_security.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+        ), patch("httpx.AsyncClient.post", return_value=mock_token_resp):
             test_res = await connector.test_connection()
             assert test_res["success"] is True
 
@@ -236,7 +239,7 @@ async def test_mongodb_connector_test_and_sync():
         mock_client.__getitem__.return_value = mock_db
         mock_client.close = MagicMock()
 
-        with patch("motor.motor_asyncio.AsyncIOMotorClient", return_value=mock_client):
+        with patch("app.core.outbound_security.resolve_and_pin_db_target", side_effect=lambda h, p: (h, "93.184.216.34", p)), patch("motor.motor_asyncio.AsyncIOMotorClient", return_value=mock_client):
             test_res = await connector.test_connection()
             assert test_res["success"] is True
 
@@ -267,9 +270,11 @@ async def test_api_test_connection_endpoint():
         )
         assert res_k.status_code == 200
         data_k = res_k.json()
-        assert data_k["success"] is True
+        # Bare Kafka broker without Schema Registry is honestly unverified (never fabricated success).
+        assert data_k["success"] is False
+        assert data_k["status"] == "unverified"
 
-        # Test Universal catalog connector pre-flight endpoint
+        # Test Universal catalog connector pre-flight endpoint (non-HTTP target is honestly unverified).
         res_sf = await client.post(
             "/v1/sources/test-connection",
             json={
@@ -281,4 +286,5 @@ async def test_api_test_connection_endpoint():
             },
         )
         assert res_sf.status_code == 200
-        assert res_sf.json()["success"] is True
+        assert res_sf.json()["success"] is False
+        assert res_sf.json()["status"] == "unverified"

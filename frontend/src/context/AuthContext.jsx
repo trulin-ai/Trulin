@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 
 const AuthContext = createContext(null);
 
@@ -120,6 +120,8 @@ export function AuthProvider({ children }) {
   const [authModalTab, setAuthModalTab] = useState('login'); // 'login' | 'sso' | 'register' | 'personas'
   const [deviceId] = useState(() => getOrCreateDeviceId());
   const [sessionSupersededNotice, setSessionSupersededNotice] = useState(null);
+  const [ssoError, setSsoError] = useState(null);
+  const oauthExchangeStartedRef = useRef(false);
 
   // Broadcast sync events to all other tabs on this device
   const broadcastSyncEvent = (type, payload) => {
@@ -317,22 +319,34 @@ export function AuthProvider({ children }) {
     verifySession();
   }, [token, deviceId]);
 
-  // 3. Handle live OAuth redirect callback (e.g. ?code=... from Google)
+  // 3. Handle live OIDC authorization-code redirect callback (e.g. /auth/callback?code=...&state=...)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || oauthExchangeStartedRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
+    const state = params.get('state');
+    const oauthErr = params.get('error');
+    if (oauthErr) {
+      oauthExchangeStartedRef.current = true;
+      setSsoError(params.get('error_description') || 'Google sign-in was cancelled or denied.');
+      window.history.replaceState({}, document.title, '/');
+      return;
+    }
     if (code) {
+      oauthExchangeStartedRef.current = true;
       async function exchangeCode() {
         try {
           setIsLoading(true);
+          setSsoError(null);
           const redirectUri = window.location.origin + window.location.pathname;
           const res = await fetch('/v1/auth/sso/callback', {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               provider: 'google',
-              code: code,
+              code,
+              state,
               redirect_uri: redirectUri,
               device_id: deviceId,
             })
@@ -343,11 +357,14 @@ export function AuthProvider({ children }) {
             window.history.replaceState({}, document.title, '/');
           } else {
             const err = await res.json().catch(() => ({}));
+            setSsoError(err.detail || 'Google sign-in verification failed.');
             console.error('OAuth callback failed:', err);
-            window.history.replaceState({}, document.title, window.location.pathname);
+            window.history.replaceState({}, document.title, '/');
           }
         } catch (err) {
+          setSsoError('Unable to reach authentication server during Google sign-in.');
           console.error('OAuth callback network error:', err);
+          window.history.replaceState({}, document.title, '/');
         } finally {
           setIsLoading(false);
         }
@@ -454,57 +471,26 @@ export function AuthProvider({ children }) {
 
   const loginWithSSO = async (provider, customOptions = {}) => {
     try {
-      // 1. Inquire provider authorization endpoint
+      setSsoError(null);
       const currentRedirectUri = `${window.location.origin}/auth/callback`;
-      const authRes = await fetch(`/v1/auth/sso/authorize/${provider}?redirect_uri=${encodeURIComponent(currentRedirectUri)}`);
+      const authRes = await fetch(
+        `/v1/auth/sso/authorize/${encodeURIComponent(provider)}?redirect_uri=${encodeURIComponent(currentRedirectUri)}`,
+        { credentials: 'include' }
+      );
       if (!authRes.ok) {
-        const err = await authRes.json();
+        const err = await authRes.json().catch(() => ({}));
         throw new Error(err.detail || `Failed to initiate ${provider} SSO authorization`);
       }
       const authData = await authRes.json();
 
       if (!authData.is_sandbox && authData.authorization_url && !customOptions.sandboxEmail) {
-        // Production live OAuth redirect
         window.location.href = authData.authorization_url;
         return;
       }
 
-      // 2. Sandbox / Developer mock flow for instant local testing
-      const callbackPayload = {
-        provider,
-        code: `sandbox_code_${Date.now()}`,
-        mock_email: customOptions.sandboxEmail || (
-          provider === 'google'
-            ? 'sarah.chen@google.com'
-            : provider === 'microsoft'
-            ? 'marcus.vance@microsoft.com'
-            : 'compliance@okta.com'
-        ),
-        mock_name: customOptions.sandboxName || (
-          provider === 'google'
-            ? 'Sarah Chen (Google Workspace)'
-            : provider === 'microsoft'
-            ? 'Marcus Vance (Entra ID)'
-            : 'Enterprise Okta User'
-        ),
-        device_id: deviceId
-      };
-
-      const cbRes = await fetch('/v1/auth/sso/callback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(callbackPayload)
-      });
-
-      if (!cbRes.ok) {
-        const err = await cbRes.json();
-        throw new Error(err.detail || 'SSO authentication failed');
-      }
-
-      const data = await cbRes.json();
-      handleAuthSuccess(data);
-      return data;
+      throw new Error('Verified SSO is unavailable for this provider.');
     } catch (err) {
+      setSsoError(err.message || 'SSO authentication failed.');
       console.error('SSO login error:', err);
       throw err;
     }
@@ -750,6 +736,8 @@ export function AuthProvider({ children }) {
         deviceId,
         sessionSupersededNotice,
         setSessionSupersededNotice,
+        ssoError,
+        setSsoError,
         broadcastSyncEvent,
         login,
         register,

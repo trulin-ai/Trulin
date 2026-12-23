@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.outbound_security import (
+    OutboundNetworkError,
+    safe_http_request,
+    validate_db_target,
+)
 from app.db.enums import SourceIntent
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
@@ -75,7 +80,7 @@ class UniversalConnectorDriver(BaseConnector):
                 "details": {"connector": self.meta.name, "family": family},
             }
 
-        # If it's an HTTP/REST based endpoint, test live connectivity
+        # If it's an HTTP/REST based endpoint, test live connectivity safely
         if str(endpoint).startswith(("http://", "https://")):
             try:
                 headers = {}
@@ -83,43 +88,87 @@ class UniversalConnectorDriver(BaseConnector):
                 if api_key:
                     headers["Authorization"] = f"Bearer {api_key}"
 
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    resp = await client.get(endpoint, headers=headers)
+                status_code, _, _ = await safe_http_request("GET", str(endpoint), headers=headers, timeout=8.0)
+                if status_code >= 400:
                     return {
-                        "success": True,
-                        "status": "ok",
-                        "message": f"Successfully connected to {self.meta.name} endpoint at {endpoint} (HTTP {resp.status_code}).",
+                        "success": False,
+                        "status": "error",
+                        "message": f"{self.meta.name} endpoint responded with HTTP {status_code}.",
                         "details": {
                             "connector_id": self.meta.id,
                             "connector_name": self.meta.name,
                             "family": family,
-                            "status_code": resp.status_code,
+                            "status_code": status_code,
                             "tested_at": datetime.now(timezone.utc).isoformat(),
                         },
                     }
+                return {
+                    "success": True,
+                    "status": "ok",
+                    "message": f"Successfully connected to {self.meta.name} endpoint (HTTP {status_code}).",
+                    "details": {
+                        "connector_id": self.meta.id,
+                        "connector_name": self.meta.name,
+                        "family": family,
+                        "status_code": status_code,
+                        "tested_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                }
+            except OutboundNetworkError as e:
+                return {
+                    "success": False,
+                    "status": "blocked",
+                    "message": f"Connection blocked by outbound security policy: {str(e)}",
+                    "details": {
+                        "connector_id": self.meta.id,
+                        "error_code": "outbound_policy_blocked",
+                    },
+                }
             except Exception as e:
                 return {
                     "success": False,
                     "status": "error",
-                    "message": f"Connection to {self.meta.name} endpoint failed: {str(e)}",
-                    "details": {"endpoint": endpoint},
+                    "message": f"Connection to {self.meta.name} endpoint failed: {type(e).__name__}.",
+                    "details": {"connector_id": self.meta.id},
                 }
 
-        # For host/port configurations, report connection parameters verified
-        port = self.config.get("port") or self.meta.default_port or 443
+        # Non-HTTP universal connectors do not have a dedicated protocol probe; never fabricate success.
+        raw_port = self.config.get("port") or self.meta.default_port or 443
+        try:
+            port = int(raw_port)
+        except (TypeError, ValueError):
+            return {
+                "success": False,
+                "status": "error",
+                "message": f"Invalid port configured for {self.meta.name}.",
+                "details": {"connector_id": self.meta.id},
+            }
+        host = str(endpoint).split("://")[-1].split("/")[0].split(":")[0]
+        try:
+            validate_db_target(host, port, resolve_dns=False)
+        except OutboundNetworkError as e:
+            return {
+                "success": False,
+                "status": "blocked",
+                "message": f"Target blocked by outbound security policy: {str(e)}",
+                "details": {"connector_id": self.meta.id, "error_code": "outbound_policy_blocked"},
+            }
         database = self.config.get("database") or self.config.get("workspace") or self.config.get("project") or "default"
 
         return {
-            "success": True,
-            "status": "ok",
-            "message": f"Successfully validated connection parameters for {self.meta.name} ({endpoint}:{port}/{database}).",
+            "success": False,
+            "status": "unverified",
+            "message": (
+                f"Live connectivity verification is not yet implemented for {self.meta.name} "
+                f"({host}:{port}/{database}). Configuration syntax passed policy checks."
+            ),
             "details": {
                 "connector_id": self.meta.id,
                 "connector_name": self.meta.name,
                 "family": family,
-                "target": f"{endpoint}:{port}/{database}",
+                "target": f"{host}:{port}/{database}",
                 "auth_method": self.meta.default_auth,
-                "monitored_scope": self.meta.monitored_scope,
+                "capability_tier": "catalog_universal",
                 "tested_at": datetime.now(timezone.utc).isoformat(),
             },
         }
@@ -176,23 +225,29 @@ class UniversalConnectorDriver(BaseConnector):
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.get(endpoint, headers=headers)
-                if resp.status_code >= 400:
-                    return await self._sync_configured_target(endpoint)
+        status_code, _, raw_bytes = await safe_http_request("GET", endpoint, headers=headers, timeout=8.0)
+        if status_code >= 400:
+            raise RuntimeError(f"{self.meta.name} live endpoint returned HTTP {status_code}.")
 
-                content_text = resp.text
-                try:
-                    parsed = resp.json()
-                    content_text = json.dumps(parsed, indent=2)
-                except Exception:
-                    pass
+        content_text = raw_bytes.decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(content_text)
+            content_text = json.dumps(parsed, indent=2)
         except Exception:
-            return await self._sync_configured_target(endpoint)
+            pass
 
         folder_id = await self._resolve_source_folder_id()
         title = f"{self.meta.name} API Contract: {self.config.get('database') or self.meta.id}"
+        safe_metadata = {
+            "connector_id": self.meta.id,
+            "connector_name": self.meta.name,
+            "family": self.meta.family,
+            "category": self.meta.category,
+            "endpoint": endpoint,
+        }
+        for key in ("database", "schema", "project", "workspace"):
+            if key in self.config and isinstance(self.config[key], str):
+                safe_metadata[key] = self.config[key]
         doc_in = DocumentCreate(
             organization_id=self.organization_id,
             source_id=self.source_id,
@@ -202,15 +257,10 @@ class UniversalConnectorDriver(BaseConnector):
             content=f"# {self.meta.name} Live API Contract\n\nEndpoint: `{endpoint}`\n\n```json\n{content_text[:3000]}\n```",
             document_type="api_contract",
             external_id=f"{self.meta.id}://{self.source_id}/{endpoint}",
-            metadata={
-                "connector_id": self.meta.id,
-                "connector_name": self.meta.name,
-                "family": self.meta.family,
-                "category": self.meta.category,
-                **self.config,
-            },
+            metadata=safe_metadata,
         )
         doc, ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(doc_in)
+        self.last_sync_meta = {"inventory_complete": True, "warnings": [], "errors": [], "next_cursor": None}
         return [(doc, ver)]
 
     async def _sync_configured_target(self, endpoint: str) -> list[tuple[Document, DocumentVersion]]:
@@ -248,6 +298,7 @@ class UniversalConnectorDriver(BaseConnector):
             },
         )
         doc, ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(doc_in)
+        self.last_sync_meta = {"inventory_complete": True, "warnings": [], "errors": [], "next_cursor": None}
         return [(doc, ver)]
 
     async def discover_assets(self) -> list[DiscoveredAsset]:

@@ -2,6 +2,7 @@ import uuid
 from typing import Any, Sequence
 
 import httpx
+from app.core.outbound_security import create_pinned_http_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.document import Document
@@ -57,7 +58,9 @@ class SalesforceConnector(BaseConnector):
             }
 
         try:
-            token_url = f"{self.instance_url}/services/oauth2/token"
+            from app.core.outbound_security import validate_outbound_url
+            valid_url = validate_outbound_url(self.instance_url, resolve_dns=True).rstrip("/")
+            token_url = f"{valid_url}/services/oauth2/token"
             payload = {
                 "grant_type": "password",
                 "client_id": self.client_id,
@@ -65,75 +68,45 @@ class SalesforceConnector(BaseConnector):
                 "username": self.username,
                 "password": f"{self.password}{self.security_token}",
             }
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with create_pinned_http_client(timeout=10.0) as client:
                 resp = await client.post(token_url, data=payload)
                 if resp.status_code == 200:
                     token_data = resp.json()
                     return {
                         "success": True,
                         "status": "ok",
-                        "message": f"Successfully authenticated with Salesforce instance at {self.instance_url}",
+                        "message": "Successfully authenticated with Salesforce instance.",
                         "details": {
-                            "instance_url": token_data.get("instance_url", self.instance_url),
                             "api_version": self.api_version,
-                            "user_id": token_data.get("id"),
                             "issued_at": token_data.get("issued_at"),
                         },
                     }
-                else:
-                    return {
-                        "success": False,
-                        "status": "error",
-                        "message": f"Salesforce authentication failed: HTTP {resp.status_code} - {resp.text}",
-                        "details": {"instance_url": self.instance_url},
-                    }
+                return {
+                    "success": False,
+                    "status": "error",
+                    "message": f"Salesforce authentication failed: HTTP {resp.status_code}.",
+                    "details": {"status_code": resp.status_code},
+                }
         except Exception as e:
             return {
                 "success": False,
                 "status": "error",
-                "message": f"Salesforce connection error: {str(e)}",
-                "details": {"instance_url": self.instance_url},
+                "message": f"Salesforce connection error: {type(e).__name__}.",
+                "details": {},
             }
 
     async def sync(self) -> Sequence[tuple[Document, DocumentVersion]]:
-        """Sync live Salesforce objects, field attributes, and approval governance rules or contract."""
-        if self.client_id and self.password:
-            try:
-                live = await self._sync_live_salesforce()
-                if live:
-                    return live
-            except Exception as e:
-                print(f"Notice: Live Salesforce sync failed ({e}), generating contract.")
-
-        # Standard CRM Contract Fallback
-        content = (
-            f"# Salesforce CRM Contract: {self.instance_url}\n\n"
-            f"**Connector**: `Salesforce CRM` | **Instance**: `{self.instance_url}`\n\n"
-            f"## Monitored Objects & Constraints\n"
-            f"- Account, Opportunity, Case, Contract lifecycle constraints.\n"
-            f"- Customer Tier SLA: Enterprise accounts require active TAM assignment.\n"
-            f"- Approval Matrix: Discounts exceeding 25% require VP Finance approval."
-        )
-        doc_in = DocumentCreate(
-            organization_id=self.organization_id,
-            source_id=self.source_id,
-            owner_id=self.owner_id,
-            title=f"Salesforce CRM Contract ({', '.join(self.objects[:3])})",
-            content=content,
-            document_type="crm_contract",
-            external_id=f"salesforce://{self.instance_url}/schema",
-            metadata={
-                "connector": "salesforce",
-                "instance_url": self.instance_url,
-                "objects": self.objects,
-                "owner_id": str(self.owner_id) if self.owner_id else None,
-            },
-        )
-        doc, ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(doc_in)
-        return [(doc, ver)]
+        """Sync live Salesforce objects via REST API. Never fabricates offline policy contracts."""
+        if not (self.client_id and self.client_secret and self.username and self.password):
+            raise RuntimeError(
+                "Salesforce live sync requires 'instance_url', 'client_id', 'client_secret', 'username', and 'password'."
+            )
+        return await self._sync_live_salesforce()
 
     async def _sync_live_salesforce(self) -> list[tuple[Document, DocumentVersion]]:
-        token_url = f"{self.instance_url}/services/oauth2/token"
+        from app.core.outbound_security import validate_outbound_url
+        valid_url = validate_outbound_url(self.instance_url, resolve_dns=True).rstrip("/")
+        token_url = f"{valid_url}/services/oauth2/token"
         payload = {
             "grant_type": "password",
             "client_id": self.client_id,
@@ -142,7 +115,7 @@ class SalesforceConnector(BaseConnector):
             "password": f"{self.password}{self.security_token}",
         }
         synced = []
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with create_pinned_http_client(timeout=15.0) as client:
             auth_resp = await client.post(token_url, data=payload)
             if auth_resp.status_code != 200:
                 raise RuntimeError(f"Salesforce OAuth failed: {auth_resp.text}")

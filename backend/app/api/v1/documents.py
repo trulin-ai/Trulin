@@ -264,8 +264,14 @@ async def _ensure_source_exists(db, organization_id, source_id, workspace_id):
     from app.api.resource_access import workspace_sources
     if source_id:
         allowed = workspace_sources(db, (organization_id, workspace_id))
-        if not await db.scalar(allowed.where(DataSource.id == source_id)):
+        target_src = await db.scalar(select(DataSource).where(DataSource.id == source_id, DataSource.id.in_(allowed)))
+        if not target_src:
             raise HTTPException(404, "Source not found.")
+        if (target_src.source_type or "").lower().strip() not in ("file", "upload", "local_file"):
+            raise HTTPException(
+                403,
+                "Manual documents cannot be created or versioned inside a managed connector source.",
+            )
         return source_id
 
     # Find existing 'file' upload source for this specific organization

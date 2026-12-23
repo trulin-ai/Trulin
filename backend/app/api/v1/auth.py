@@ -1,7 +1,7 @@
 import logging
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -452,19 +452,33 @@ async def list_sso_providers():
 @router.get("/sso/authorize/{provider}", response_model=SSOAuthorizeResponse)
 async def get_sso_authorize_url(
     provider: str,
+    request: Request,
+    response: Response,
     redirect_uri: Optional[str] = None,
 ):
     """Generate authorization redirect URL for an identity provider."""
-    return SSOService.get_authorization_url(provider=provider, redirect_uri=redirect_uri)
+    return SSOService.get_authorization_url(
+        provider=provider,
+        redirect_uri=redirect_uri,
+        request=request,
+        response=response,
+    )
 
 
 @router.post("/sso/callback", response_model=TokenResponse)
 async def handle_sso_callback(
     req: SSOCallbackRequest,
+    request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
-    """Process OAuth2/OIDC code exchange or sandbox token exchange and auto-provision user."""
-    return await SSOService.exchange_and_login(db=db, req=req)
+    """Process transaction-bound OAuth2/OIDC code exchange and auto-provision verified user."""
+    return await SSOService.exchange_and_login(
+        db=db,
+        req=req,
+        request=request,
+        response=response,
+    )
 
 
 @router.post("/sso/sandbox-login", response_model=TokenResponse)
