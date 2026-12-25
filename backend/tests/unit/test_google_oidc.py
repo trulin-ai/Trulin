@@ -319,3 +319,81 @@ async def test_valid_google_token_rejected_for_inactive_user(monkeypatch):
                 response=Response(),
             )
     assert exc.value.status_code == 403
+
+
+def test_sso_allowed_redirect_uris_exact_allowlist(monkeypatch):
+    _configure_google(monkeypatch)
+    monkeypatch.setattr(
+        settings,
+        "sso_allowed_redirect_uris",
+        "https://app.trulin.ai/auth/callback, https://trulin.vercel.app/auth/callback , http://localhost:4000/auth/callback",
+    )
+    allowed = settings.get_allowed_sso_redirect_uris()
+    assert allowed == [
+        "http://localhost:4000/auth/callback",
+        "https://app.trulin.ai/auth/callback",
+        "https://trulin.vercel.app/auth/callback",
+    ]
+    assert SSOService._resolve_google_redirect_uri("https://app.trulin.ai/auth/callback") == "https://app.trulin.ai/auth/callback"
+    assert SSOService._resolve_google_redirect_uri("https://trulin.vercel.app/auth/callback") == "https://trulin.vercel.app/auth/callback"
+    assert SSOService._resolve_google_redirect_uri("http://localhost:4000/auth/callback") == "http://localhost:4000/auth/callback"
+    for bad in (
+        "https://app.trulin.ai/auth/callback/",
+        "https://app.trulin.ai/auth/callback?next=/admin",
+        "https://app.trulin.ai/auth/callback#frag",
+        "https://evil.trulin.ai/auth/callback",
+        "http://app.trulin.ai/auth/callback",
+    ):
+        with pytest.raises(HTTPException) as exc:
+            SSOService._resolve_google_redirect_uri(bad)
+        assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_google_http_client_hardened_and_cold_jwks_prefetched(monkeypatch):
+    _configure_google(monkeypatch)
+    private_key, jwk = _generate_rsa_key_and_jwk("kid-prefetch")
+    auth, cookie_val, _query, _resp = _start_google_tx()
+    tx = SSOService._verify_oidc_tx(cookie_val)
+    id_token = _mock_google_id_token(private_key, kid="kid-prefetch", nonce=tx["nonce"], email="fast@company.com")
+
+    client_kwargs: list[dict] = []
+    jwks_get_calls = 0
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            client_kwargs.append(kwargs)
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, data):
+            return SimpleNamespace(status_code=200, json=lambda: {"id_token": id_token})
+        async def get(self, url):
+            nonlocal jwks_get_calls
+            jwks_get_calls += 1
+            return SimpleNamespace(
+                status_code=200,
+                raise_for_status=lambda: None,
+                json=lambda: {"keys": [jwk]},
+            )
+
+    fake_db = AsyncMock()
+    empty_result = MagicMock()
+    empty_result.scalar_one_or_none.return_value = None
+    fake_db.execute.return_value = empty_result
+
+    with patch("app.services.sso_service.httpx.AsyncClient", _FakeClient), \
+         patch.object(SSOService, "_resolve_or_create_tenant_and_user", AsyncMock(return_value={"ok": True})):
+        res = await SSOService.exchange_and_login(
+            db=fake_db,
+            req=SSOCallbackRequest(provider="google", code="code-fast", state=auth.state),
+            request=_make_fake_request(cookies={SSOService.OIDC_TX_COOKIE_NAME: cookie_val}),
+            response=Response(),
+        )
+    assert res == {"ok": True}
+    assert jwks_get_calls == 1  # warmed once in parallel, then served from cache
+    assert len(client_kwargs) == 2 and all(
+        kw.get("follow_redirects") is False and kw.get("verify") is True and kw.get("trust_env") is False
+        for kw in client_kwargs
+    )

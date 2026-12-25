@@ -133,6 +133,7 @@ class Settings(BaseSettings):
 
     # Enterprise SSO / OIDC Settings
     sso_redirect_uri: str = "http://localhost:4000/auth/callback"
+    sso_allowed_redirect_uris: str | None = None
     google_client_id: str | None = None
     google_client_secret: str | None = None
     azure_client_id: str | None = None
@@ -196,6 +197,20 @@ class Settings(BaseSettings):
         if self.is_dev_env():
             return ["http://localhost:4000", "http://127.0.0.1:4000", "http://localhost:5173", "http://127.0.0.1:5173"]
         return []
+
+    def get_allowed_sso_redirect_uris(self) -> list[str]:
+        allowed: list[str] = []
+        seen: set[str] = set()
+        candidates: list[str] = []
+        if self.sso_redirect_uri and self.sso_redirect_uri.strip():
+            candidates.append(self.sso_redirect_uri.strip())
+        if self.sso_allowed_redirect_uris and self.sso_allowed_redirect_uris.strip():
+            candidates.extend(u.strip() for u in self.sso_allowed_redirect_uris.split(",") if u.strip())
+        for uri in candidates:
+            if uri not in seen:
+                seen.add(uri)
+                allowed.append(uri)
+        return allowed
 
     def get_permit_keyring(self) -> Tuple[str, Dict[str, str]]:
         """

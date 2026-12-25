@@ -222,29 +222,39 @@ export function AuthProvider({ children }) {
   };
 
   useEffect(() => {
+    let cancelled = false;
     async function initAuth() {
       try {
-        await refreshPersonas();
-        // 2. Fetch SSO providers
-        const ssoRes = await fetch('/v1/auth/sso/providers');
-        if (ssoRes.ok) {
+        const [, ssoRes] = await Promise.all([
+          refreshPersonas(),
+          fetch('/v1/auth/sso/providers').catch(() => null),
+        ]);
+        if (!cancelled && ssoRes && ssoRes.ok) {
           const ssoData = await ssoRes.json();
           setSsoProviders(ssoData);
-        }
-        // 3. Fetch RBAC matrix
-        const rbacRes = await fetch('/v1/auth/permissions/matrix');
-        if (rbacRes.ok) {
-          const rbacData = await rbacRes.json();
-          setRbacMatrix(rbacData);
         }
       } catch (err) {
         console.warn('Failed to init auth metadata:', err);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }
     initAuth();
+    return () => { cancelled = true; };
   }, []);
+
+  // Load RBAC matrix only once authenticated (avoids blocking sign-in screen).
+  useEffect(() => {
+    if (!token || rbacMatrix) return;
+    let cancelled = false;
+    fetch('/v1/auth/permissions/matrix')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setRbacMatrix(data);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [token, rbacMatrix]);
 
   const [simulatedRole, setSimulatedRole] = useState(null);
 
@@ -277,7 +287,26 @@ export function AuthProvider({ children }) {
     }
   }, [user, simulatedRole, rbacMatrix, effectiveRole]);
 
-  // 2. Validate token and load user profile if token exists
+  const refreshSessionToken = async () => {
+    const refreshToken = localStorage.getItem('ctl_refresh_token');
+    if (!refreshToken) return false;
+    try {
+      const res = await fetch('/v1/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (!data?.access_token) return false;
+      handleAuthSuccess(data);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // 2. Validate token and load user profile if token exists (with silent refresh fallback)
   useEffect(() => {
     if (!token) return;
     async function verifySession() {
@@ -301,15 +330,21 @@ export function AuthProvider({ children }) {
             localStorage.setItem('ctl_org', JSON.stringify(orgData));
           }
         } else if (res.status === 401 || res.status === 403 || res.status === 404) {
+          let isSuperseded = false;
           try {
             const errJson = await res.json();
             if (errJson?.detail && typeof errJson.detail === 'string' && errJson.detail.includes('SESSION_SUPERSEDED')) {
+              isSuperseded = true;
               setSessionSupersededNotice(
                 'Your account was signed into on another device. In compliance with enterprise security policy, only one active device session is permitted.'
               );
               broadcastSyncEvent('SESSION_SUPERSEDED');
             }
           } catch {}
+          if (res.status === 401 && !isSuperseded) {
+            const refreshed = await refreshSessionToken();
+            if (refreshed) return;
+          }
           logout(false);
         }
       } catch (err) {
@@ -374,10 +409,13 @@ export function AuthProvider({ children }) {
   }, [deviceId]);
 
   const handleAuthSuccess = (data) => {
-    const { access_token, user: userData, organizations: orgs, pending_invitations: invites, is_new_user } = data;
+    const { access_token, refresh_token, user: userData, organizations: orgs, pending_invitations: invites, is_new_user } = data;
     setToken(access_token);
     setUser(userData);
     localStorage.setItem('ctl_token', access_token);
+    if (refresh_token) {
+      localStorage.setItem('ctl_refresh_token', refresh_token);
+    }
     localStorage.setItem('ctl_user', JSON.stringify(userData));
     let orgData = null;
     if (userData && userData.organization_id) {
@@ -683,6 +721,7 @@ export function AuthProvider({ children }) {
     setMyInvitations([]);
     setIsNewUser(false);
     localStorage.removeItem('ctl_token');
+    localStorage.removeItem('ctl_refresh_token');
     localStorage.removeItem('ctl_user');
     localStorage.removeItem('ctl_org');
     localStorage.removeItem('ctl_my_orgs');
