@@ -141,6 +141,7 @@ export default function LiveConnectorsHub({
   dbDocuments = [],
   syncingSourceId,
   onSyncSource,
+  onVerifySource,
   onDisconnectSource,
   onUpdateSchedule,
   onViewDocuments,
@@ -159,6 +160,17 @@ export default function LiveConnectorsHub({
   const [runsLoadingId, setRunsLoadingId] = useState(null);
   const [runsErrorBySource, setRunsErrorBySource] = useState({});
   const [rotatingSourceId, setRotatingSourceId] = useState(null);
+  const [verifyingSourceId, setVerifyingSourceId] = useState(null);
+
+  const handleVerifyClick = async (sourceId, sourceName) => {
+    if (!onVerifySource) return;
+    setVerifyingSourceId(sourceId);
+    try {
+      await onVerifySource(sourceId, sourceName);
+    } finally {
+      setVerifyingSourceId(null);
+    }
+  };
 
   const toggleRunHistory = async (sourceId) => {
     if (expandedRunsSourceId === sourceId) {
@@ -222,9 +234,7 @@ export default function LiveConnectorsHub({
   const activeCount = useMemo(
     () =>
       liveConfiguredSources.filter(
-        (s) =>
-          (s.connection_config?.connection_status || s.status) === 'connected' ||
-          s.status === 'active'
+        (s) => (s.connection_config?.connection_status || '').toLowerCase() === 'connected'
       ).length,
     [liveConfiguredSources]
   );
@@ -776,24 +786,45 @@ export default function LiveConnectorsHub({
                     {/* Actions */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          onClick={() => onSyncSource?.(src.id, src.name)}
-                          disabled={isSyncing}
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '7px',
-                            border: isSyncing ? '1px solid #E5E7EB' : 'none',
-                            backgroundColor: isSyncing ? '#F8FAFC' : '#EA580C',
-                            color: isSyncing ? '#475569' : '#FFFFFF',
-                            fontSize: '0.74rem',
-                            fontWeight: 600,
-                            cursor: isSyncing ? 'wait' : 'pointer',
-                            transition: 'all 0.15s ease',
-                          }}
-                        >
-                          {isSyncing ? 'Syncing...' : isFailed ? 'Retry sync' : 'Sync now'}
-                        </button>
+                        {!isConnected && !isSyncing && !isQueued && onVerifySource ? (
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyClick(src.id, src.name)}
+                            disabled={verifyingSourceId === src.id}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '7px',
+                              border: verifyingSourceId === src.id ? '1px solid #E5E7EB' : 'none',
+                              backgroundColor: verifyingSourceId === src.id ? '#F8FAFC' : '#EA580C',
+                              color: verifyingSourceId === src.id ? '#475569' : '#FFFFFF',
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              cursor: verifyingSourceId === src.id ? 'wait' : 'pointer',
+                              transition: 'all 0.15s ease',
+                            }}
+                          >
+                            {verifyingSourceId === src.id ? 'Verifying...' : 'Verify & Connect'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onSyncSource?.(src.id, src.name)}
+                            disabled={isSyncing}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '7px',
+                              border: isSyncing ? '1px solid #E5E7EB' : 'none',
+                              backgroundColor: isSyncing ? '#F8FAFC' : '#EA580C',
+                              color: isSyncing ? '#475569' : '#FFFFFF',
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              cursor: isSyncing ? 'wait' : 'pointer',
+                              transition: 'all 0.15s ease',
+                            }}
+                          >
+                            {isSyncing ? 'Syncing...' : isFailed ? 'Retry sync' : 'Sync now'}
+                          </button>
+                        )}
 
                         <button
                           type="button"
