@@ -1896,7 +1896,11 @@ export default function ConnectDataSourceWizard({
                     >
                       {discoveredItemsList.length > 0 ? (
                         <div>
-                          <strong>Discovered items:</strong> {discoveredItemsList.slice(0, 10).join(', ')}
+                          <strong>Discovered items:</strong>{' '}
+                          {discoveredItemsList
+                            .slice(0, 10)
+                            .map((item) => (typeof item === 'string' ? item : (item?.name || item?.path || item?.title || item?.asset_id || item?.id || 'Resource')))
+                            .join(', ')}
                           {discoveredItemsList.length > 10 ? ` (+${discoveredItemsList.length - 10} more)` : ''}
                         </div>
                       ) : (
