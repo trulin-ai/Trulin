@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.api.resource_access import workspace_access, workspace_sources
 from app.core.encryption import (
     CredentialDecryptionError,
+    CredentialEncryptionError,
     EncryptionService,
     MASKED_SECRET_VALUE,
     is_masked_secret,
@@ -279,7 +280,13 @@ def _secure_and_validate_config(
 
     persisted_config = dict(clean_cfg)
     if action != "clear" and secret_payload:
-        persisted_config["_encrypted_credentials"] = EncryptionService.encrypt_payload(secret_payload)
+        try:
+            persisted_config["_encrypted_credentials"] = EncryptionService.encrypt_payload(secret_payload)
+        except CredentialEncryptionError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Connector credential encryption is not configured on the server.",
+            )
     elif action == "clear":
         persisted_config.pop("_encrypted_credentials", None)
 
@@ -1187,6 +1194,25 @@ async def sync_single_source(
 
         # LC-12: Route inline sync through the EXACT same claimed, fenced, heartbeated queue execution!
         raw_res = await job_queue.execute_run(run.id)
+        if isinstance(raw_res, dict) and "source_id" not in raw_res:
+            # Run was already completed concurrently by a background worker.
+            return SyncResult(
+                run_id=run.id,
+                source_id=source_id,
+                source_name=source_name,
+                source_type=source_type,
+                documents_synced=int(run.documents_synced or 0),
+                documents_created=int(run.documents_created or 0),
+                documents_updated=int(run.documents_updated or 0),
+                documents_skipped=int(run.documents_skipped or 0),
+                documents_deleted=int(run.documents_deleted or 0),
+                claims_extracted=int(run.claims_extracted or 0),
+                conflicts_detected=int(run.conflicts_detected or 0),
+                execution_time_ms=int(run.execution_time_ms or 0),
+                status=str(raw_res.get("status") or "error").lower(),
+                synced_at=run.updated_at or datetime.now(timezone.utc),
+                message=f"Durable sync run {run.id} finished (status={raw_res.get('status')}).",
+            )
         result = SyncResult.model_validate(raw_res)
         if result.status == "success":
             await activity_service.log_activity(
@@ -1211,10 +1237,17 @@ async def sync_single_source(
             )
             await db.commit()
         return result
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Connector sync failed.")
+    except Exception as exc:
+        ref = uuid.uuid4().hex[:8]
+        logger.error("Connector sync failed (source_id=%s, ref=%s, error_type=%s)", source_id, ref, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Connector sync failed (reference ID: {ref}).",
+        )
 
 
 @router.post("/sync-all", response_model=list[SyncResult])
