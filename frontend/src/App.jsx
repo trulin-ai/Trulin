@@ -2076,6 +2076,25 @@ export default function App() {
     }
   };
 
+  const handleVerifySource = async (sourceId, sourceName) => {
+    try {
+      const res = await fetch(`/v1/sources/${sourceId}/test-connection`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      await fetchSources(activeOrg?.id);
+      if (res.ok && data.success) {
+        showToast(`'${sourceName}' verified and connected.`);
+        return true;
+      }
+      showToast(data.message || data.detail || `Verification failed for '${sourceName}'.`, 'error');
+      return false;
+    } catch (e) {
+      showToast(`Error verifying '${sourceName}': ${e.message}`, 'error');
+      return false;
+    }
+  };
+
   const handleDisconnectSource = async (sourceId, sourceName) => {
     if (!window.confirm(`Are you sure you want to disconnect '${sourceName}'?`)) {
       return;
@@ -2150,7 +2169,7 @@ export default function App() {
 
       if (res.ok) {
         const created = await res.json();
-        showToast(`Connected '${created.name}'. Starting initial sync...`);
+        showToast(`Saved '${created.name}'. Verifying connection...`);
         setShowAddSourceModal(false);
         setTestConnectionResult(null);
         // Clear all sensitive secret fields immediately after activation so reopening never displays prior tokens.
@@ -2167,8 +2186,13 @@ export default function App() {
           sfPassword: '',
           sfSecurityToken: '',
         }));
-        const syncOutcome = await handleSyncSource(created.id, created.name);
         setDocExplorerView('connectors');
+        const verified = await handleVerifySource(created.id, created.name);
+        if (!verified) {
+          await fetchSources(activeOrg?.id);
+          return;
+        }
+        const syncOutcome = await handleSyncSource(created.id, created.name);
         await fetchLiveDatabaseRecords(activeOrg?.id);
         await fetchSources(activeOrg?.id);
         if (syncOutcome === 'success') {
@@ -3867,6 +3891,7 @@ export default function App() {
                   dbDocuments={dbDocuments}
                   syncingSourceId={syncingSourceId}
                   onSyncSource={handleSyncSource}
+                  onVerifySource={handleVerifySource}
                   onDisconnectSource={handleDisconnectSource}
                   onUpdateSchedule={handleUpdateSchedule}
                   onViewDocuments={(srcId) => {
