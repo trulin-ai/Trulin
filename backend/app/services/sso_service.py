@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from datetime import datetime, timezone
 import hashlib
@@ -119,22 +120,39 @@ class SSOService:
 
     @classmethod
     def _resolve_google_redirect_uri(cls, requested_redirect_uri: Optional[str]) -> str:
-        configured = (settings.sso_redirect_uri or "").strip()
-        if not configured:
+        allowed = settings.get_allowed_sso_redirect_uris()
+        if not allowed:
             raise HTTPException(status_code=503, detail="Google SSO redirect URI is not configured.")
         if not requested_redirect_uri:
-            return configured
+            return allowed[0]
         req_parsed = urllib.parse.urlsplit(requested_redirect_uri.strip())
-        cfg_parsed = urllib.parse.urlsplit(configured)
-        if (
-            req_parsed.scheme == cfg_parsed.scheme
-            and req_parsed.netloc == cfg_parsed.netloc
-            and req_parsed.path == cfg_parsed.path
-            and not req_parsed.query
-            and not req_parsed.fragment
-        ):
-            return configured
+        if req_parsed.query or req_parsed.fragment:
+            raise HTTPException(status_code=400, detail="Disallowed SSO redirect URI.")
+        for candidate in allowed:
+            cfg_parsed = urllib.parse.urlsplit(candidate)
+            if (
+                req_parsed.scheme == cfg_parsed.scheme
+                and req_parsed.netloc == cfg_parsed.netloc
+                and req_parsed.path == cfg_parsed.path
+            ):
+                return candidate
         raise HTTPException(status_code=400, detail="Disallowed SSO redirect URI.")
+
+    @classmethod
+    def _is_jwks_cache_warm(cls) -> bool:
+        cached_keys = cls._jwks_cache.get("keys") or {}
+        return bool(cached_keys) and (
+            time.monotonic() - float(cls._jwks_cache.get("fetched_at") or 0.0)
+        ) < cls._JWKS_CACHE_TTL_SECONDS
+
+    @classmethod
+    def _build_google_http_client(cls) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=10.0,
+            follow_redirects=False,
+            verify=True,
+            trust_env=False,
+        )
 
     @classmethod
     def _is_secure_cookie_request(cls, request: Optional[Request]) -> bool:
@@ -152,7 +170,7 @@ class SSOService:
         if not force_refresh and cached_keys and (now - float(cls._jwks_cache.get("fetched_at") or 0.0)) < cls._JWKS_CACHE_TTL_SECONDS:
             return cached_keys
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with cls._build_google_http_client() as client:
                 resp = await client.get(cls.GOOGLE_JWKS_URL)
                 resp.raise_for_status()
                 data = resp.json()
@@ -223,7 +241,7 @@ class SSOService:
                 configured=True,
                 auth_url=None,
                 icon="google",
-                domains_supported=["trulin.ai"],
+                domains_supported=[],
             )
         ]
 
@@ -328,9 +346,23 @@ class SSOService:
             "grant_type": "authorization_code",
             "redirect_uri": bound_redirect_uri,
         }
+        async def _exchange_token():
+            async with cls._build_google_http_client() as client:
+                return await client.post(cls.GOOGLE_TOKEN_URL, data=token_data)
+
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                token_resp = await client.post(cls.GOOGLE_TOKEN_URL, data=token_data)
+            if cls._is_jwks_cache_warm():
+                token_resp = await _exchange_token()
+            else:
+                # Warm Google's JWKS cache in parallel with code exchange on cold start.
+                token_result, _jwks_result = await asyncio.gather(
+                    _exchange_token(),
+                    cls._fetch_google_jwks(force_refresh=False),
+                    return_exceptions=True,
+                )
+                if isinstance(token_result, Exception):
+                    raise token_result
+                token_resp = token_result
         except Exception as exc:
             logger.error("Google token exchange network error: %s", type(exc).__name__)
             raise HTTPException(status_code=502, detail="Unable to complete Google sign-in.") from None
