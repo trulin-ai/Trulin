@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -410,7 +411,24 @@ async def complete_organization_setup_wizard(
             detail="Forbidden: Cannot run setup wizard for another organization.",
         )
 
-    org_stmt = select(Organization).where(Organization.id == current_user.organization_id).with_for_update()
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Administrator role required to complete organization setup.",
+        )
+
+    expected_caller_session_id = current_user.active_session_id
+    caller_id = current_user.id
+    caller_org_id = current_user.organization_id
+
+    # Lock Organization then caller User in deterministic ascending order (matching switch_organization)
+    # and re-verify active status, role, org binding, and session ID BEFORE mutating anything.
+    org_stmt = (
+        select(Organization)
+        .where(Organization.id == caller_org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
@@ -418,8 +436,34 @@ async def complete_organization_setup_wizard(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Organization not found.",
         )
+    if org.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Active organization membership required.",
+        )
 
-    if current_user.role != UserRole.ADMIN:
+    caller_stmt = (
+        select(User)
+        .where(User.id == caller_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    caller_row = (await db.execute(caller_stmt)).scalar_one_or_none()
+    if not caller_row or caller_row.status != RecordStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is deactivated or suspended.",
+        )
+    if not expected_caller_session_id or caller_row.active_session_id != expected_caller_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="SESSION_SUPERSEDED: This session is no longer active. Please sign in again.",
+        )
+    if (
+        caller_row.organization_id != org.id
+        or caller_row.role != UserRole.ADMIN
+        or not has_permission(caller_row.role, Permission.ORG_SETTINGS_MANAGE)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Administrator role required to complete organization setup.",
@@ -450,33 +494,48 @@ async def complete_organization_setup_wizard(
     org.governance_config = gov_cfg
     org.setup_completed = True
 
-    # 4. Keep authenticated caller as active_user (never modify existing users' roles)
-    active_user = current_user
+    # 4. Keep locked & revalidated caller as active_user (never modify existing users' roles)
+    active_user = caller_row
 
     # 5. Provision pending invites ONLY (never directly create active users with client-supplied roles)
+    seen_invite_emails: set[str] = set()
     for member in data.initial_members:
         clean_email = member.email.strip().lower()
-        exist_stmt = select(User).where((User.organization_id == org.id) & (User.email == clean_email)).limit(1)
+        if clean_email in seen_invite_emails:
+            continue
+        exist_stmt = select(User).where(
+            (User.organization_id == org.id) & (func.lower(User.email) == clean_email)
+        ).limit(1)
         res_exist = await db.execute(exist_stmt)
-        if not res_exist.scalar_one_or_none():
-            try:
-                assigned_role = UserRole(member.role.lower())
-            except ValueError:
-                assigned_role = UserRole.VIEWER
-            if assigned_role == UserRole.ADMIN:
-                assigned_role = UserRole.VIEWER
+        if res_exist.scalar_one_or_none():
+            continue
+        pending_stmt = select(OrganizationInvite.id).where(
+            (OrganizationInvite.organization_id == org.id)
+            & (func.lower(OrganizationInvite.email) == clean_email)
+            & (OrganizationInvite.status == "pending")
+        ).limit(1)
+        if (await db.execute(pending_stmt)).scalar_one_or_none():
+            seen_invite_emails.add(clean_email)
+            continue
+        seen_invite_emails.add(clean_email)
+        try:
+            assigned_role = UserRole(member.role.lower())
+        except ValueError:
+            assigned_role = UserRole.VIEWER
+        if assigned_role == UserRole.ADMIN:
+            assigned_role = UserRole.VIEWER
 
-            invite = OrganizationInvite(
-                id=uuid.uuid4(),
-                organization_id=org.id,
-                email=clean_email,
-                role=assigned_role,
-                token=secrets.token_urlsafe(32),
-                invited_by_id=active_user.id,
-                expires_at=datetime.now(timezone.utc) + timedelta(days=14),
-                status="accepted",
-            )
-            db.add(invite)
+        invite = OrganizationInvite(
+            id=uuid.uuid4(),
+            organization_id=org.id,
+            email=clean_email,
+            role=assigned_role,
+            token=secrets.token_urlsafe(32),
+            invited_by_id=active_user.id,
+            expires_at=datetime.now(timezone.utc) + timedelta(days=14),
+            status="pending",
+        )
+        db.add(invite)
 
     # 6. Seed baseline governance policy document if requested and org has no documents
     if data.seed_baseline_policies:
@@ -527,8 +586,8 @@ async def complete_organization_setup_wizard(
     activity = UserActivityLog(
         id=uuid.uuid4(),
         organization_id=org.id,
-        user_id=active_user.id if active_user else None,
-        user_name=active_user.name if active_user else "System Admin",
+        user_id=active_user.id,
+        user_name=active_user.name,
         user_role=active_user.role.value if hasattr(active_user.role, "value") else str(active_user.role),
         action_type="ORGANIZATION_SETUP_COMPLETED",
         target_type="organization",
@@ -544,22 +603,29 @@ async def complete_organization_setup_wizard(
     )
     db.add(activity)
 
+    # Rotate caller's session atomically in the SAME transaction as all setup mutations.
+    session_id = str(uuid.uuid4())
+    active_user.active_session_id = session_id
+    active_user_id_str = str(active_user.id)
+    active_user_email = active_user.email
+    active_user_role = active_user.role.value if hasattr(active_user.role, "value") else str(active_user.role)
+    active_user_name = active_user.name
+    org_id_str = str(org.id)
+
     await db.commit()
     await db.refresh(org)
 
-    session_id = str(uuid.uuid4())
-    active_user.active_session_id = session_id
-    await db.commit()
     new_token = create_access_token(
-        subject=str(active_user.id),
+        subject=active_user_id_str,
         claims={
-            "email": active_user.email,
-            "role": active_user.role.value if hasattr(active_user.role, "value") else str(active_user.role),
-            "org_id": str(org.id),
-            "name": active_user.name,
+            "email": active_user_email,
+            "role": active_user_role,
+            "org_id": org_id_str,
+            "name": active_user_name,
             "session_id": session_id,
         },
     )
+    new_refresh_token = create_refresh_token(subject=active_user_id_str, session_id=session_id)
 
     mcp_api_key = f"ctl_live_{secrets.token_hex(16)}"
     setup_status = await get_organization_setup_status(org.id, db)
@@ -572,6 +638,7 @@ async def complete_organization_setup_wizard(
         organization=_build_org_response(org, member_count=m_count),
         status=setup_status,
         access_token=new_token,
+        refresh_token=new_refresh_token,
         mcp_api_key=mcp_api_key,
         message=f"Setup successfully completed for '{org.name}'! Context Trust Gateway is active.",
     )
@@ -587,20 +654,56 @@ async def switch_organization(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Switch active tenant context. Validates organization, updates context, and issues refreshed JWT."""
-    # 1. Resolve organization
-    org_stmt = select(Organization).where(Organization.id == org_id).with_for_update()
+    """Switch active tenant context. Validates organization, re-verifies caller session under lock, and issues refreshed JWT."""
+    expected_caller_session_id = current_user.active_session_id
+    caller_id = current_user.id
+    caller_email = current_user.email.lower()
+
+    # 1. Resolve and lock target organization
+    org_stmt = (
+        select(Organization)
+        .where(Organization.id == org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     res_org = await db.execute(org_stmt)
     org = res_org.scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization not found.")
+    if org.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Active organization membership required.")
 
-    # 3. Find user's membership in target organization
-    mem_stmt = select(User).where((User.organization_id == org.id) & (func.lower(User.email) == current_user.email.lower())).limit(1)
-    res_mem = await db.execute(mem_stmt)
-    target_user = res_mem.scalar_one_or_none()
+    # 2. Identify target membership row without writing yet
+    target_id_stmt = (
+        select(User.id)
+        .where((User.organization_id == org.id) & (func.lower(User.email) == caller_email))
+        .limit(1)
+    )
+    target_user_id = (await db.execute(target_id_stmt)).scalar_one_or_none()
+    if not target_user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Active organization membership required.")
 
-    if not target_user or target_user.status != RecordStatus.ACTIVE or org.status != OrganizationStatus.ACTIVE:
+    # 3. Lock caller and target membership rows in deterministic ascending UUID order to prevent deadlocks
+    lock_ids = sorted({caller_id, target_user_id})
+    locked_stmt = (
+        select(User)
+        .where(User.id.in_(lock_ids))
+        .order_by(User.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    locked_users = {u.id: u for u in (await db.execute(locked_stmt)).scalars().all()}
+    caller_row = locked_users.get(caller_id)
+    target_user = locked_users.get(target_user_id)
+
+    if not caller_row or caller_row.status != RecordStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is deactivated or suspended.")
+    if not expected_caller_session_id or caller_row.active_session_id != expected_caller_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="SESSION_SUPERSEDED: This session is no longer active. Please sign in again.",
+        )
+    if not target_user or target_user.status != RecordStatus.ACTIVE:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Active organization membership required.")
 
     session_id = str(uuid.uuid4())
@@ -1127,10 +1230,13 @@ async def accept_invite(
     db: AsyncSession = Depends(get_db),
 ):
     """Accept an invitation, onboard the user, and return JWT authentication session."""
+    # 1. Lock the invitation row first (preserving invite -> organization -> user lock order)
+    #    and refresh state after any lock wait so concurrent redemptions cannot both succeed.
     stmt = (
         select(OrganizationInvite)
         .where(OrganizationInvite.token == data.token.strip())
-        .options(selectinload(OrganizationInvite.organization))
+        .with_for_update(of=OrganizationInvite)
+        .execution_options(populate_existing=True)
         .limit(1)
     )
     res = await db.execute(stmt)
@@ -1144,12 +1250,29 @@ async def accept_invite(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation link has expired.")
 
-    org = invite.organization
+    # 2. Lock target organization and re-check active status.
+    org = (
+        await db.execute(
+            select(Organization)
+            .where(Organization.id == invite.organization_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization no longer exists.")
+    if org.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target organization is not active.")
 
-    # Find or create User membership in target organization
-    user_stmt = select(User).where((func.lower(User.email) == invite.email.lower()) & (User.organization_id == org.id)).limit(1)
+    # 3. Lock existing target-org membership row if present (deterministic invite -> org -> user order).
+    invite_email = invite.email.strip().lower()
+    user_stmt = (
+        select(User)
+        .where((func.lower(User.email) == invite_email) & (User.organization_id == org.id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+        .limit(1)
+    )
     res_user = await db.execute(user_stmt)
     user = res_user.scalar_one_or_none()
 
@@ -1159,10 +1282,10 @@ async def accept_invite(
         user.is_verified = True
     else:
         # Check if user has an existing account in another org to copy profile info
-        existing_profile_stmt = select(User).where(func.lower(User.email) == invite.email.lower()).limit(1)
+        existing_profile_stmt = select(User).where(func.lower(User.email) == invite_email).limit(1)
         existing_profile = (await db.execute(existing_profile_stmt)).scalar_one_or_none()
 
-        user_name = data.full_name or (existing_profile.name if existing_profile else invite.email.split("@")[0].replace(".", " ").title())
+        user_name = data.full_name or (existing_profile.name if existing_profile else invite_email.split("@")[0].replace(".", " ").title())
         hashed_pwd = (
             get_password_hash(data.password)
             if data.password
@@ -1174,7 +1297,7 @@ async def accept_invite(
             id=uuid.uuid4(),
             organization_id=org.id,
             name=user_name,
-            email=invite.email.lower(),
+            email=invite_email,
             hashed_password=hashed_pwd,
             role=invite.role,
             status=RecordStatus.ACTIVE,
@@ -1188,7 +1311,16 @@ async def accept_invite(
     session_id = str(uuid.uuid4())
     user.active_session_id = session_id
     invite.status = "accepted"
-    await db.commit()
+    org_id_val = org.id
+    org_name_val = org.name
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or already accepted invitation.",
+        )
     await db.refresh(user)
 
     # Issue JWT tokens
@@ -1197,7 +1329,7 @@ async def accept_invite(
         claims={
             "email": user.email,
             "role": user.role.value if hasattr(user.role, "value") else str(user.role),
-            "org_id": str(org.id),
+            "org_id": str(org_id_val),
             "name": user.name,
             "session_id": session_id,
         },
@@ -1205,7 +1337,7 @@ async def accept_invite(
     refresh_token = create_refresh_token(subject=str(user.id), session_id=session_id)
 
     count_stmt = select(func.count(User.id)).where(
-        (User.organization_id == org.id) & (User.status == RecordStatus.ACTIVE)
+        (User.organization_id == org_id_val) & (User.status == RecordStatus.ACTIVE)
     )
     res_count = await db.execute(count_stmt)
     m_count = res_count.scalar() or 0
@@ -1213,7 +1345,7 @@ async def accept_invite(
     return TenantSwitchResponse(
         access_token=access_token,
         refresh_token=refresh_token,
-        user=_build_user_response(user, org_name=org.name),
+        user=_build_user_response(user, org_name=org_name_val),
         active_organization=_build_org_response(org, member_count=m_count),
     )
 
@@ -1225,10 +1357,17 @@ async def accept_invite_direct(
     db: AsyncSession = Depends(get_db),
 ):
     """Directly accept a pending invitation for the currently authenticated user and switch tenant."""
+    expected_caller_session_id = current_user.active_session_id
+    caller_id = current_user.id
+    caller_email = current_user.email.strip().lower()
+
+    # 1. Lock the pending invitation row so concurrent accepts cannot both succeed.
     stmt = (
         select(OrganizationInvite)
         .where((OrganizationInvite.id == invite_id) & (OrganizationInvite.status == "pending"))
         .options(selectinload(OrganizationInvite.organization))
+        .with_for_update(of=OrganizationInvite)
+        .execution_options(populate_existing=True)
         .limit(1)
     )
     res = await db.execute(stmt)
@@ -1236,7 +1375,7 @@ async def accept_invite_direct(
     if not invite:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found or already accepted.")
 
-    if invite.email.strip().lower() != current_user.email.strip().lower():
+    if invite.email.strip().lower() != caller_email:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"This invitation was addressed to '{invite.email}', but your active session is '{current_user.email}'.",
@@ -1248,14 +1387,51 @@ async def accept_invite_direct(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation link has expired.")
 
-    org = invite.organization
+    # 2. Lock target organization and re-check active status.
+    org = (
+        await db.execute(
+            select(Organization)
+            .where(Organization.id == invite.organization_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target organization no longer exists.")
+    if org.status != OrganizationStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target organization is not active.")
 
-    mem_stmt = select(User).where((User.organization_id == org.id) & (func.lower(User.email) == current_user.email.lower())).limit(1)
-    res_mem = await db.execute(mem_stmt)
-    member_user = res_mem.scalar_one_or_none()
+    # 3. Identify existing membership row (if any) and lock caller + member in deterministic UUID order.
+    member_user_id = (
+        await db.execute(
+            select(User.id)
+            .where((User.organization_id == org.id) & (func.lower(User.email) == caller_email))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    lock_ids = sorted({caller_id} | ({member_user_id} if member_user_id else set()))
+    locked_users = {
+        u.id: u
+        for u in (
+            await db.execute(
+                select(User)
+                .where(User.id.in_(lock_ids))
+                .order_by(User.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().all()
+    }
+    caller_row = locked_users.get(caller_id)
+    if not caller_row or caller_row.status != RecordStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is deactivated or suspended.")
+    if not expected_caller_session_id or caller_row.active_session_id != expected_caller_session_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="SESSION_SUPERSEDED: This session is no longer active. Please sign in again.",
+        )
 
+    member_user = locked_users.get(member_user_id) if member_user_id else None
     if member_user:
         member_user.role = invite.role
         member_user.status = RecordStatus.ACTIVE
@@ -1263,13 +1439,13 @@ async def accept_invite_direct(
         member_user = User(
             id=uuid.uuid4(),
             organization_id=org.id,
-            name=current_user.name,
-            email=current_user.email.lower(),
-            hashed_password=current_user.hashed_password,
+            name=caller_row.name,
+            email=caller_row.email.lower(),
+            hashed_password=caller_row.hashed_password,
             role=invite.role,
             status=RecordStatus.ACTIVE,
             is_verified=True,
-            avatar_url=current_user.avatar_url,
+            avatar_url=caller_row.avatar_url,
             title=f"Invited Team Member ({invite.role.value if hasattr(invite.role, 'value') else str(invite.role)})",
             department="Risk & AI Governance",
         )

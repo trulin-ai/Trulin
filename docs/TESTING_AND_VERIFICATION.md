@@ -1,4 +1,26 @@
-﻿# Testing and Verification Guide
+# Testing and Verification Guide
+
+## Durable Performance Benchmark Suite (Batch 1)
+
+Version-controlled benchmark infrastructure lives in `benchmarks/performance/batch1/` (see `benchmarks/performance/batch1/README.md`). Pinned baseline commit: `3718295332f9c1b8c192a724ea02f7ac0cca9ca5`. Run on disposable PostgreSQL only:
+
+```powershell
+.\benchmarks\performance\batch1\run.ps1 -PooledOnly
+```
+
+Negative-control semantic equivalence check (no Docker required; 12 controls, zero global field stripping):
+
+```powershell
+python benchmarks/performance/batch1/compare_responses.py --self-test
+```
+
+## Durable Multi-Org Auth Freshness Chrome E2E (`PB1-F01`–`PB1-F03`)
+
+Provisions an invocation-owned disposable PostgreSQL + FastAPI (`MockLLMProvider`) + Vite preview stack with a legitimate 2-organization synthetic user (`backend/scripts/seed_pb1_multiorg_e2e.py`) and runs `frontend/e2e/pb1_security_and_multiorg.mjs`:
+
+```powershell
+.\scripts\run_pb1_browser_e2e.ps1
+```
 
 ## Canonical Backend Verification Procedure
 

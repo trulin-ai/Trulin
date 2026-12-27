@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from app.core.config import settings
 from app.api.deps import get_current_user
@@ -1838,7 +1838,12 @@ async def get_document_extracted_lines(
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
         res_claims = await db.execute(
             select(Claim).where(Claim.id.in_(visible_ids))
-            .options(selectinload(Claim.trust_scores), selectinload(Claim.evidence), selectinload(Claim.validity_records))
+            .options(
+                defer(Claim.embedding),
+                selectinload(Claim.trust_scores),
+                selectinload(Claim.evidence),
+                selectinload(Claim.validity_records),
+            )
             .where(Claim.document_version_id == latest_ver.id)
         )
         claims = res_claims.scalars().all()
@@ -1846,7 +1851,10 @@ async def get_document_extracted_lines(
         if claim_ids:
             res_cf = await db.execute(
                 select(ClaimConflict).where(conflict_scope(visible_ids))
-                .options(selectinload(ClaimConflict.claim_a), selectinload(ClaimConflict.claim_b))
+                .options(
+                    selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                    selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
+                )
                 .where((ClaimConflict.claim_a_id.in_(claim_ids)) | (ClaimConflict.claim_b_id.in_(claim_ids)))
             )
             conflicts = res_cf.scalars().all()
@@ -1882,7 +1890,12 @@ async def get_document_extracted_pdf(
         latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
         res_claims = await db.execute(
             select(Claim).where(Claim.id.in_(visible_ids))
-            .options(selectinload(Claim.trust_scores), selectinload(Claim.evidence), selectinload(Claim.validity_records))
+            .options(
+                defer(Claim.embedding),
+                selectinload(Claim.trust_scores),
+                selectinload(Claim.evidence),
+                selectinload(Claim.validity_records),
+            )
             .where(Claim.document_version_id == latest_ver.id)
         )
         claims = res_claims.scalars().all()
@@ -1890,7 +1903,10 @@ async def get_document_extracted_pdf(
         if claim_ids:
             res_cf = await db.execute(
                 select(ClaimConflict).where(conflict_scope(visible_ids))
-                .options(selectinload(ClaimConflict.claim_a), selectinload(ClaimConflict.claim_b))
+                .options(
+                    selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                    selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
+                )
                 .where((ClaimConflict.claim_a_id.in_(claim_ids)) | (ClaimConflict.claim_b_id.in_(claim_ids)))
             )
             conflicts = res_cf.scalars().all()
@@ -1981,7 +1997,7 @@ async def get_document_artifacts(
     - all pairwise conflicts involving any claim from this document
     """
     from sqlalchemy import or_
-    from sqlalchemy.orm import selectinload
+    from sqlalchemy.orm import defer, selectinload
     from app.db.models.claim import Claim
     from app.db.models.claim_conflict import ClaimConflict
 
@@ -2015,6 +2031,7 @@ async def get_document_artifacts(
             select(Claim).where(Claim.id.in_(visible_ids))
             .where(Claim.document_version_id.in_(version_ids))
             .options(
+                defer(Claim.embedding),
                 selectinload(Claim.evidence),
                 selectinload(Claim.validity_records),
                 selectinload(Claim.trust_scores),
@@ -2035,9 +2052,9 @@ async def get_document_artifacts(
                     )
                 )
                 .options(
-                    selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence),
+                    selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence),
                     selectinload(ClaimConflict.claim_a).selectinload(Claim.trust_scores),
-                    selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence),
+                    selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence),
                     selectinload(ClaimConflict.claim_b).selectinload(Claim.trust_scores),
                 )
             )

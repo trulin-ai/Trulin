@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { authTransitionGuard, CLIENT_TAB_ID, createOrgTransitionCoordinator, sessionLifecycle } from '../utils/batchLoader.js';
 
 const AuthContext = createContext(null);
 
@@ -122,13 +123,44 @@ export function AuthProvider({ children }) {
   const [sessionSupersededNotice, setSessionSupersededNotice] = useState(null);
   const [ssoError, setSsoError] = useState(null);
   const oauthExchangeStartedRef = useRef(false);
+  const verifyAbortRef = useRef(null);
+  const orgsAbortRef = useRef(null);
+  const orgTransitionsRef = useRef(createOrgTransitionCoordinator());
+  // FIFO chain serializes same-session org switches & invite acceptances so server commit
+  // order matches frontend intent order (eliminating same-membership active_session_id races).
+  const orgTransitionChainRef = useRef(Promise.resolve());
+  const latestCommittedTokenRef = useRef(null);
+  const latestCommittedUserIdRef = useRef(null);
+  const sessionInitRef = useRef(false);
 
-  // Broadcast sync events to all other tabs on this device
+  if (!sessionInitRef.current) {
+    sessionInitRef.current = true;
+    sessionLifecycle.sync(token || null, user?.id || null);
+  }
+
+  const abortSessionRequests = ({ preserveOrgTransitions = false } = {}) => {
+    if (verifyAbortRef.current) {
+      verifyAbortRef.current.abort();
+      verifyAbortRef.current = null;
+    }
+    if (orgsAbortRef.current) {
+      orgsAbortRef.current.abort();
+      orgsAbortRef.current = null;
+    }
+    if (!preserveOrgTransitions) {
+      orgTransitionsRef.current.abortAll();
+      latestCommittedTokenRef.current = null;
+      latestCommittedUserIdRef.current = null;
+    }
+  };
+
+  // Broadcast sync events to all other tabs on this device (tagged with CLIENT_TAB_ID
+  // so separate BroadcastChannel instances in the same tab ignore self-echoes).
   const broadcastSyncEvent = (type, payload) => {
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel('ctl_sync_channel');
-        bc.postMessage({ type, payload });
+        bc.postMessage({ type, payload, sourceTabId: CLIENT_TAB_ID });
         bc.close();
       }
     } catch (err) {
@@ -143,9 +175,30 @@ export function AuthProvider({ children }) {
       try {
         channel = new BroadcastChannel('ctl_sync_channel');
         channel.onmessage = (event) => {
-          const { type, payload } = event.data || {};
+          const { type, payload, sourceTabId } = event.data || {};
+          if (sourceTabId && sourceTabId === CLIENT_TAB_ID) return;
           if (type === 'AUTH_LOGIN') {
             if (payload?.token) {
+              const nextUid = payload.user?.id || null;
+              const nextOid = payload.organization?.id || payload.user?.organization_id || null;
+              const curSession = sessionLifecycle.getSnapshot();
+              const curGuard = authTransitionGuard.getSnapshot();
+              const isDuplicateAuthEcho =
+                curSession.token === payload.token &&
+                curSession.userId === nextUid &&
+                curGuard.token === payload.token &&
+                curGuard.userId === nextUid &&
+                (!nextOid || curGuard.orgId === nextOid);
+              if (!isDuplicateAuthEcho) {
+                abortSessionRequests();
+                sessionLifecycle.invalidate(payload.token, nextUid);
+                authTransitionGuard.invalidate({
+                  userId: nextUid,
+                  orgId: nextOid,
+                  workspaceId: null,
+                  token: payload.token,
+                });
+              }
               setToken(payload.token);
               setUser(payload.user);
               if (payload.organization) setOrganization(payload.organization);
@@ -154,13 +207,21 @@ export function AuthProvider({ children }) {
               setSessionSupersededNotice(null);
             }
           } else if (type === 'AUTH_LOGOUT') {
+            abortSessionRequests();
+            sessionLifecycle.invalidate(null, null);
+            authTransitionGuard.invalidate({ userId: null, orgId: null, workspaceId: null, token: null });
             setToken(null);
             setUser(null);
             setOrganization(null);
             setMyOrganizations([]);
+            setMyInvitations([]);
+            setSimulatedRole(null);
           } else if (type === 'USER_UPDATED') {
             if (payload) setUser(payload);
           } else if (type === 'SESSION_SUPERSEDED') {
+            abortSessionRequests();
+            sessionLifecycle.invalidate(null, null);
+            authTransitionGuard.invalidate({ userId: null, orgId: null, workspaceId: null, token: null });
             setSessionSupersededNotice(
               'Your account was signed into on another device. In compliance with enterprise security policy, this session has been closed.'
             );
@@ -176,11 +237,37 @@ export function AuthProvider({ children }) {
     const handleStorage = (e) => {
       if (e.key === 'ctl_token') {
         if (!e.newValue) {
+          abortSessionRequests();
+          sessionLifecycle.invalidate(null, null);
+          authTransitionGuard.invalidate({ userId: null, orgId: null, workspaceId: null, token: null });
           setToken(null);
           setUser(null);
           setOrganization(null);
           setMyOrganizations([]);
+          setMyInvitations([]);
+          setSimulatedRole(null);
         } else {
+          let nextUserId = null;
+          let nextOrgId = null;
+          try {
+            const u = JSON.parse(localStorage.getItem('ctl_user') || 'null');
+            if (u) nextUserId = u.id || null;
+            const o = JSON.parse(localStorage.getItem('ctl_org') || 'null');
+            if (o) nextOrgId = o.id || null;
+          } catch {}
+          const curSession = sessionLifecycle.getSnapshot();
+          const curGuard = authTransitionGuard.getSnapshot();
+          const isDuplicateStorageEcho =
+            curSession.token === e.newValue &&
+            curSession.userId === nextUserId &&
+            curGuard.token === e.newValue &&
+            curGuard.userId === nextUserId &&
+            (!nextOrgId || curGuard.orgId === nextOrgId);
+          if (!isDuplicateStorageEcho) {
+            abortSessionRequests();
+            sessionLifecycle.invalidate(e.newValue, nextUserId);
+            authTransitionGuard.invalidate({ userId: nextUserId, orgId: nextOrgId, workspaceId: null, token: e.newValue });
+          }
           setToken(e.newValue);
           try {
             const u = JSON.parse(localStorage.getItem('ctl_user') || 'null');
@@ -287,17 +374,23 @@ export function AuthProvider({ children }) {
     }
   }, [user, simulatedRole, rbacMatrix, effectiveRole]);
 
-  const refreshSessionToken = async () => {
+  const refreshSessionToken = async (expectedSession = null) => {
     const refreshToken = localStorage.getItem('ctl_refresh_token');
     if (!refreshToken) return false;
+    const req = expectedSession || sessionLifecycle.capture(token || null, user?.id || null);
     try {
       const res = await fetch('/v1/auth/refresh', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: req.signal,
       });
+      if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return false;
+      if (localStorage.getItem('ctl_refresh_token') !== refreshToken) return false;
       if (!res.ok) return false;
       const data = await res.json();
+      if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return false;
+      if (localStorage.getItem('ctl_refresh_token') !== refreshToken) return false;
       if (!data?.access_token) return false;
       handleAuthSuccess(data);
       return true;
@@ -309,16 +402,33 @@ export function AuthProvider({ children }) {
   // 2. Validate token and load user profile if token exists (with silent refresh fallback)
   useEffect(() => {
     if (!token) return;
+    let cancelled = false;
+    if (verifyAbortRef.current) {
+      verifyAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    verifyAbortRef.current = controller;
+    // A1: Sync session tracker without bumping epoch when only unrelated workspace state changed.
+    sessionLifecycle.sync(token, user?.id || null);
+    const req = sessionLifecycle.capture(token, user?.id || null, controller.signal);
+
+    const isStillCurrent = () =>
+      !cancelled && sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'));
+
     async function verifySession() {
       try {
         const res = await fetch('/v1/auth/me', {
           headers: {
             Authorization: `Bearer ${token}`,
             'X-Device-Id': deviceId,
-          }
+          },
+          signal: controller.signal,
         });
+        if (!isStillCurrent()) return;
         if (res.ok) {
           const profile = await res.json();
+          if (!isStillCurrent()) return;
+          sessionLifecycle.sync(token, profile?.id || null);
           setUser(profile);
           localStorage.setItem('ctl_user', JSON.stringify(profile));
           if (profile.organization_id) {
@@ -333,6 +443,7 @@ export function AuthProvider({ children }) {
           let isSuperseded = false;
           try {
             const errJson = await res.json();
+            if (!isStillCurrent()) return;
             if (errJson?.detail && typeof errJson.detail === 'string' && errJson.detail.includes('SESSION_SUPERSEDED')) {
               isSuperseded = true;
               setSessionSupersededNotice(
@@ -340,18 +451,34 @@ export function AuthProvider({ children }) {
               );
               broadcastSyncEvent('SESSION_SUPERSEDED');
             }
-          } catch {}
-          if (res.status === 401 && !isSuperseded) {
-            const refreshed = await refreshSessionToken();
-            if (refreshed) return;
+          } catch {
+            if (!isStillCurrent()) return;
           }
+          if (!isStillCurrent()) return;
+          if (res.status === 401 && !isSuperseded) {
+            const refreshed = await refreshSessionToken(req);
+            if (refreshed || !isStillCurrent()) return;
+          }
+          if (!isStillCurrent()) return;
           logout(false);
         }
       } catch (err) {
+        if (err?.name === 'AbortError' || !isStillCurrent()) return;
         console.warn('Error verifying session:', err);
+      } finally {
+        if (verifyAbortRef.current === controller) {
+          verifyAbortRef.current = null;
+        }
       }
     }
     verifySession();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (verifyAbortRef.current === controller) {
+        verifyAbortRef.current = null;
+      }
+    };
   }, [token, deviceId]);
 
   // 3. Handle live OIDC authorization-code redirect callback (e.g. /auth/callback?code=...&state=...)
@@ -408,8 +535,18 @@ export function AuthProvider({ children }) {
     }
   }, [deviceId]);
 
-  const handleAuthSuccess = (data) => {
+  const handleAuthSuccess = (data, opts = {}) => {
     const { access_token, refresh_token, user: userData, organizations: orgs, pending_invitations: invites, is_new_user } = data;
+    abortSessionRequests({ preserveOrgTransitions: Boolean(opts.preserveAccountSession) });
+    sessionLifecycle.invalidate(access_token || null, userData?.id || null, {
+      preserveAccountSession: Boolean(opts.preserveAccountSession),
+    });
+    authTransitionGuard.invalidate({
+      userId: userData?.id || null,
+      orgId: opts.activeOrgId || userData?.organization_id || (Array.isArray(orgs) && orgs[0]?.id) || null,
+      workspaceId: null,
+      token: access_token || null,
+    });
     setToken(access_token);
     setUser(userData);
     localStorage.setItem('ctl_token', access_token);
@@ -555,39 +692,244 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const enqueueOrgTransition = (taskFn) => {
+    const run = orgTransitionChainRef.current.then(taskFn, taskFn);
+    orgTransitionChainRef.current = run.catch(() => {});
+    return run;
+  };
+
   const switchOrganization = async (orgId) => {
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    const res = await fetch(`/v1/organizations/${orgId}/switch`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({})
+    const snap = sessionLifecycle.getSnapshot();
+    const op = orgTransitionsRef.current.begin(snap.accountEpoch, user?.email || null, 'switch_org');
+    return enqueueOrgTransition(async () => {
+      try {
+        if (!orgTransitionsRef.current.isLatest(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        // Prefer any in-memory rotated token from a superseded same-membership switch within
+        // the same account session so subsequent queued switches never send a revoked token.
+        const requestToken =
+          latestCommittedTokenRef.current ||
+          localStorage.getItem('ctl_token') ||
+          token ||
+          null;
+        const headers = { 'Content-Type': 'application/json' };
+        if (requestToken) {
+          headers['Authorization'] = `Bearer ${requestToken}`;
+        }
+        const res = await fetch(`/v1/organizations/${orgId}/switch`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+          signal: op.signal,
+        });
+        if (!orgTransitionsRef.current.isAccountActive(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        if (!res.ok) {
+          let errDetail = 'Failed to switch organization';
+          try {
+            const err = await res.json();
+            if (err?.detail) errDetail = err.detail;
+          } catch {
+            // Keep default error message if body is not JSON.
+          }
+          if (!orgTransitionsRef.current.isLatest(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+            return { appliedAsActive: false, superseded: true };
+          }
+          if (res.status === 401) {
+            if (typeof errDetail === 'string' && errDetail.includes('SESSION_SUPERSEDED')) {
+              setSessionSupersededNotice(
+                'Your account was signed into on another device. In compliance with enterprise security policy, this session has been closed.'
+              );
+              broadcastSyncEvent('SESSION_SUPERSEDED');
+            }
+            logout(false);
+          }
+          throw new Error(errDetail);
+        }
+        const data = await res.json();
+        const liveAccountEpoch = sessionLifecycle.getSnapshot().accountEpoch;
+        if (!orgTransitionsRef.current.isAccountActive(op, liveAccountEpoch)) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        // Record in-memory rotated token if this committed request rotated the current user row.
+        const curUserId = latestCommittedUserIdRef.current || user?.id || null;
+        if (data?.access_token && data?.user?.id && curUserId && data.user.id === curUserId) {
+          latestCommittedTokenRef.current = data.access_token;
+          latestCommittedUserIdRef.current = data.user.id;
+        }
+        if (!orgTransitionsRef.current.isLatest(op, liveAccountEpoch)) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        latestCommittedTokenRef.current = null;
+        latestCommittedUserIdRef.current = null;
+        handleAuthSuccess(
+          {
+            access_token: data.access_token,
+            refresh_token: data.refresh_token,
+            user: data.user,
+          },
+          {
+            preserveAccountSession: true,
+            activeOrgId: data.active_organization?.id || data.user?.organization_id || orgId,
+          }
+        );
+        if (data.active_organization) {
+          const orgObj = {
+            id: data.active_organization.id,
+            name: data.active_organization.name,
+            slug: data.active_organization.slug,
+            domain_whitelist: data.active_organization.domain_whitelist || [],
+            member_count: data.active_organization.member_count || 0
+          };
+          setOrganization(orgObj);
+          localStorage.setItem('ctl_org', JSON.stringify(orgObj));
+          localStorage.setItem('context_layer_active_org_id', data.active_organization.id);
+        }
+        await refreshMyOrganizations({ tokenOverride: data.access_token, userIdOverride: data.user?.id || null });
+        return { ...data, appliedAsActive: true, superseded: false };
+      } catch (err) {
+        if (err?.name === 'AbortError' || !orgTransitionsRef.current.isLatest(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        throw err;
+      } finally {
+        orgTransitionsRef.current.settle(op);
+      }
     });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Failed to switch organization');
-    }
-    const data = await res.json();
-    handleAuthSuccess({
-      access_token: data.access_token,
-      user: data.user
+  };
+
+  const completeOrganizationSetup = async (payload) => {
+    const snap = sessionLifecycle.getSnapshot();
+    const req = sessionLifecycle.capture(token || null, user?.id || null);
+    const op = orgTransitionsRef.current.begin(snap.accountEpoch, user?.email || null, 'setup_wizard');
+    return enqueueOrgTransition(async () => {
+      try {
+        const startAccountEpoch = sessionLifecycle.getSnapshot().accountEpoch;
+        if (
+          !orgTransitionsRef.current.isAccountActive(op, startAccountEpoch) ||
+          (!latestCommittedTokenRef.current && !sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token')))
+        ) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        const requestToken =
+          latestCommittedTokenRef.current ||
+          localStorage.getItem('ctl_token') ||
+          token ||
+          null;
+        const headers = { 'Content-Type': 'application/json' };
+        if (requestToken) {
+          headers['Authorization'] = `Bearer ${requestToken}`;
+        }
+        const res = await fetch('/v1/organizations/setup-wizard', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+          signal: op.signal,
+        });
+        const afterFetchAccountEpoch = sessionLifecycle.getSnapshot().accountEpoch;
+        if (
+          !orgTransitionsRef.current.isAccountActive(op, afterFetchAccountEpoch) ||
+          (!latestCommittedTokenRef.current && !sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token')))
+        ) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        if (!res.ok) {
+          let errDetail = `Setup failed with HTTP ${res.status}`;
+          try {
+            const errData = await res.json();
+            if (errData?.detail) errDetail = errData.detail;
+          } catch {
+            // Keep HTTP status message when response body is not JSON.
+          }
+          const errAccountEpoch = sessionLifecycle.getSnapshot().accountEpoch;
+          if (
+            !orgTransitionsRef.current.isLatest(op, errAccountEpoch) ||
+            (!latestCommittedTokenRef.current && !sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token')))
+          ) {
+            return { appliedAsActive: false, superseded: true };
+          }
+          if (res.status === 401) {
+            if (typeof errDetail === 'string' && errDetail.includes('SESSION_SUPERSEDED')) {
+              setSessionSupersededNotice(
+                'Your account was signed into on another device. In compliance with enterprise security policy, this session has been closed.'
+              );
+              broadcastSyncEvent('SESSION_SUPERSEDED');
+            }
+            logout(false);
+          }
+          throw new Error(errDetail);
+        }
+        const data = await res.json();
+        const liveAccountEpoch = sessionLifecycle.getSnapshot().accountEpoch;
+        if (
+          !orgTransitionsRef.current.isAccountActive(op, liveAccountEpoch) ||
+          (!latestCommittedTokenRef.current && !sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token')))
+        ) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        if (data?.access_token) {
+          const curUserId = latestCommittedUserIdRef.current || user?.id || null;
+          if (curUserId) {
+            latestCommittedTokenRef.current = data.access_token;
+            latestCommittedUserIdRef.current = curUserId;
+          }
+        }
+        if (!orgTransitionsRef.current.isLatest(op, liveAccountEpoch)) {
+          return { ...data, appliedAsActive: false, superseded: true };
+        }
+        if (data?.access_token) {
+          latestCommittedTokenRef.current = null;
+          latestCommittedUserIdRef.current = null;
+          const updatedUserObj = {
+            ...(user || {}),
+            ...(data.organization?.id ? { organization_id: data.organization.id } : {}),
+            ...(data.organization?.name ? { organization_name: data.organization.name } : {}),
+          };
+          handleAuthSuccess(
+            {
+              access_token: data.access_token,
+              refresh_token: data.refresh_token || undefined,
+              user: updatedUserObj,
+            },
+            {
+              preserveAccountSession: true,
+              activeOrgId: data.organization?.id || user?.organization_id || null,
+            }
+          );
+          if (data.organization) {
+            const orgObj = {
+              id: data.organization.id,
+              name: data.organization.name,
+              slug: data.organization.slug,
+              domain_whitelist: data.organization.domain_whitelist || [],
+              member_count: data.organization.member_count || 0,
+              setup_completed: Boolean(data.organization.setup_completed),
+            };
+            setOrganization(orgObj);
+            localStorage.setItem('ctl_org', JSON.stringify(orgObj));
+            localStorage.setItem('context_layer_active_org_id', data.organization.id);
+          }
+          await refreshMyOrganizations({
+            tokenOverride: data.access_token,
+            userIdOverride: updatedUserObj?.id || null,
+          });
+        }
+        return { ...data, appliedAsActive: true, superseded: false };
+      } catch (err) {
+        if (
+          err?.name === 'AbortError' ||
+          !orgTransitionsRef.current.isAccountActive(op, sessionLifecycle.getSnapshot().accountEpoch) ||
+          (!latestCommittedTokenRef.current && !sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token')))
+        ) {
+          return { appliedAsActive: false, superseded: true };
+        }
+        throw err;
+      } finally {
+        orgTransitionsRef.current.settle(op);
+      }
     });
-    if (data.active_organization) {
-      const orgObj = {
-        id: data.active_organization.id,
-        name: data.active_organization.name,
-        slug: data.active_organization.slug,
-        domain_whitelist: data.active_organization.domain_whitelist || [],
-        member_count: data.active_organization.member_count || 0
-      };
-      setOrganization(orgObj);
-      localStorage.setItem('ctl_org', JSON.stringify(orgObj));
-      localStorage.setItem('context_layer_active_org_id', data.active_organization.id);
-    }
-    await refreshMyOrganizations();
-    return data;
   };
 
   const loginWithGoogleCredential = async (credential) => {
@@ -618,69 +960,172 @@ export function AuthProvider({ children }) {
   };
 
   const acceptInvitation = async (inviteId) => {
-    const headers = { 'Content-Type': 'application/json' };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    const res = await fetch(`/v1/organizations/invites/${inviteId}/accept-direct`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({})
+    const snap = sessionLifecycle.getSnapshot();
+    const op = orgTransitionsRef.current.begin(snap.accountEpoch, user?.email || null, 'accept_invite');
+    return enqueueOrgTransition(async () => {
+      try {
+        if (!orgTransitionsRef.current.isAccountActive(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return null;
+        }
+        const requestToken =
+          latestCommittedTokenRef.current ||
+          localStorage.getItem('ctl_token') ||
+          token ||
+          null;
+        const headers = { 'Content-Type': 'application/json' };
+        if (requestToken) {
+          headers['Authorization'] = `Bearer ${requestToken}`;
+        }
+        const res = await fetch(`/v1/organizations/invites/${inviteId}/accept-direct`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+          signal: op.signal,
+        });
+        if (!orgTransitionsRef.current.isAccountActive(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return null;
+        }
+        if (!res.ok) {
+          let errDetail = 'Failed to accept invitation.';
+          try {
+            const err = await res.json();
+            if (err?.detail) errDetail = err.detail;
+          } catch {
+            // Keep default error message if body is not JSON.
+          }
+          if (!orgTransitionsRef.current.isLatest(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+            return { appliedAsActive: false, superseded: true, accepted: false };
+          }
+          if (res.status === 401) {
+            if (typeof errDetail === 'string' && errDetail.includes('SESSION_SUPERSEDED')) {
+              setSessionSupersededNotice(
+                'Your account was signed into on another device. In compliance with enterprise security policy, this session has been closed.'
+              );
+              broadcastSyncEvent('SESSION_SUPERSEDED');
+            }
+            logout(false);
+          }
+          throw new Error(errDetail);
+        }
+        const data = await res.json();
+        const liveAccountEpoch = sessionLifecycle.getSnapshot().accountEpoch;
+        if (!orgTransitionsRef.current.isAccountActive(op, liveAccountEpoch)) {
+          return null;
+        }
+        // Server-side invitation mutation already committed: always remove it from pending
+        // invitations for the same account session, even if a newer org switch superseded
+        // switching the active organization.
+        setMyInvitations((prev) => {
+          const updated = prev.filter((inv) => inv.id !== inviteId);
+          localStorage.setItem('ctl_my_invitations', JSON.stringify(updated));
+          return updated;
+        });
+        const curUserId = latestCommittedUserIdRef.current || user?.id || null;
+        if (data?.access_token && data?.user?.id && curUserId && data.user.id === curUserId) {
+          latestCommittedTokenRef.current = data.access_token;
+          latestCommittedUserIdRef.current = data.user.id;
+        }
+        const isLatestIntent = orgTransitionsRef.current.isLatest(op, liveAccountEpoch);
+        if (!isLatestIntent) {
+          const liveTok = localStorage.getItem('ctl_token');
+          if (liveTok) {
+            await refreshMyOrganizations({ tokenOverride: liveTok });
+          }
+          return { ...data, accepted: true, appliedAsActive: false, superseded: true };
+        }
+        latestCommittedTokenRef.current = null;
+        latestCommittedUserIdRef.current = null;
+        handleAuthSuccess(
+          {
+            access_token: data.access_token,
+            refresh_token: data.refresh_token,
+            user: data.user,
+          },
+          {
+            preserveAccountSession: true,
+            activeOrgId: data.active_organization?.id || data.user?.organization_id || null,
+          }
+        );
+        if (data.active_organization) {
+          const orgObj = {
+            id: data.active_organization.id,
+            name: data.active_organization.name,
+            slug: data.active_organization.slug,
+            domain_whitelist: data.active_organization.domain_whitelist || [],
+            member_count: data.active_organization.member_count || 0
+          };
+          setOrganization(orgObj);
+          localStorage.setItem('ctl_org', JSON.stringify(orgObj));
+          localStorage.setItem('context_layer_active_org_id', data.active_organization.id);
+        }
+        await refreshMyOrganizations({ tokenOverride: data.access_token, userIdOverride: data.user?.id || null });
+        return { ...data, accepted: true, appliedAsActive: true, superseded: false };
+      } catch (err) {
+        if (err?.name === 'AbortError' || !orgTransitionsRef.current.isAccountActive(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return null;
+        }
+        if (!orgTransitionsRef.current.isLatest(op, sessionLifecycle.getSnapshot().accountEpoch)) {
+          return { appliedAsActive: false, superseded: true, accepted: false };
+        }
+        throw err;
+      } finally {
+        orgTransitionsRef.current.settle(op);
+      }
     });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Failed to accept invitation.');
-    }
-    const data = await res.json();
-    handleAuthSuccess({
-      access_token: data.access_token,
-      user: data.user
-    });
-    if (data.active_organization) {
-      const orgObj = {
-        id: data.active_organization.id,
-        name: data.active_organization.name,
-        slug: data.active_organization.slug,
-        domain_whitelist: data.active_organization.domain_whitelist || [],
-        member_count: data.active_organization.member_count || 0
-      };
-      setOrganization(orgObj);
-      localStorage.setItem('ctl_org', JSON.stringify(orgObj));
-      localStorage.setItem('context_layer_active_org_id', data.active_organization.id);
-    }
-    setMyInvitations((prev) => {
-      const updated = prev.filter((inv) => inv.id !== inviteId);
-      localStorage.setItem('ctl_my_invitations', JSON.stringify(updated));
-      return updated;
-    });
-    await refreshMyOrganizations();
-    return data;
   };
 
-  const refreshMyOrganizations = async () => {
-    if (!token) return;
+  const refreshMyOrganizations = async (opts = {}) => {
+    const activeTok = opts.tokenOverride || token;
+    if (!activeTok) return;
+    if (orgsAbortRef.current) {
+      orgsAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    orgsAbortRef.current = controller;
+    const req = sessionLifecycle.capture(
+      activeTok,
+      opts.userIdOverride !== undefined ? opts.userIdOverride : (user?.id || null),
+      controller.signal
+    );
+    const isStillCurrent = () => sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'));
     try {
-      const headers = { Authorization: `Bearer ${token}` };
+      const headers = { Authorization: `Bearer ${activeTok}` };
       const [orgsRes, invitesRes] = await Promise.all([
-        fetch('/v1/organizations/my-organizations', { headers }),
-        fetch('/v1/organizations/my-invitations', { headers })
+        fetch('/v1/organizations/my-organizations', { headers, signal: controller.signal }),
+        fetch('/v1/organizations/my-invitations', { headers, signal: controller.signal })
       ]);
+      if (!isStillCurrent()) return;
       if (orgsRes.ok) {
         const orgs = await orgsRes.json();
+        if (!isStillCurrent()) return;
         if (Array.isArray(orgs)) {
           setMyOrganizations(orgs);
           localStorage.setItem('ctl_my_orgs', JSON.stringify(orgs));
         }
+      } else if (orgsRes.status === 401 || orgsRes.status === 403 || orgsRes.status === 404) {
+        if (!isStillCurrent()) return;
+        setMyOrganizations([]);
+        localStorage.removeItem('ctl_my_orgs');
       }
       if (invitesRes.ok) {
         const invites = await invitesRes.json();
+        if (!isStillCurrent()) return;
         if (Array.isArray(invites)) {
           setMyInvitations(invites);
           localStorage.setItem('ctl_my_invitations', JSON.stringify(invites));
         }
+      } else if (invitesRes.status === 401 || invitesRes.status === 403 || invitesRes.status === 404) {
+        if (!isStillCurrent()) return;
+        setMyInvitations([]);
+        localStorage.removeItem('ctl_my_invitations');
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || !isStillCurrent()) return;
       console.warn('Failed to refresh user organizations/invites:', err);
+    } finally {
+      if (orgsAbortRef.current === controller) {
+        orgsAbortRef.current = null;
+      }
     }
   };
 
@@ -707,6 +1152,10 @@ export function AuthProvider({ children }) {
 
   const logout = (broadcast = true) => {
     const activeToken = token || localStorage.getItem('ctl_token');
+    // PB1-F01 / A1: Synchronously abort & invalidate session + workspace guards before state updates.
+    abortSessionRequests();
+    sessionLifecycle.invalidate(null, null);
+    authTransitionGuard.invalidate({ userId: null, orgId: null, workspaceId: null, token: null });
     if (activeToken) {
       void fetch('/v1/auth/logout', {
         method: 'POST',
@@ -748,6 +1197,7 @@ export function AuthProvider({ children }) {
     <AuthContext.Provider
       value={{
         token,
+        sessionEpoch: sessionLifecycle.getSnapshot().sessionEpoch,
         user,
         updateUser,
         organization,
@@ -786,6 +1236,7 @@ export function AuthProvider({ children }) {
         loginWithGoogleCredential,
         loginWithCorporateDomain,
         switchOrganization,
+        completeOrganizationSetup,
         acceptInvitation,
         refreshMyOrganizations,
         logout,

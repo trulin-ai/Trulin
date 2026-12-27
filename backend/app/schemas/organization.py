@@ -180,6 +180,7 @@ class OrganizationSetupWizardResponse(BaseModel):
     organization: OrganizationResponse
     status: OrganizationSetupStatusResponse
     access_token: Optional[str] = None
+    refresh_token: Optional[str] = None
     mcp_api_key: Optional[str] = None
     message: str
 

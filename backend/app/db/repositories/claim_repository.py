@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from app.db.enums import ClaimStatus
 from app.db.models.claim import Claim
@@ -52,15 +52,24 @@ class ClaimRepository(BaseRepository[Claim]):
     def __init__(self, session: AsyncSession):
         super().__init__(Claim, session)
 
-    async def get_with_details(self, claim_id: uuid.UUID, *, scope_filter=None) -> Claim | None:
+    async def get_with_details(
+        self,
+        claim_id: uuid.UUID,
+        *,
+        scope_filter=None,
+        include_embedding: bool = False,
+    ) -> Claim | None:
+        opts = [
+            selectinload(Claim.evidence),
+            selectinload(Claim.validity_records),
+            selectinload(Claim.trust_scores),
+        ]
+        if not include_embedding:
+            opts.append(defer(Claim.embedding))
         stmt = (
             select(Claim)
             .where(Claim.id == claim_id)
-            .options(
-                selectinload(Claim.evidence),
-                selectinload(Claim.validity_records),
-                selectinload(Claim.trust_scores),
-            )
+            .options(*opts)
         )
         if scope_filter is not None:
             stmt = stmt.where(scope_filter)
@@ -70,15 +79,20 @@ class ClaimRepository(BaseRepository[Claim]):
     async def list_by_version(
         self,
         document_version_id: uuid.UUID,
+        *,
+        include_embedding: bool = False,
     ) -> Sequence[Claim]:
+        opts = [
+            selectinload(Claim.evidence),
+            selectinload(Claim.validity_records),
+            selectinload(Claim.trust_scores),
+        ]
+        if not include_embedding:
+            opts.append(defer(Claim.embedding))
         stmt = (
             select(Claim)
             .where(Claim.document_version_id == document_version_id)
-            .options(
-                selectinload(Claim.evidence),
-                selectinload(Claim.validity_records),
-                selectinload(Claim.trust_scores),
-            )
+            .options(*opts)
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()
@@ -91,6 +105,7 @@ class ClaimRepository(BaseRepository[Claim]):
         limit: int = 50,
         offset: int = 0,
         scope_filter=None,
+        include_embedding: bool = False,
     ) -> Sequence[Claim]:
         stmt = select(Claim).where(Claim.organization_id == organization_id)
         if scope_filter is not None:
@@ -99,11 +114,14 @@ class ClaimRepository(BaseRepository[Claim]):
             stmt = stmt.where(Claim.status == status)
         if canonical_only:
             stmt = stmt.where(Claim.claim_type != "derived_summary")
-        stmt = stmt.order_by(Claim.created_at.desc(), Claim.id).offset(offset).limit(limit).options(
+        opts = [
             selectinload(Claim.evidence),
             selectinload(Claim.validity_records),
             selectinload(Claim.trust_scores),
-        )
+        ]
+        if not include_embedding:
+            opts.append(defer(Claim.embedding))
+        stmt = stmt.order_by(Claim.created_at.desc(), Claim.id).offset(offset).limit(limit).options(*opts)
         result = await self.session.execute(stmt)
         return result.scalars().all()
 

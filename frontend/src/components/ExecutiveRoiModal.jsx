@@ -19,16 +19,18 @@ export default function ExecutiveRoiModal({ isOpen, onClose, activeOrg, auditSum
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    setRoiData(null);
     if (isOpen && activeOrg?.id) {
       fetchRoiData();
     }
   }, [isOpen, activeOrg?.id]);
 
   const fetchRoiData = async () => {
+    const requestedOrgId = activeOrg?.id;
     try {
       setLoading(true);
-      const res = await fetch(`/v1/audit/roi?organization_id=${activeOrg?.id}`);
-      if (res.ok) {
+      const res = await fetch(`/v1/audit/roi?organization_id=${requestedOrgId}`);
+      if (res.ok && requestedOrgId === activeOrg?.id) {
         const data = await res.json();
         setRoiData(data);
       }

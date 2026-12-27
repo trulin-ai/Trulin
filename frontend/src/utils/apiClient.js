@@ -25,7 +25,11 @@ export function applicationFetch(send, browser) {
     if (bound && workspace && !headers.has('X-Workspace-Id')) headers.set('X-Workspace-Id', workspace)
 
     const response = await send(input, { ...init, headers, redirect: 'error' })
-    if ((bound && workspace !== browser.trulinWorkspaceId) || token !== storage.getItem('ctl_token')) {
+    const method = String(init.method ?? request?.method ?? 'GET').toUpperCase()
+    const isOrgTransition =
+      method === 'POST' &&
+      /^\/v1\/organizations\/(?:[^/]+\/switch|invites\/[^/]+\/accept-direct)$/.test(url.pathname)
+    if (!isOrgTransition && ((bound && workspace !== browser.trulinWorkspaceId) || token !== storage.getItem('ctl_token'))) {
       throw new DOMException('Session or workspace changed', 'AbortError')
     }
     if (response.status === 401 && token && headers.get('Authorization') === 'Bearer ' + token) {

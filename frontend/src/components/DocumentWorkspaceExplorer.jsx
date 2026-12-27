@@ -1,4 +1,5 @@
 import { isExpectedAbort } from '../utils/apiClient.js';
+import { buildFolderTreeFromFlat } from '../utils/folderTree.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import DocumentReader from './DocumentReader';
 import { pollDocumentIngestionStatus, formatIngestionStage } from '../utils/ingestionPolling';
@@ -418,9 +419,10 @@ export default function DocumentWorkspaceExplorer({
       if (token) headers['Authorization'] = `Bearer ${token}`;
       headers['X-Organization-Id'] = orgId;
 
-      const [flatRes, treeRes, docsRes] = await Promise.all([
+      // Fetch flat folders once (preserves all FolderResponse fields and exact DB order)
+      // and derive the nested tree client-side to avoid duplicate DB/network work.
+      const [flatRes, docsRes] = await Promise.all([
         fetch(`/v1/folders?organization_id=${orgId}&tree=false`, { headers }),
-        fetch(`/v1/folders?organization_id=${orgId}&tree=true`, { headers }),
         fetch(`/v1/documents?organization_id=${orgId}&limit=1000`, { headers })
       ]);
 
@@ -428,11 +430,7 @@ export default function DocumentWorkspaceExplorer({
       if (flatRes.ok) {
         flatData = await flatRes.json();
         setFolders(flatData);
-      }
-
-      if (treeRes.ok) {
-        const treeData = await treeRes.json();
-        setFolderTree(treeData);
+        setFolderTree(buildFolderTreeFromFlat(flatData));
       }
 
       if (docsRes.ok) {

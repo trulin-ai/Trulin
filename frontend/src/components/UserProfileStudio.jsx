@@ -16,6 +16,15 @@ import {
   X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import {
+  buildAuthorizationScope,
+  createRequestOwner,
+  createScopedValue,
+  EMPTY_SCOPED_VALUE,
+  matchesAuthorizationScope,
+  readScopedValue,
+  sessionLifecycle,
+} from '../utils/batchLoader.js';
 
 // Curated Instant Avatars across professional styles
 const INSTANT_AVATARS = [
@@ -150,6 +159,7 @@ const INSTANT_AVATARS = [
 
 export default function UserProfileStudio({
   activeOrg,
+  sessionEpoch = 0,
   organizations = [],
   onSwitchOrg,
   activeWorkspace,
@@ -170,44 +180,78 @@ export default function UserProfileStudio({
   onSubSectionChange
 }) {
   const { user: authUser, token, updateUser } = useAuth();
+  const liveProfileScope = buildAuthorizationScope({
+    sessionEpoch: Math.max(sessionLifecycle.getSnapshot().sessionEpoch, sessionEpoch || 0),
+    userId: authUser?.id || null,
+    orgId: activeOrg?.id || null,
+  });
+
+  const deriveInitialDraft = () => ({
+    name: authUser?.name || activePersona?.name || '',
+    title: authUser?.title || activePersona?.title || 'Administrator',
+    department: authUser?.department || activePersona?.department || 'Trust & Governance',
+    timezone: authUser?.timezone || 'UTC',
+    phone: authUser?.phone || '',
+    bio: authUser?.bio || 'Enterprise security and compliance administrator for autonomous AI decision gates.',
+    avatarUrl: authUser?.avatar_url || authUser?.picture || activePersona?.avatar_url || '',
+  });
+
   const [switchingOrgId, setSwitchingOrgId] = useState(null);
   const [activeSubSection, setActiveSubSection] = useState(
     initialSubSection && initialSubSection !== 'identity' && initialSubSection !== 'security' ? initialSubSection : 'user_profile'
   ); // 'user_profile' | 'companies' | 'register'
 
-  // Editable Non-Confidential Profile state
-  const [editName, setEditName] = useState('');
-  const [editTitle, setEditTitle] = useState('');
-  const [editDepartment, setEditDepartment] = useState('');
-  const [editTimezone, setEditTimezone] = useState('UTC');
-  const [editPhone, setEditPhone] = useState('');
-  const [editBio, setEditBio] = useState('');
-  const [editAvatarUrl, setEditAvatarUrl] = useState('');
+  // Scoped editable profile draft prevents previous user/session form & avatar values
+  // from appearing on the first committed render after a user/session/org transition.
+  const [draftState, setDraftState] = useState(() => createScopedValue(deriveInitialDraft(), liveProfileScope));
+  const currentDraft = readScopedValue(draftState, liveProfileScope, deriveInitialDraft());
+  const editName = currentDraft.name;
+  const editTitle = currentDraft.title;
+  const editDepartment = currentDraft.department;
+  const editTimezone = currentDraft.timezone;
+  const editPhone = currentDraft.phone;
+  const editBio = currentDraft.bio;
+  const editAvatarUrl = currentDraft.avatarUrl;
+
+  const updateDraftField = (field, value) => {
+    setDraftState((prev) => {
+      const base = readScopedValue(prev, liveProfileScope, deriveInitialDraft());
+      return createScopedValue({ ...base, [field]: value }, liveProfileScope);
+    });
+  };
+  const setEditName = (v) => updateDraftField('name', v);
+  const setEditTitle = (v) => updateDraftField('title', v);
+  const setEditDepartment = (v) => updateDraftField('department', v);
+  const setEditTimezone = (v) => updateDraftField('timezone', v);
+  const setEditPhone = (v) => updateDraftField('phone', v);
+  const setEditBio = (v) => updateDraftField('bio', v);
+  const setEditAvatarUrl = (v) => updateDraftField('avatarUrl', v);
+
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [selectedAvatarCategory, setSelectedAvatarCategory] = useState('all');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
-  const [profileSavedMsg, setProfileSavedMsg] = useState(false);
+  const [profileSavedState, setProfileSavedState] = useState(EMPTY_SCOPED_VALUE);
+  const profileSavedMsg = readScopedValue(profileSavedState, liveProfileScope, false);
+  const setProfileSavedMsg = (val) =>
+    setProfileSavedState(val ? createScopedValue(Boolean(val), liveProfileScope) : EMPTY_SCOPED_VALUE);
 
   const fileInputRef = useRef(null);
+  const profileMutationOwnerRef = useRef(createRequestOwner());
+  const registerOwnerRef = useRef(createRequestOwner());
 
-  // Sync initial user details into edit form
+  // Sync draft when the active user/org/session scope changes.
   useEffect(() => {
-    const currentName = authUser?.name || activePersona?.name || 'PRASANNA KUMAR SIMHADRI';
-    const currentTitle = authUser?.title || activePersona?.title || 'Administrator';
-    const currentDept = authUser?.department || activePersona?.department || 'Trust & Governance';
-    const currentTz = authUser?.timezone || 'UTC';
-    const currentPhone = authUser?.phone || '';
-    const currentBio = authUser?.bio || 'Enterprise security and compliance administrator for autonomous AI decision gates.';
-    const currentAvatar = authUser?.avatar_url || authUser?.picture || activePersona?.avatar_url || '';
-
-    setEditName(currentName);
-    setEditTitle(currentTitle);
-    setEditDepartment(currentDept);
-    setEditTimezone(currentTz);
-    setEditPhone(currentPhone);
-    setEditBio(currentBio);
-    setEditAvatarUrl(prev => prev || currentAvatar);
-  }, [authUser?.id, authUser?.email, activePersona?.id]);
+    setDraftState((prev) => {
+      if (matchesAuthorizationScope(prev?.scope, liveProfileScope)) {
+        return prev;
+      }
+      return createScopedValue(deriveInitialDraft(), liveProfileScope);
+    });
+    setProfileSavedState(EMPTY_SCOPED_VALUE);
+    setIsSavingProfile(false);
+    setIsAvatarModalOpen(false);
+    setRegisterError(null);
+  }, [liveProfileScope.sessionEpoch, liveProfileScope.userId, liveProfileScope.orgId, authUser?.email, activePersona?.id]);
 
   // Register Company Form state
   const [newCompanyName, setNewCompanyName] = useState('');
@@ -246,39 +290,53 @@ export default function UserProfileStudio({
     )
   );
 
-  // Apply & immediately persist avatar update across UI and backend
+  // Apply & persist avatar update with session ownership and honest server error handling.
   const applyAndPersistAvatar = async (newAvatarUrl, message = 'Profile photo updated!') => {
-    setEditAvatarUrl(newAvatarUrl);
     setIsAvatarModalOpen(false);
-
-    if (updateUser) {
-      updateUser({ avatar_url: newAvatarUrl });
-    }
-
     const targetUserId = authUser?.id || activePersona?.id;
-    if (targetUserId) {
-      try {
-        const patchRes = await fetch(`/v1/users/${targetUserId}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({
-            avatar_url: newAvatarUrl
-          })
-        });
-        if (!patchRes.ok) {
-          const errData = await patchRes.json().catch(() => ({}));
-          console.warn('Failed to persist avatar to backend:', errData);
-        }
-      } catch (err) {
-        console.warn('Network error saving avatar to backend:', err);
-      }
-    }
+    const req = sessionLifecycle.capture(token || null, authUser?.id || null);
+    const mutId = profileMutationOwnerRef.current.begin();
 
-    if (showToast) {
-      showToast(message, 'success');
+    if (!targetUserId) {
+      if (showToast) showToast('Cannot update avatar: no active user profile.', 'error');
+      return;
+    }
+    try {
+      const patchRes = await fetch(`/v1/users/${targetUserId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          avatar_url: newAvatarUrl
+        })
+      });
+      if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return;
+      if (!patchRes.ok) {
+        const errData = await patchRes.json().catch(() => ({}));
+        if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return;
+        if (profileMutationOwnerRef.current.isActive(mutId) && showToast) {
+          showToast(errData.detail || `Failed to update profile photo (${patchRes.status}).`, 'error');
+        }
+        return;
+      }
+      if (!profileMutationOwnerRef.current.isActive(mutId)) return;
+      setEditAvatarUrl(newAvatarUrl);
+      if (updateUser) {
+        updateUser({ avatar_url: newAvatarUrl });
+      }
+      if (showToast) {
+        showToast(message, 'success');
+      }
+    } catch (err) {
+      if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return;
+      if (profileMutationOwnerRef.current.isActive(mutId) && showToast) {
+        showToast('Network error saving profile photo.', 'error');
+      }
+      console.warn('Network error saving avatar to backend:', err);
+    } finally {
+      profileMutationOwnerRef.current.release(mutId);
     }
   };
 
@@ -340,6 +398,14 @@ export default function UserProfileStudio({
       return;
     }
 
+    const targetUserId = authUser?.id || activePersona?.id;
+    if (!targetUserId) {
+      if (showToast) showToast('Cannot save profile: no active user profile.', 'error');
+      return;
+    }
+
+    const req = sessionLifecycle.capture(token || null, authUser?.id || null);
+    const mutId = profileMutationOwnerRef.current.begin();
     setIsSavingProfile(true);
     const updatedUser = {
       name: editName.trim(),
@@ -351,48 +417,62 @@ export default function UserProfileStudio({
       avatar_url: editAvatarUrl || null,
     };
 
-    const targetUserId = authUser?.id || activePersona?.id;
-    if (targetUserId) {
-      try {
-        await fetch(`/v1/users/${targetUserId}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({
-            name: editName.trim(),
-            title: editTitle.trim(),
-            department: editDepartment.trim(),
-            avatar_url: editAvatarUrl || null,
-            phone: editPhone.trim(),
-            bio: editBio.trim(),
-            timezone: editTimezone,
-          })
-        });
-      } catch (err) {
-        console.warn('Backend patch user error:', err);
+    try {
+      const patchRes = await fetch(`/v1/users/${targetUserId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          name: updatedUser.name,
+          title: updatedUser.title,
+          department: updatedUser.department,
+          avatar_url: updatedUser.avatar_url,
+          phone: updatedUser.phone,
+          bio: updatedUser.bio,
+          timezone: updatedUser.timezone,
+        })
+      });
+      if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return;
+      if (!patchRes.ok) {
+        const errData = await patchRes.json().catch(() => ({}));
+        if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return;
+        if (profileMutationOwnerRef.current.isActive(mutId) && showToast) {
+          showToast(errData.detail || `Failed to save profile (${patchRes.status}).`, 'error');
+        }
+        return;
       }
+      if (!profileMutationOwnerRef.current.isActive(mutId)) return;
+      if (updateUser) {
+        updateUser(updatedUser);
+      }
+      setProfileSavedMsg(true);
+      if (showToast) {
+        showToast('Profile information successfully updated!', 'success');
+      }
+      setTimeout(() => {
+        if (sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) {
+          setProfileSavedMsg(false);
+        }
+      }, 3000);
+    } catch (err) {
+      if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) return;
+      if (profileMutationOwnerRef.current.isActive(mutId) && showToast) {
+        showToast('Network error saving profile information.', 'error');
+      }
+      console.warn('Backend patch user error:', err);
+    } finally {
+      if (profileMutationOwnerRef.current.isActive(mutId) && sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) {
+        setIsSavingProfile(false);
+      }
+      profileMutationOwnerRef.current.release(mutId);
     }
-
-    if (updateUser) {
-      updateUser(updatedUser);
-    }
-
-    setProfileSavedMsg(true);
-    if (showToast) {
-      showToast('Profile information successfully updated!', 'success');
-    }
-
-    setTimeout(() => {
-      setIsSavingProfile(false);
-      setTimeout(() => setProfileSavedMsg(false), 3000);
-    }, 400);
   };
 
-  const displayName = authUser?.name || activePersona?.name || editName || 'Authorized User';
+  const displayName = authUser?.name || activePersona?.name || currentDraft.name || 'Authorized User';
   const displayEmail = authUser?.email || activePersona?.email || 'user@enterprise.com';
-  const activeAvatarUrl = editAvatarUrl || authUser?.avatar_url || authUser?.picture || activePersona?.avatar_url;
+  const activeAvatarUrl = currentDraft.avatarUrl || authUser?.avatar_url || authUser?.picture || activePersona?.avatar_url;
   const userInitials = displayName
     ? displayName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
     : 'U';
@@ -422,6 +502,9 @@ export default function UserProfileStudio({
       ? newCompanyDomain.split(',').map(d => d.trim().toLowerCase().replace(/^@/, '')).filter(Boolean)
       : ['gmail.com'];
 
+    const req = sessionLifecycle.capture(token || null, authUser?.id || null);
+    const regId = registerOwnerRef.current.begin();
+
     try {
       const res = await fetch('/v1/organizations', {
         method: 'POST',
@@ -437,26 +520,34 @@ export default function UserProfileStudio({
         })
       });
 
+      if (!sessionLifecycle.isAccountCurrent(req)) return;
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (!sessionLifecycle.isAccountCurrent(req)) return;
         throw new Error(err.detail || `Server returned ${res.status}`);
       }
 
       const created = await res.json();
+      if (!sessionLifecycle.isAccountCurrent(req)) return;
       created.setup_completed = true;
-      if (onSwitchOrg) {
+      if (registerOwnerRef.current.isActive(regId) && onSwitchOrg) {
         await onSwitchOrg(created);
       }
-      if (showToast) {
+      if (sessionLifecycle.isAccountCurrent(req) && showToast) {
         showToast(`Enterprise organization '${created.name}' registered successfully!`, 'success');
       }
       setNewCompanyName('');
       setNewCompanyDomain('');
       handleSubSectionClick('companies');
     } catch (err) {
-      setRegisterError(err.message || 'Failed to register organization.');
+      if (sessionLifecycle.isAccountCurrent(req) && registerOwnerRef.current.isActive(regId)) {
+        setRegisterError(err.message || 'Failed to register organization.');
+      }
     } finally {
-      setIsRegistering(false);
+      if (registerOwnerRef.current.isActive(regId)) {
+        setIsRegistering(false);
+      }
+      registerOwnerRef.current.release(regId);
     }
   };
 

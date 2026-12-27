@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app.api.v1.router import api_v1_router
 from app.core.config import settings
+from app.core.perf_middleware import SelectiveGZipMiddleware, db_metrics_var
 from app.db.database import AsyncSessionLocal
 from app.llm.factory import validate_provider
 
@@ -92,6 +93,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Enable selective GZip compression for non-streaming JSON responses >= 1 KB
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024, compresslevel=5)
+
 # Enable CORS strictly from configured origins (no wildcard '*' with credentials)
 app.add_middleware(
     CORSMiddleware,
@@ -111,10 +115,23 @@ async def request_id_and_access_log_middleware(request: Request, call_next):
     request_id = inbound_id if _REQUEST_ID_RE.match(inbound_id) else str(uuid.uuid4())
     request.state.request_id = request_id
 
+    db_stats = {"active": True, "db_ms": 0.0, "db_err_ms": 0.0, "queries": 0, "db_errors": 0}
+    metrics_token = db_metrics_var.set(db_stats)
     t0 = time.perf_counter()
-    response = await call_next(request)
-    latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    try:
+        response = await call_next(request)
+    finally:
+        # Mark inactive before resetting so copied ContextVars (e.g. background tasks)
+        # cannot mutate a completed request's timing aggregates.
+        db_stats["active"] = False
+        resp_start_ms = (time.perf_counter() - t0) * 1000.0
+        db_metrics_var.reset(metrics_token)
+    latency_ms = round(resp_start_ms, 2)
+    db_hdr_ms = round(float(db_stats.get("db_ms", 0.0)), 2)
     response.headers["X-Request-ID"] = request_id
+    # Privacy-safe RFC Server-Timing: aggregate durations up to response start only.
+    # Excludes SQL, parameters, tenant/resource IDs, failed-query indicators, and post-header stream time.
+    response.headers["Server-Timing"] = f"db_hdr;dur={db_hdr_ms:.2f}, resp_start;dur={latency_ms:.2f}"
 
     if request.url.path not in ("/health", "/ready"):
         _access_logger.info(
@@ -126,6 +143,11 @@ async def request_id_and_access_log_middleware(request: Request, call_next):
                 "path": request.url.path,
                 "status": response.status_code,
                 "latency_ms": latency_ms,
+                "resp_start_ms": latency_ms,
+                "timing_boundary": "response_start",
+                "db_hdr_ms": db_hdr_ms,
+                "db_queries_hdr": int(db_stats.get("queries", 0)),
+                "db_errors_hdr": int(db_stats.get("db_errors", 0)),
             })
         )
     return response

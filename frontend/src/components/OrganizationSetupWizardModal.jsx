@@ -23,6 +23,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { sessionLifecycle } from '../utils/batchLoader';
 
 const INDUSTRY_PRESETS = [
   'Financial Services & Capital Markets',
@@ -40,7 +41,7 @@ export default function OrganizationSetupWizardModal({
   initialOrg = null,
   onSetupComplete
 }) {
-  const { user: currentAuthUser } = useAuth();
+  const { user: currentAuthUser, token: currentAuthToken, completeOrganizationSetup } = useAuth();
 
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -72,6 +73,7 @@ export default function OrganizationSetupWizardModal({
 
   // STEP 5: Completion & Token Reveal
   const [setupResult, setSetupResult] = useState(null);
+  const [setupSessionReq, setSetupSessionReq] = useState(null);
   const [copiedToken, setCopiedToken] = useState(false);
 
   // Initialize or reset when modal opens or initialOrg changes
@@ -81,6 +83,7 @@ export default function OrganizationSetupWizardModal({
     setErrorMessage(null);
     setCurrentStep(1);
     setSetupResult(null);
+    setSetupSessionReq(null);
 
     if (initialOrg?.id) {
       setOrgName(initialOrg.name || '');
@@ -232,18 +235,11 @@ export default function OrganizationSetupWizardModal({
     };
 
     try {
-      const res = await fetch('/v1/organizations/setup-wizard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `Setup failed with HTTP ${res.status}`);
+      const result = await completeOrganizationSetup(payload);
+      if (!result || result.superseded) {
+        return;
       }
-
-      const result = await res.json();
+      setSetupSessionReq(sessionLifecycle.capture(result.access_token || currentAuthToken || null, currentAuthUser?.id || null));
       setSetupResult(result);
       setCurrentStep(5); // Move to completion step
     } catch (err) {
@@ -256,8 +252,12 @@ export default function OrganizationSetupWizardModal({
 
   // Complete and launch
   const handleFinishAndLaunch = () => {
-    if (setupResult?.organization && onSetupComplete) {
-      onSetupComplete(setupResult.organization, setupResult.access_token);
+    if (
+      setupResult?.organization &&
+      onSetupComplete &&
+      (!setupSessionReq || sessionLifecycle.isCurrent(setupSessionReq, localStorage.getItem('ctl_token')))
+    ) {
+      onSetupComplete(setupResult.organization, setupResult.access_token, setupResult.refresh_token, setupResult);
     }
     onClose();
   };

@@ -1,4 +1,21 @@
 import { isExpectedAbort } from './utils/apiClient.js';
+import {
+  authTransitionGuard,
+  buildAuthorizationScope,
+  captureAuthContext,
+  CLIENT_TAB_ID,
+  createInFlightDeduper,
+  createRequestOwner,
+  createScopedValue,
+  EMPTY_SCOPED_VALUE,
+  isAuthDeniedStatus,
+  isProtectedResponseFresh,
+  isResponseFresh,
+  normalizeWorkspaceId,
+  readScopedValue,
+  runParallelNamed,
+  sessionLifecycle,
+} from './utils/batchLoader.js';
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { pollDocumentIngestionStatus, formatIngestionStage } from './utils/ingestionPolling';
 import {
@@ -735,6 +752,7 @@ export default function App() {
   const {
     token,
     token: authToken,
+    sessionEpoch,
     user: authUser,
     organization: authOrg,
     isAuthenticated,
@@ -742,6 +760,7 @@ export default function App() {
     setIsAuthModalOpen,
     setAuthModalTab,
     loginAsPersona: authLoginAsPersona,
+    handleAuthSuccess,
     switchOrganization,
     logout: authLogout,
     effectiveRole,
@@ -761,9 +780,9 @@ export default function App() {
     broadcastSyncEvent,
   } = useAuth();
 
-  // Active Persona & User Ecosystem State
-  const [personas, setPersonas] = useState(DEFAULT_ENTERPRISE_PERSONAS);
-  const [activePersona, setActivePersona] = useState(DEFAULT_ENTERPRISE_PERSONAS[0]);
+  // Active Persona & User Ecosystem State (C1: bound to full token-free auth scope)
+  const [personasState, setPersonasState] = useState(EMPTY_SCOPED_VALUE);
+  const [activePersonaState, setActivePersonaState] = useState(EMPTY_SCOPED_VALUE);
 
   // Unified Header Dropdown State (Strict Mutual Exclusivity & Outside Click)
   const [activeDropdown, setActiveDropdown] = useState(null); // 'org' | 'workspace' | 'persona' | null
@@ -838,20 +857,13 @@ export default function App() {
     }
   }, [effectiveRole, activeTab, isTabVisible]);
 
-  useEffect(() => {
-    if (authUser) {
-      setActivePersona(authUser);
-    }
-  }, [authUser]);
-
-  useEffect(() => {
-    if (authPersonas && authPersonas.length > 0) {
-      setPersonas(authPersonas);
-    }
-  }, [authPersonas]);
-
   const handleSelectPersona = async (p) => {
-    setActivePersona(p);
+    const scope = buildAuthorizationScope({
+      sessionEpoch: sessionLifecycle.getSnapshot().sessionEpoch,
+      userId: authUser?.id || null,
+      orgId: authOrg?.id || null,
+    });
+    setActivePersonaState(createScopedValue(p, scope));
     if (authLoginAsPersona) {
       await authLoginAsPersona(p);
     }
@@ -1091,9 +1103,70 @@ export default function App() {
   // -------------------------------------------------------------
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspace, setActiveWorkspace] = useState(null);
+  const bootEpochRef = useRef(0);
+  const bootAbortRef = useRef(null);
+  const auditAbortRef = useRef(null);
+  const sourcesAbortRef = useRef(null);
+  const authSnapshotRef = useRef({ epoch: 0, userId: null, orgId: null, workspaceId: null, token: null });
+  const catalogDeduperRef = useRef(createInFlightDeduper());
+  const activeWorkspaceRef = useRef(activeWorkspace);
+  activeWorkspaceRef.current = activeWorkspace;
+  // A3: Explicit numeric request-ownership tracker replacing unowned wsLoadingRef boolean.
+  const wsLoadOwnerRef = useRef(createRequestOwner());
+  // C1/A3: Increments when an owned workspace load resolves so Effect #3 reliably reloads
+  // even after same-org token/user replacement where activeWorkspace.id is unchanged.
+  const [wsLoadDoneSeq, setWsLoadDoneSeq] = useState(0);
+  // C2: Explicit UI-side org-switch owner so obsolete rejections cannot roll back newer intents.
+  const orgUiOwnerRef = useRef(createRequestOwner());
+  const clearProtectedStateRef = useRef(null);
+  const clearProtectedOrgStateRef = useRef(null);
+
+  // PB1-F01: Single centralized synchronous protected-context transition helper.
+  // Invalidates authTransitionGuard, syncs window.trulinWorkspaceId, aborts pending
+  // request controllers, clears in-flight catalog deduper, and clears workspace/org
+  // protected state BEFORE React schedules any state updates.
+  const transitionProtectedContext = (nextScope = {}, { clearState = true } = {}) => {
+    const prevSnap = authTransitionGuard.getSnapshot();
+    const normalizedNext = { ...nextScope };
+    if (normalizedNext.workspaceId !== undefined) {
+      normalizedNext.workspaceId = normalizeWorkspaceId(normalizedNext.workspaceId);
+    }
+    const nextSnap = authTransitionGuard.invalidate(normalizedNext);
+    if (typeof window !== 'undefined' && normalizedNext.workspaceId !== undefined) {
+      window.trulinWorkspaceId = nextSnap.workspaceId || null;
+    }
+    bootEpochRef.current = nextSnap.epoch;
+    authSnapshotRef.current = nextSnap;
+    catalogDeduperRef.current.clear();
+    if (bootAbortRef.current) {
+      bootAbortRef.current.abort();
+      bootAbortRef.current = null;
+    }
+    if (auditAbortRef.current) {
+      auditAbortRef.current.abort();
+      auditAbortRef.current = null;
+    }
+    if (sourcesAbortRef.current) {
+      sourcesAbortRef.current.abort();
+      sourcesAbortRef.current = null;
+    }
+    if (clearState) {
+      const orgOrAuthChanged =
+        prevSnap.userId !== nextSnap.userId ||
+        prevSnap.orgId !== nextSnap.orgId ||
+        prevSnap.token !== nextSnap.token;
+      if (orgOrAuthChanged && clearProtectedOrgStateRef.current) {
+        clearProtectedOrgStateRef.current();
+      } else if (clearProtectedStateRef.current) {
+        clearProtectedStateRef.current();
+      }
+    }
+    return nextSnap;
+  };
+
   React.useLayoutEffect(() => {
     // Tab-local selection for shared document clients. The server validates every request.
-    window.trulinWorkspaceId = activeWorkspace?.id === 'all' ? null : activeWorkspace?.id;
+    window.trulinWorkspaceId = normalizeWorkspaceId(activeWorkspace?.id);
     return () => { delete window.trulinWorkspaceId; };
   }, [activeWorkspace?.id]);
   const [showNewWorkspaceModal, setShowNewWorkspaceModal] = useState(false);
@@ -1107,12 +1180,25 @@ export default function App() {
   // Load workspaces for the current authenticated membership.
   useEffect(() => {
     if (!activeOrg?.id) {
+      wsLoadOwnerRef.current.clear();
+      transitionProtectedContext({ orgId: null, workspaceId: null, token: token || null });
       setWorkspaces([]);
       setActiveWorkspace(null);
       return;
     }
 
     let isMounted = true;
+    const loadId = wsLoadOwnerRef.current.begin();
+    const wsAbort = new AbortController();
+
+    // PB1-F01: Synchronously invalidate old workspace BEFORE clearing or fetching.
+    const nextWsBase = transitionProtectedContext({
+      userId: authUser?.id || null,
+      orgId: activeOrg.id,
+      workspaceId: null,
+      token: token || null,
+    });
+    const wsReqSnap = { ...nextWsBase, signal: wsAbort.signal };
 
     // Only the authenticated list can establish current membership.
     setWorkspaces([]);
@@ -1121,21 +1207,34 @@ export default function App() {
     async function fetchOrgWorkspaces() {
       try {
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
-        const res = await fetch(`/v1/organizations/${activeOrg.id}/workspaces`, { headers });
-        if (res.ok && isMounted) {
+        const res = await fetch(`/v1/organizations/${activeOrg.id}/workspaces`, { headers, signal: wsAbort.signal });
+        if (!isMounted || !wsLoadOwnerRef.current.isActive(loadId) || !isProtectedResponseFresh(wsReqSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
+        if (res.ok) {
           const remoteWs = await res.json();
+          if (!isMounted || !wsLoadOwnerRef.current.isActive(loadId) || !isProtectedResponseFresh(wsReqSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
+          wsLoadOwnerRef.current.release(loadId);
           if (Array.isArray(remoteWs) && remoteWs.length > 0) {
-            setWorkspaces(remoteWs);
-            setActiveWorkspace(prev => {
-              if (prev && remoteWs.some(w => w.id === prev.id)) {
-                return prev;
-              }
-              return remoteWs[0];
+            const prevWs = activeWorkspaceRef.current;
+            const nextWs = (prevWs && remoteWs.some(w => w.id === prevWs.id)) ? prevWs : remoteWs[0];
+            // PB1-F01: Synchronously transition guard to auto-selected/fallback workspace
+            // BEFORE scheduling React state update.
+            transitionProtectedContext({
+              userId: wsReqSnap.userId,
+              orgId: activeOrg.id,
+              workspaceId: nextWs?.id || null,
+              token: wsReqSnap.token,
             });
+            setWorkspaces(remoteWs);
+            setActiveWorkspace(nextWs);
+            setWsLoadDoneSeq((s) => s + 1);
           }
         }
       } catch (err) {
+        if (isExpectedAbort(err)) return;
         console.warn('Failed to fetch remote workspaces:', err);
+      } finally {
+        // A3: Always release ONLY this request's ownership — never clobbers a newer load.
+        wsLoadOwnerRef.current.release(loadId);
       }
     }
 
@@ -1143,37 +1242,80 @@ export default function App() {
 
     return () => {
       isMounted = false;
+      wsAbort.abort();
+      wsLoadOwnerRef.current.release(loadId);
     };
-  }, [activeOrg?.id, token]);
+  }, [activeOrg?.id, token, authUser?.id]);
 
   // Multi-tab workspace synchronization
   useEffect(() => {
     let channel = null;
+    let cancelled = false;
+    let bcAbort = null;
+    let bcLoadId = null;
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         channel = new BroadcastChannel('ctl_sync_channel');
         channel.onmessage = (event) => {
-          const { type, payload } = event.data || {};
+          const { type, payload, sourceTabId } = event.data || {};
+          if (sourceTabId && sourceTabId === CLIENT_TAB_ID) return;
           if (type === 'WORKSPACE_CHANGED' && payload?.orgId === activeOrg?.id) {
             if (activeOrg?.id) {
-              fetch(`/v1/organizations/${activeOrg.id}/workspaces`)
-                .then(r => r.json())
-                .then(data => {
+              if (bcAbort) bcAbort.abort();
+              if (bcLoadId !== null) wsLoadOwnerRef.current.release(bcLoadId);
+              const myLoadId = wsLoadOwnerRef.current.begin();
+              bcLoadId = myLoadId;
+              const myAbort = new AbortController();
+              bcAbort = myAbort;
+              // PB1-F01 / A3: Take ownership from any superseded workspace load and
+              // synchronously invalidate old workspace before verifying authoritative list.
+              const nextBcBase = transitionProtectedContext({
+                userId: authUser?.id || null,
+                orgId: activeOrg.id,
+                workspaceId: null,
+                token: token || null,
+              });
+              const bcSnap = { ...nextBcBase, signal: myAbort.signal };
+              const headers = token ? { Authorization: `Bearer ${token}` } : {};
+              fetch(`/v1/organizations/${activeOrg.id}/workspaces`, { headers, signal: myAbort.signal })
+                .then(async (r) => {
+                  if (cancelled || !wsLoadOwnerRef.current.isActive(myLoadId) || !isProtectedResponseFresh(bcSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
+                  if (!r.ok) return;
+                  const data = await r.json();
+                  if (cancelled || !wsLoadOwnerRef.current.isActive(myLoadId) || !isProtectedResponseFresh(bcSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
                   if (Array.isArray(data)) {
+                    const nextWs = data.find(w => w.id === payload.activeWorkspace?.id) || data[0] || null;
+                    wsLoadOwnerRef.current.release(myLoadId);
+                    transitionProtectedContext({
+                      userId: bcSnap.userId,
+                      orgId: activeOrg.id,
+                      workspaceId: nextWs?.id || null,
+                      token: bcSnap.token,
+                    });
                     setWorkspaces(data);
-                    setActiveWorkspace(data.find(w => w.id === payload.activeWorkspace?.id) || data[0] || null);
+                    setActiveWorkspace(nextWs);
                   }
                 })
-                .catch(() => {});
+                .catch((err) => {
+                  if (isExpectedAbort(err)) return;
+                })
+                .finally(() => {
+                  wsLoadOwnerRef.current.release(myLoadId);
+                  if (bcLoadId === myLoadId) bcLoadId = null;
+                  if (bcAbort === myAbort) bcAbort = null;
+                });
             }
           }
         };
       } catch (e) {}
     }
     return () => {
+      cancelled = true;
+      if (bcAbort) bcAbort.abort();
+      if (bcLoadId !== null) wsLoadOwnerRef.current.release(bcLoadId);
       if (channel) channel.close();
     };
-  }, [activeOrg?.id]);
+  }, [activeOrg?.id, token, authUser?.id]);
 
   // Chat Sessions for Sidebar History and AI Copilot Chat Sync
   const [chatSessions, setChatSessions] = useState([]);
@@ -1184,11 +1326,19 @@ export default function App() {
       setChatSessions([]);
       return;
     }
+    const captured = captureAuthContext(authTransitionGuard, {
+      userId: authUser?.id || null,
+      orgId: activeOrg.id,
+      workspaceId: window.trulinWorkspaceId,
+      token,
+    });
     try {
-      const workspaceParam = activeWorkspace?.id && activeWorkspace.id !== 'all' ? `&workspace_id=${activeWorkspace.id}` : '';
+      const workspaceParam = captured.workspaceId ? `&workspace_id=${captured.workspaceId}` : '';
       const res = await fetch(`/v1/chat/sessions?organization_id=${activeOrg.id}${workspaceParam}`);
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const data = await res.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setChatSessions(data);
         if (data.length > 0 && !activeChatSessionId) {
           setActiveChatSessionId(data[0].id);
@@ -1209,9 +1359,9 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           organization_id: activeOrg?.id || '11111111-1111-1111-1111-111111111111',
-          user_id: activePersona?.id || null,
-          user_name: activePersona?.name || 'Sarah Chen',
-          user_role: activePersona?.role || 'admin',
+          user_id: visibleActivePersona?.id || null,
+          user_name: visibleActivePersona?.name || 'Sarah Chen',
+          user_role: visibleActivePersona?.role || 'admin',
           title: 'New Conversation',
           workspace_id: activeWorkspace?.id || 'all',
           domain: activeWorkspace?.domain || 'global',
@@ -1324,7 +1474,12 @@ export default function App() {
         setActiveChatSessionId(urlState.chatSession);
       }
       if (urlState.workspace) {
-        setActiveWorkspace(urlState.workspace);
+        const nextWsId = normalizeWorkspaceId(urlState.workspace.id);
+        if (nextWsId !== normalizeWorkspaceId(authTransitionGuard.getSnapshot().workspaceId)) {
+          // PB1-F01: Synchronously invalidate BEFORE popstate updates activeWorkspace.
+          transitionProtectedContext({ workspaceId: nextWsId });
+          setActiveWorkspace(urlState.workspace);
+        }
       }
     };
 
@@ -1428,19 +1583,23 @@ export default function App() {
   // -------------------------------------------------------------
   // Decision Audit Trail & Lineage Explorer State
   // -------------------------------------------------------------
-  const [auditLogs, setAuditLogs] = useState([]);
-  const [auditTotal, setAuditTotal] = useState(0);
-  const [auditSummary, setAuditSummary] = useState({
+  const EMPTY_AUDIT_SUMMARY = {
     total_decisions: 0,
     allow_count: 0,
     block_count: 0,
     review_count: 0,
     clarify_count: 0,
-    allow_rate_pct: 100.0,
+    allow_rate_pct: 0,
     high_risk_count: 0,
-    avg_latency_ms: 8.5,
-    cryptographic_token_verified: true,
-  });
+    avg_latency_ms: 0,
+    financial_liability_prevented_usd: 0,
+    total_blocked_incidents: 0,
+    cryptographic_token_verified: false,
+  };
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  // C1: Bound to full token-free authorization scope (sessionEpoch, userId, orgId).
+  const [auditSummaryState, setAuditSummaryState] = useState(EMPTY_SCOPED_VALUE);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditFilterVerdict, setAuditFilterVerdict] = useState('all');
   const [auditFilterRisk, setAuditFilterRisk] = useState('all');
@@ -1460,6 +1619,12 @@ export default function App() {
 
     // Persist to backend database!
     if (activeOrg?.id) {
+      const createSnap = captureAuthContext(authTransitionGuard, {
+        userId: authUser?.id || null,
+        orgId: activeOrg.id,
+        workspaceId: window.trulinWorkspaceId,
+        token: token || null,
+      });
       try {
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -1473,8 +1638,17 @@ export default function App() {
             description: desc
           })
         });
+        if (!isProtectedResponseFresh(createSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
         if (res.ok) {
           const persistedWs = await res.json();
+          if (!isProtectedResponseFresh(createSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
+          // PB1-F01: Synchronously transition guard BEFORE auto-selecting the new workspace.
+          transitionProtectedContext({
+            userId: createSnap.userId,
+            orgId: createSnap.orgId,
+            workspaceId: persistedWs.id,
+            token: createSnap.token,
+          });
           setWorkspaces(prev => [...prev, persistedWs]);
           setShowNewWorkspaceModal(false);
           setNewWorkspaceName('');
@@ -1482,7 +1656,7 @@ export default function App() {
           closeDropdowns();
           setActiveWorkspace(persistedWs);
           broadcastSyncEvent?.('WORKSPACE_CHANGED', {
-            orgId: activeOrg.id,
+            orgId: createSnap.orgId,
             activeWorkspace: persistedWs
           });
         }
@@ -1493,6 +1667,8 @@ export default function App() {
   };
 
   const handleSwitchWorkspace = (ws) => {
+    // PB1-F01: Synchronously invalidate BEFORE React schedules state updates.
+    transitionProtectedContext({ workspaceId: ws?.id || null });
     setActiveWorkspace(ws);
     closeDropdowns();
     showToast(`Switched workspace to '${ws.name}'`);
@@ -1507,21 +1683,33 @@ export default function App() {
   // -------------------------------------------------------------
   const fetchOrganizations = async () => {
     if (!token) {
+      transitionProtectedContext({ userId: null, orgId: null, workspaceId: null, token: null });
       setOrganizations([]);
       setActiveOrg(null);
       return;
     }
+    const orgReqSnap = captureAuthContext(authTransitionGuard, { token });
     try {
       const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch('/v1/organizations/my-organizations', { headers });
+      if (!isProtectedResponseFresh(orgReqSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const orgs = await res.json();
+        if (!isProtectedResponseFresh(orgReqSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
         setOrganizations(orgs);
         if (orgs.length > 0) {
           const savedId = localStorage.getItem('context_layer_active_org_id');
           const matched = orgs.find(o => o.id === savedId) || orgs[0];
+          if (matched.id !== authTransitionGuard.getSnapshot().orgId) {
+            transitionProtectedContext({ orgId: matched.id, workspaceId: null });
+            setWorkspaces([]);
+            setActiveWorkspace(null);
+          }
           setActiveOrg(matched);
         } else {
+          transitionProtectedContext({ orgId: null, workspaceId: null });
+          setWorkspaces([]);
+          setActiveWorkspace(null);
           setActiveOrg(null);
         }
       }
@@ -1530,13 +1718,128 @@ export default function App() {
     }
   };
 
-  // Synchronize authenticated organization context with user identity
+  const clearProtectedWorkspaceState = () => {
+    catalogDeduperRef.current.clear();
+    setCatalogConnectors([]);
+    setCatalogCategories([]);
+    setDbDocuments([]);
+    setDbClaims([]);
+    setDataSources([]);
+    setConflicts([]);
+    setAuditLogs([]);
+    setAuditTotal(0);
+    setSelectedAuditLineage(null);
+    setSelectedDocForViewer(null);
+  };
+  // A2 / C1: Clear organization-scoped state (including auditSummary & personas) on org/user/token change.
+  const clearProtectedOrgState = () => {
+    clearProtectedWorkspaceState();
+    setAuditSummaryState(EMPTY_SCOPED_VALUE);
+    setPersonasState(EMPTY_SCOPED_VALUE);
+    setActivePersonaState(EMPTY_SCOPED_VALUE);
+    setChatSessions([]);
+    setActiveChatSessionId(null);
+    setPlaygroundResult(null);
+    setMcpInvocationResult(null);
+    setIngestedDoc(null);
+    setExtractedClaims([]);
+    setIsLineageModalOpen(false);
+    setMerkleSelectedToken(null);
+    setTestConnectionResult(null);
+    setDiscoveryError(null);
+  };
+  clearProtectedStateRef.current = clearProtectedWorkspaceState;
+  clearProtectedOrgStateRef.current = clearProtectedOrgState;
+
+  // Derived full-scope views guarantee stale session/user/org data cannot render even on
+  // the very first committed React render before any passive effect flushes.
+  const liveSessionEpoch = sessionLifecycle.getSnapshot().sessionEpoch;
+  const liveAuthScope = buildAuthorizationScope({
+    sessionEpoch: Math.max(liveSessionEpoch, sessionEpoch || 0),
+    userId: authUser?.id || null,
+    orgId: activeOrg?.id || null,
+  });
+  const visibleAuditSummary = readScopedValue(auditSummaryState, liveAuthScope, EMPTY_AUDIT_SUMMARY);
+  const visiblePersonas = readScopedValue(personasState, liveAuthScope, []);
+  const visibleActivePersona = readScopedValue(activePersonaState, liveAuthScope, null);
+
+  useEffect(() => {
+    if (authUser && activeOrg?.id) {
+      const scope = buildAuthorizationScope({
+        sessionEpoch: sessionLifecycle.getSnapshot().sessionEpoch,
+        userId: authUser.id,
+        orgId: activeOrg.id,
+      });
+      setActivePersonaState(createScopedValue(authUser, scope));
+    } else {
+      setActivePersonaState(EMPTY_SCOPED_VALUE);
+    }
+  }, [authUser, sessionEpoch, activeOrg?.id]);
+
+  useEffect(() => {
+    if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEV_IDENTITIES === 'true' && authPersonas && authPersonas.length > 0 && authUser?.id && activeOrg?.id) {
+      const scope = buildAuthorizationScope({
+        sessionEpoch: sessionLifecycle.getSnapshot().sessionEpoch,
+        userId: authUser.id,
+        orgId: activeOrg.id,
+      });
+      setPersonasState(createScopedValue(authPersonas, scope));
+    }
+  }, [authPersonas, sessionEpoch, authUser?.id, activeOrg?.id]);
+
+  useEffect(() => {
+    return authTransitionGuard.subscribe((nextSnap) => {
+      bootEpochRef.current = nextSnap.epoch;
+      authSnapshotRef.current = nextSnap;
+      if (typeof window !== 'undefined') {
+        window.trulinWorkspaceId = normalizeWorkspaceId(nextSnap.workspaceId);
+      }
+      catalogDeduperRef.current.clear();
+      if (bootAbortRef.current) {
+        bootAbortRef.current.abort();
+        bootAbortRef.current = null;
+      }
+      if (auditAbortRef.current) {
+        auditAbortRef.current.abort();
+        auditAbortRef.current = null;
+      }
+      if (sourcesAbortRef.current) {
+        sourcesAbortRef.current.abort();
+        sourcesAbortRef.current = null;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const cur = authTransitionGuard.getSnapshot();
+    const nextUser = authUser?.id || null;
+    const nextOrg = activeOrg?.id || null;
+    const nextWs = wsLoadOwnerRef.current.hasActive() ? null : normalizeWorkspaceId(activeWorkspace?.id);
+    const nextTok = token || null;
+    if (cur.userId !== nextUser || cur.orgId !== nextOrg || normalizeWorkspaceId(cur.workspaceId) !== nextWs || cur.token !== nextTok) {
+      transitionProtectedContext({
+        userId: nextUser,
+        orgId: nextOrg,
+        workspaceId: nextWs,
+        token: nextTok,
+      });
+    } else {
+      authSnapshotRef.current = cur;
+      bootEpochRef.current = cur.epoch;
+    }
+  }, [authUser?.id, activeOrg?.id, activeWorkspace?.id, token]);
+
   useEffect(() => {
     if (isAuthenticated) {
       if (myOrganizations && myOrganizations.length > 0) {
         setOrganizations(myOrganizations);
         const savedId = localStorage.getItem('context_layer_active_org_id');
         const matched = myOrganizations.find(o => o.id === savedId) || myOrganizations[0];
+        if (matched.id !== authTransitionGuard.getSnapshot().orgId) {
+          transitionProtectedContext({ orgId: matched.id, workspaceId: null });
+          setWorkspaces([]);
+          setActiveWorkspace(null);
+        }
         setActiveOrg(matched);
       } else if (authUser?.organization_id) {
         const initialUserOrg = {
@@ -1544,12 +1847,18 @@ export default function App() {
           name: authUser.organization_name || 'Enterprise Organization',
           setup_completed: false
         };
+        if (initialUserOrg.id !== authTransitionGuard.getSnapshot().orgId) {
+          transitionProtectedContext({ orgId: initialUserOrg.id, workspaceId: null });
+          setWorkspaces([]);
+          setActiveWorkspace(null);
+        }
         setOrganizations([initialUserOrg]);
         setActiveOrg(initialUserOrg);
       } else {
         fetchOrganizations();
       }
     } else {
+      transitionProtectedContext({ userId: null, orgId: null, workspaceId: null, token: null });
       setOrganizations([]);
       setActiveOrg(null);
       setWorkspaces([]);
@@ -1557,107 +1866,279 @@ export default function App() {
     }
   }, [isAuthenticated, myOrganizations, authUser]);
 
-  const fetchLiveDatabaseRecords = async (orgId = activeOrg?.id) => {
+  const fetchLiveDatabaseRecords = async (orgId = activeOrg?.id, opts = {}) => {
     const selectedId = window.trulinWorkspaceId;
+    const signal = opts.signal;
+    const liveSnap = authTransitionGuard.getSnapshot();
+    const captured = opts.captured || {
+      epoch: liveSnap.epoch,
+      userId: liveSnap.userId ?? (authUser?.id || null),
+      orgId,
+      workspaceId: selectedId,
+      token: liveSnap.token ?? (token || null),
+      signal,
+    };
     if (!orgId || !selectedId || orgId !== activeOrg?.id) return;
+    const fetchCatalogRevalidated = () =>
+      catalogDeduperRef.current.run(captured, async () => {
+        const res = await fetch('/v1/sources/catalog', { signal, cache: 'no-store' });
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+          return { ok: false, status: res.status, body: null, stale: true };
+        }
+        const body = res.ok ? await res.json() : null;
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+          return { ok: false, status: res.status, body: null, stale: true };
+        }
+        return { ok: res.ok, status: res.status, body, stale: false };
+      });
     try {
       setDbLoading(true);
-      const [resDocs, resClaims, resSources, resCatalog] = await Promise.all([
-        fetch(`/v1/documents?organization_id=${orgId}&limit=50`),
-        fetch(`/v1/claims?organization_id=${orgId}&limit=50`),
-        fetch(`/v1/sources?organization_id=${orgId}&limit=50`),
-        fetch('/v1/sources/catalog')
-      ]);
+      const tasks = {
+        docs: () => fetch(`/v1/documents?organization_id=${orgId}&limit=50`, { signal }),
+        claims: () => fetch(`/v1/claims?organization_id=${orgId}&limit=50`, { signal }),
+        sources: () => fetch(`/v1/sources?organization_id=${orgId}&limit=50`, { signal }),
+        catalog: fetchCatalogRevalidated,
+      };
+      const settled = await runParallelNamed(tasks);
 
-      if (resCatalog && resCatalog.ok) {
-        const catData = await resCatalog.json();
-        setCatalogConnectors(catData.connectors || []);
-        setCatalogCategories(catData.categories || []);
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+        return;
       }
 
-      if (window.trulinWorkspaceId !== selectedId) return;
-      if (resDocs.ok) {
-        const docsData = await resDocs.json();
+      if (settled.catalog?.status === 'fulfilled') {
+        const catRes = settled.catalog.value;
+        if (!catRes.stale && isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+          if (catRes.status === 401) {
+            clearProtectedWorkspaceState();
+            return;
+          } else if (catRes.status === 403 || catRes.status === 404) {
+            catalogDeduperRef.current.clear();
+            setCatalogConnectors([]);
+            setCatalogCategories([]);
+            setDataSources([]);
+          } else if (catRes.ok && catRes.body) {
+            setCatalogConnectors(catRes.body.connectors || []);
+            setCatalogCategories(catRes.body.categories || []);
+          }
+        }
+      }
+
+      if (settled.docs.status === 'fulfilled' && settled.docs.value.ok) {
+        const docsData = await settled.docs.value.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setDbDocuments(docsData);
-      } else {
+      } else if (settled.docs.status === 'fulfilled' && !settled.docs.value.ok) {
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
+        if (isAuthDeniedStatus(settled.docs.value.status)) {
+          clearProtectedWorkspaceState();
+          return;
+        }
         setDbDocuments([]);
       }
-      if (resClaims.ok) {
-        const claimsData = await resClaims.json();
+
+      if (settled.claims.status === 'fulfilled' && settled.claims.value.ok) {
+        const claimsData = await settled.claims.value.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setDbClaims(claimsData);
-      } else {
+      } else if (settled.claims.status === 'fulfilled' && !settled.claims.value.ok) {
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
+        if (isAuthDeniedStatus(settled.claims.value.status)) {
+          clearProtectedWorkspaceState();
+          return;
+        }
         setDbClaims([]);
       }
-      if (resSources.ok) {
-        const sourcesData = await resSources.json();
+
+      if (settled.sources.status === 'fulfilled' && settled.sources.value.ok) {
+        const sourcesData = await settled.sources.value.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setDataSources(sourcesData);
-      } else {
+      } else if (settled.sources.status === 'fulfilled' && !settled.sources.value.ok) {
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
+        if (isAuthDeniedStatus(settled.sources.value.status)) {
+          clearProtectedWorkspaceState();
+          return;
+        }
         setDataSources([]);
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.warn("DB records fetch fallback:", e);
     } finally {
-      setDbLoading(false);
+      if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+        setDbLoading(false);
+      }
     }
   };
 
   const fetchSources = async (orgId = activeOrg?.id) => {
-    if (!orgId) return;
+    const selectedId = window.trulinWorkspaceId;
+    if (!orgId || !selectedId) return;
+    if (sourcesAbortRef.current) {
+      sourcesAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    sourcesAbortRef.current = controller;
+    const liveSnap = authTransitionGuard.getSnapshot();
+    const captured = {
+      epoch: liveSnap.epoch,
+      userId: liveSnap.userId ?? (authUser?.id || null),
+      orgId,
+      workspaceId: selectedId,
+      token: liveSnap.token ?? (token || null),
+      signal: controller.signal,
+    };
     try {
-      const res = await fetch(`/v1/sources?organization_id=${orgId}&limit=50`);
+      const res = await fetch(`/v1/sources?organization_id=${orgId}&limit=50`, { signal: controller.signal });
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const data = await res.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setDataSources(data);
+      } else if (isAuthDeniedStatus(res.status)) {
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
+        clearProtectedWorkspaceState();
       }
     } catch (e) {
+      if (isExpectedAbort(e)) return;
       console.warn("Failed to load sources:", e);
     }
   };
 
-  const fetchPersonas = async (orgId = activeOrg?.id) => {
+  const fetchPersonas = async (orgId = activeOrg?.id, opts = {}) => {
+    const signal = opts.signal;
+    const captured = opts.captured;
+    const capturedSessionEpoch = opts.sessionEpoch ?? captured?.sessionEpoch ?? sessionLifecycle.getSnapshot().sessionEpoch;
+    const capturedScope = buildAuthorizationScope({
+      sessionEpoch: capturedSessionEpoch,
+      userId: captured?.userId ?? (authUser?.id || null),
+      orgId,
+    });
+    if (!orgId) return;
+    const isCurrentPersonaReq = () => {
+      if (captured && !isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return false;
+      return sessionLifecycle.getSnapshot().sessionEpoch === capturedSessionEpoch;
+    };
     try {
-      const res = await fetch(`/v1/users?organization_id=${orgId || '11111111-1111-1111-1111-111111111111'}`);
+      const res = await fetch(`/v1/users?organization_id=${orgId}`, { signal });
+      if (!isCurrentPersonaReq()) return;
       if (res.ok) {
         const data = await res.json();
-        setPersonas(data);
-        if (data.length > 0 && (!activePersona || !data.some(d => d.id === activePersona.id))) {
-          setActivePersona(data[0]);
+        if (!isCurrentPersonaReq()) return;
+        const list = Array.isArray(data) ? data : [];
+        setPersonasState(createScopedValue(list, capturedScope));
+        setActivePersonaState((prev) => {
+          const prevData = readScopedValue(prev, capturedScope, null);
+          if (list.length > 0 && (!prevData || !list.some((d) => d.id === prevData.id))) {
+            return createScopedValue(list[0], capturedScope);
+          }
+          if (list.length === 0) {
+            return EMPTY_SCOPED_VALUE;
+          }
+          return createScopedValue(prevData, capturedScope);
+        });
+      } else {
+        // A2 / C1: Clear org-scoped personas on denial/404/error for current context.
+        setPersonasState(EMPTY_SCOPED_VALUE);
+        setActivePersonaState(EMPTY_SCOPED_VALUE);
+        if (isAuthDeniedStatus(res.status)) {
+          clearProtectedOrgState();
         }
       }
     } catch (e) {
       if (isExpectedAbort(e)) return;
+      if (isCurrentPersonaReq()) {
+        setPersonasState(EMPTY_SCOPED_VALUE);
+        setActivePersonaState(EMPTY_SCOPED_VALUE);
+      }
       console.error("Failed to load personas:", e);
     }
   };
 
-  const fetchHealthAndConflicts = async (orgId = activeOrg?.id) => {
+  const fetchHealthAndConflicts = async (orgId = activeOrg?.id, opts = {}) => {
+    const prevSnap = authTransitionGuard.getSnapshot();
+    const targetOrgId = orgId || null;
+    // PB1-F01: Never leak old org's closure activeWorkspace into a new org snapshot.
+    const workspaceId = opts.workspaceId !== undefined
+      ? normalizeWorkspaceId(opts.workspaceId)
+      : (prevSnap.orgId === targetOrgId ? normalizeWorkspaceId(prevSnap.workspaceId) : null);
+    // Transition BEFORE registering the new controller so transitionProtectedContext aborts
+    // only the PREVIOUS boot request, never this newly created one.
+    const liveSnap = transitionProtectedContext(
+      {
+        userId: authUser?.id || null,
+        orgId: targetOrgId,
+        workspaceId,
+        token: token || null,
+      },
+      { clearState: false }
+    );
+    const controller = new AbortController();
+    bootAbortRef.current = controller;
+    const epoch = liveSnap.epoch;
+    const capturedSessionEpoch = sessionLifecycle.getSnapshot().sessionEpoch;
+    const captured = {
+      epoch,
+      sessionEpoch: capturedSessionEpoch,
+      userId: liveSnap.userId,
+      orgId: liveSnap.orgId,
+      workspaceId: liveSnap.workspaceId,
+      token: liveSnap.token,
+      signal: controller.signal,
+    };
+
     try {
       setLoading(true);
-      const resHealth = await fetch('/v1/health');
-      if (resHealth.ok) {
-        const data = await resHealth.json();
-        setHealth(data);
-      }
+      const tasks = {
+        health: () => fetch('/v1/health', { signal: controller.signal }),
+      };
       if (orgId) {
-        const resConflicts = await fetch(`/v1/conflicts/pending?organization_id=${orgId}`);
-        if (resConflicts.ok) {
-          const data = await resConflicts.json();
-          setConflicts(data);
-        } else {
-          setConflicts([]);
+        tasks.conflicts = () => fetch(`/v1/conflicts/pending?organization_id=${orgId}`, { signal: controller.signal });
+        tasks.records = () => fetchLiveDatabaseRecords(orgId, { signal: controller.signal, captured });
+        tasks.personas = () => fetchPersonas(orgId, { signal: controller.signal, captured });
+      }
+      const settled = await runParallelNamed(tasks);
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
+
+      if (settled.health.status === 'fulfilled' && settled.health.value.ok) {
+        const data = await settled.health.value.json();
+        if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+          setHealth(data);
         }
-        await fetchLiveDatabaseRecords(orgId);
-        await fetchPersonas(orgId);
+      }
+      if (settled.conflicts) {
+        if (settled.conflicts.status === 'fulfilled' && settled.conflicts.value.ok) {
+          const data = await settled.conflicts.value.json();
+          if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+            setConflicts(data);
+          }
+        } else if (settled.conflicts.status === 'fulfilled' && !settled.conflicts.value.ok) {
+          if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+            if (isAuthDeniedStatus(settled.conflicts.value.status)) {
+              clearProtectedWorkspaceState();
+            } else {
+              setConflicts([]);
+            }
+          }
+        }
       }
     } catch (err) {
-      setHealth({ status: 'healthy', database: true, version: '0.1.0' });
+      if (isExpectedAbort(err)) return;
+      if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+        setHealth({ status: 'healthy', database: true, version: '0.1.0' });
+      }
     } finally {
-      setLoading(false);
+      if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+        setLoading(false);
+      }
     }
   };
 
   const handleOrgCreated = async (created) => {
     created.setup_completed = true;
+    transitionProtectedContext({ orgId: created.id, workspaceId: null });
+    setWorkspaces([]);
+    setActiveWorkspace(null);
     setOrganizations(prev => {
       const exists = prev.some(o => o.id === created.id);
       return exists ? prev.map(o => o.id === created.id ? created : o) : [created, ...prev];
@@ -1667,7 +2148,7 @@ export default function App() {
     if (refreshMyOrganizations) {
       refreshMyOrganizations();
     }
-    await fetchHealthAndConflicts(created.id);
+    await fetchHealthAndConflicts(created.id, { workspaceId: null });
     showToast(`Organization '${created.name}' created successfully!`);
   };
 
@@ -1675,6 +2156,7 @@ export default function App() {
     e?.preventDefault();
     if (!newOrgName.trim()) return;
     setIsCreatingOrg(true);
+    const createOrgSnap = captureAuthContext(authTransitionGuard, { token: authToken || token || null });
     const slug = newOrgSlug.trim() || newOrgName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     try {
       const res = await fetch('/v1/organizations', {
@@ -1685,9 +2167,14 @@ export default function App() {
         },
         body: JSON.stringify({ name: newOrgName.trim(), slug, setup_completed: true })
       });
+      if (!isProtectedResponseFresh(createOrgSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const created = await res.json();
+        if (!isProtectedResponseFresh(createOrgSnap, authTransitionGuard, window.trulinWorkspaceId)) return;
         created.setup_completed = true;
+        transitionProtectedContext({ orgId: created.id, workspaceId: null });
+        setWorkspaces([]);
+        setActiveWorkspace(null);
         setOrganizations(prev => {
           const exists = prev.some(o => o.id === created.id);
           return exists ? prev.map(o => o.id === created.id ? created : o) : [created, ...prev];
@@ -1700,7 +2187,7 @@ export default function App() {
         if (refreshMyOrganizations) {
           refreshMyOrganizations();
         }
-        await fetchHealthAndConflicts(created.id);
+        await fetchHealthAndConflicts(created.id, { workspaceId: null });
         showToast(`Enterprise organization '${created.name}' created! Now create your initial workspace to activate services.`);
         if (workspaces.length === 0) {
           setShowNewWorkspaceModal(true);
@@ -1740,19 +2227,37 @@ export default function App() {
   };
 
   const handleSwitchOrganization = async (org) => {
+    // PB1-F01 / C2: Acquire explicit UI-side latest-intent ownership, synchronously clear
+    // prior org/workspace state, and preserve authoritative rollback target on failure.
+    const uiOpId = orgUiOwnerRef.current.begin();
+    const fallbackOrg = authOrg || null;
+    transitionProtectedContext({ orgId: org?.id || null, workspaceId: null });
+    setWorkspaces([]);
+    setActiveWorkspace(null);
     setActiveOrg(org);
     localStorage.setItem('context_layer_active_org_id', org.id);
     setIsOrgDropdownOpen(false);
     try {
-      if (switchOrganization) {
-        await switchOrganization(org.id);
+      const result = switchOrganization ? await switchOrganization(org.id) : null;
+      if (!orgUiOwnerRef.current.isActive(uiOpId) || result?.superseded) {
+        return;
       }
       showToast(`Switched active workspace to '${org.name}'`);
-      await fetchHealthAndConflicts(org.id);
-      await fetchSources(org.id);
     } catch (err) {
+      if (!orgUiOwnerRef.current.isActive(uiOpId)) {
+        return;
+      }
       console.warn('Switch org error:', err);
-      showToast(`Switched workspace to '${org.name}'`);
+      // Only restore previous authoritative org if session was not revoked (token still present).
+      const liveTok = localStorage.getItem('ctl_token');
+      if (liveTok && fallbackOrg?.id) {
+        transitionProtectedContext({ orgId: fallbackOrg.id, workspaceId: null });
+        setActiveOrg(fallbackOrg);
+        localStorage.setItem('context_layer_active_org_id', fallbackOrg.id);
+      }
+      showToast(`Failed to switch to '${org.name}': ${err?.message || 'Unknown error'}`, 'error');
+    } finally {
+      orgUiOwnerRef.current.release(uiOpId);
     }
   };
 
@@ -2056,14 +2561,21 @@ export default function App() {
   };
 
   const handleUpdateSchedule = async (sourceId, newSchedule) => {
+    const captured = captureAuthContext(authTransitionGuard, {
+      orgId: activeOrg?.id || null,
+      workspaceId: window.trulinWorkspaceId,
+      token: token || null,
+    });
     try {
       const res = await fetch(`/v1/sources/${sourceId}/schedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ schedule: newSchedule })
       });
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const updated = await res.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setDataSources(prev => prev.map(s => s.id === sourceId ? updated : s));
         const label = newSchedule === 'off' ? 'Off' : newSchedule === '1m' ? 'Every 1 minute' : 'Every 10 minutes';
         showToast(`Schedule updated to '${label}'`);
@@ -2099,12 +2611,19 @@ export default function App() {
     if (!window.confirm(`Are you sure you want to disconnect '${sourceName}'?`)) {
       return;
     }
+    const captured = captureAuthContext(authTransitionGuard, {
+      orgId: activeOrg?.id || null,
+      workspaceId: window.trulinWorkspaceId,
+      token: token || null,
+    });
     try {
       const res = await fetch(`/v1/sources/${sourceId}/disconnect`, {
         method: 'POST'
       });
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const updated = await res.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setDataSources(prev => prev.map(s => s.id === sourceId ? updated : s));
         showToast(`'${sourceName}' has been disconnected.`);
       } else {
@@ -2218,16 +2737,29 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
-    setDbDocuments([]);
-    setDbClaims([]);
-    setAuditLogs([]);
-    setAuditTotal(0);
-    setSelectedAuditLineage(null);
-    if (activeOrg?.id && activeWorkspace?.id && activeWorkspace.id !== 'all') {
-      fetchHealthAndConflicts(activeOrg.id);
+    // Do not re-push stale React activeWorkspace or start scoped fetches while
+    // an active workspace-load owner is verifying membership for a new org/token.
+    if (wsLoadOwnerRef.current.hasActive()) return;
+    const cur = authTransitionGuard.getSnapshot();
+    const nextUser = authUser?.id || null;
+    const nextOrg = activeOrg?.id || null;
+    const nextWs = normalizeWorkspaceId(activeWorkspace?.id);
+    const nextTok = token || null;
+    if (cur.userId !== nextUser || cur.orgId !== nextOrg || normalizeWorkspaceId(cur.workspaceId) !== nextWs || cur.token !== nextTok) {
+      transitionProtectedContext({
+        userId: nextUser,
+        orgId: nextOrg,
+        workspaceId: nextWs,
+        token: nextTok,
+      });
+    } else if (nextWs) {
+      clearProtectedWorkspaceState();
+    }
+    if (token && activeOrg?.id && activeWorkspace?.id && activeWorkspace.id !== 'all') {
+      fetchHealthAndConflicts(activeOrg.id, { workspaceId: activeWorkspace.id });
       fetchAuditLogs(activeOrg.id);
     }
-  }, [activeOrg?.id, activeWorkspace?.id]);
+  }, [activeOrg?.id, activeWorkspace?.id, token, authUser?.id, wsLoadDoneSeq]);
 
   useEffect(() => {
     if (activeTab === 'audit' && activeOrg?.id) {
@@ -2482,7 +3014,32 @@ export default function App() {
   };
 
   const fetchAuditLogs = async (orgId = activeOrg?.id, verdict = auditFilterVerdict, risk = auditFilterRisk, search = auditSearchQuery) => {
-    if (!orgId || !window.trulinWorkspaceId) return;
+    const selectedId = window.trulinWorkspaceId;
+    if (!orgId || !selectedId) return;
+    if (auditAbortRef.current) {
+      auditAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    auditAbortRef.current = controller;
+    const liveSnap = authTransitionGuard.getSnapshot();
+    const capturedSessionEpoch = sessionLifecycle.getSnapshot().sessionEpoch;
+    const captured = {
+      epoch: liveSnap.epoch,
+      sessionEpoch: capturedSessionEpoch,
+      userId: liveSnap.userId ?? (authUser?.id || null),
+      orgId,
+      workspaceId: selectedId,
+      token: liveSnap.token ?? (token || null),
+      signal: controller.signal,
+    };
+    const capturedScope = buildAuthorizationScope({
+      sessionEpoch: capturedSessionEpoch,
+      userId: captured.userId,
+      orgId,
+    });
+    const isCurrentAuditReq = () =>
+      isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId) &&
+      sessionLifecycle.getSnapshot().sessionEpoch === capturedSessionEpoch;
     try {
       setAuditLoading(true);
       let url = `/v1/audit/logs?organization_id=${orgId}&limit=100`;
@@ -2491,44 +3048,76 @@ export default function App() {
       if (search && search.trim()) url += `&search=${encodeURIComponent(search.trim())}`;
 
       const [resLogs, resSummary] = await Promise.all([
-        fetch(url),
-        fetch(`/v1/audit/summary?organization_id=${orgId}`)
+        fetch(url, { signal: controller.signal }),
+        fetch(`/v1/audit/summary?organization_id=${orgId}`, { signal: controller.signal })
       ]);
+
+      if (!isCurrentAuditReq()) return;
+
+      if (isAuthDeniedStatus(resLogs.status) || isAuthDeniedStatus(resSummary.status)) {
+        clearProtectedOrgState();
+        return;
+      }
 
       if (resLogs.ok) {
         const data = await resLogs.json();
+        if (!isCurrentAuditReq()) return;
         setAuditLogs(data.logs || []);
         setAuditTotal(data.total || 0);
+      } else {
+        setAuditLogs([]);
+        setAuditTotal(0);
       }
       if (resSummary.ok) {
         const sumData = await resSummary.json();
-        setAuditSummary(sumData);
+        if (!isCurrentAuditReq()) return;
+        setAuditSummaryState(createScopedValue(sumData, capturedScope));
+      } else {
+        setAuditSummaryState(EMPTY_SCOPED_VALUE);
       }
     } catch (err) {
+      if (isExpectedAbort(err)) return;
+      if (isCurrentAuditReq()) {
+        setAuditLogs([]);
+        setAuditTotal(0);
+        setAuditSummaryState(EMPTY_SCOPED_VALUE);
+      }
       console.warn("Failed to fetch audit records:", err);
     } finally {
-      setAuditLoading(false);
+      if (isCurrentAuditReq()) {
+        setAuditLoading(false);
+      }
     }
   };
 
   const handleInspectLineage = async (auditId) => {
     if (!auditId) return;
+    const captured = captureAuthContext(authTransitionGuard, {
+      orgId: activeOrg?.id || null,
+      workspaceId: window.trulinWorkspaceId,
+      token: token || null,
+    });
     try {
       setIsFetchingLineage(true);
       setIsLineageModalOpen(true);
       const res = await fetch(`/v1/audit/${auditId}/lineage`);
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         const data = await res.json();
+        if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
         setSelectedAuditLineage(data);
       } else {
         showToast("Audit lineage record not found", "error");
         setIsLineageModalOpen(false);
       }
     } catch (err) {
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       showToast("Failed to load lineage", "error");
       setIsLineageModalOpen(false);
     } finally {
-      setIsFetchingLineage(false);
+      if (isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) {
+        setIsFetchingLineage(false);
+      }
     }
   };
 
@@ -2561,6 +3150,11 @@ export default function App() {
 
   const handleResetDemoData = async () => {
     const orgId = authOrg?.id || activeOrg?.id || '11111111-1111-1111-1111-111111111111';
+    const captured = captureAuthContext(authTransitionGuard, {
+      orgId,
+      workspaceId: window.trulinWorkspaceId,
+      token: token || null,
+    });
     try {
       showToast('Resetting demo sandbox to pristine state...');
       const headers = { 'Content-Type': 'application/json' };
@@ -2569,13 +3163,16 @@ export default function App() {
         method: 'POST',
         headers,
       });
+      if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
       if (res.ok) {
         showToast('Demo knowledge restored! (4 Policies, 4 Claims, 1 Conflict pair)');
         fetchLiveDatabaseRecords(orgId);
         try {
           const cRes = await fetch(`/v1/conflicts?organization_id=${orgId}`);
+          if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
           if (cRes.ok) {
             const cData = await cRes.json();
+            if (!isProtectedResponseFresh(captured, authTransitionGuard, window.trulinWorkspaceId)) return;
             setConflicts(cData);
           }
         } catch {}
@@ -2907,8 +3504,7 @@ export default function App() {
                   <button
                     key={ws.id}
                     onClick={() => {
-                      setActiveWorkspace(ws);
-                      closeDropdowns();
+                      handleSwitchWorkspace(ws);
                     }}
                     style={{
                       width: '100%',
@@ -2991,12 +3587,12 @@ export default function App() {
           <button
             onClick={() => toggleDropdown('persona')}
             aria-label="User profile menu"
-            title={`Signed in as ${authUser?.name || activePersona?.name || 'User'} (${(authUser?.role || effectiveRole || 'admin').toUpperCase()})`}
+            title={`Signed in as ${authUser?.name || visibleActivePersona?.name || 'User'} (${(authUser?.role || effectiveRole || 'admin').toUpperCase()})`}
             className={`top-header-avatar-btn ${isPersonaDropdownOpen ? 'top-header-avatar-btn-active' : ''}`}
           >
-            {authUser?.avatar_url || authUser?.picture || activePersona?.avatar_url ? (
+            {authUser?.avatar_url || authUser?.picture || visibleActivePersona?.avatar_url ? (
               <img
-                src={authUser?.avatar_url || authUser?.picture || activePersona?.avatar_url}
+                src={authUser?.avatar_url || authUser?.picture || visibleActivePersona?.avatar_url}
                 alt="Avatar"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
                 style={{
@@ -3009,7 +3605,7 @@ export default function App() {
               />
             ) : (
               <span style={{ color: '#FFFFFF', fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.02em', userSelect: 'none' }}>
-                {(authUser?.name || activePersona?.name || 'PK')
+                {(authUser?.name || visibleActivePersona?.name || 'PK')
                   .split(' ')
                   .map(n => n[0])
                   .join('')
@@ -3038,10 +3634,10 @@ export default function App() {
               {/* User Details Header */}
               <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-subtle)', marginBottom: '4px' }}>
                 <div style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {authUser?.name || activePersona?.name || 'User'}
+                  {authUser?.name || visibleActivePersona?.name || 'User'}
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '2px' }}>
-                  {authUser?.email || activePersona?.email}
+                  {authUser?.email || visibleActivePersona?.email}
                 </div>
               </div>
 
@@ -3263,7 +3859,12 @@ export default function App() {
   };
 
   return (
-    <div className={`app-layout ${activeTab === 'playground' || (activeTab === 'ingestion' && (docExplorerView === 'folders' || docExplorerView === 'documents')) ? 'app-layout-fixed' : ''}`}>
+    <div
+      className={`app-layout ${activeTab === 'playground' || (activeTab === 'ingestion' && (docExplorerView === 'folders' || docExplorerView === 'documents')) ? 'app-layout-fixed' : ''}`}
+      data-session-epoch={liveAuthScope.sessionEpoch}
+      data-auth-org-id={liveAuthScope.orgId || ''}
+      data-auth-user-id={liveAuthScope.userId || ''}
+    >
 
       {/* Toast Notification */}
       {notification && (
@@ -3753,11 +4354,18 @@ export default function App() {
                   type="button"
                   onClick={async () => {
                     try {
-                      await acceptInvitation(inv.id);
-                      showToast(`Accepted invitation to '${inv.organization_name}'! Switched workspace.`);
-                      fetchOrganizations();
+                      const result = await acceptInvitation(inv.id);
+                      if (!result) return;
+                      if (result.superseded && result.accepted) {
+                        showToast(`Accepted invitation to '${inv.organization_name}'! Added to your organizations.`);
+                      } else if (result.superseded) {
+                        return;
+                      } else {
+                        showToast(`Accepted invitation to '${inv.organization_name}'! Switched workspace.`);
+                        fetchOrganizations();
+                      }
                     } catch (err) {
-                      showToast(err.message || 'Failed to accept invitation.');
+                      showToast(err.message || 'Failed to accept invitation.', 'error');
                     }
                   }}
                   style={{
@@ -3790,8 +4398,10 @@ export default function App() {
         {/* ========================================================= */}
         {activeTab === 'home' && (
           <HomeOverview
+            key={`home:${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}:${normalizeWorkspaceId(activeWorkspace?.id) || ''}`}
             authUser={authUser}
             authToken={authToken}
+            sessionEpoch={liveAuthScope.sessionEpoch}
             activeOrg={activeOrg}
             activeWorkspace={activeWorkspace}
             health={health}
@@ -3829,7 +4439,7 @@ export default function App() {
             <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
               <AgentChatPlayground
                 activeOrg={activeOrg}
-                activePersona={activePersona}
+                activePersona={visibleActivePersona}
                 activeWorkspace={activeWorkspace}
                 workspaces={workspaces}
                 showToast={showToast}
@@ -4014,7 +4624,7 @@ export default function App() {
             {docExplorerView === 'ingest' && (
               <LiveIngestionStudio
                 activeOrg={activeOrg}
-                activePersona={activePersona}
+                activePersona={visibleActivePersona}
                 activeWorkspace={activeWorkspace}
                 onClaimExtracted={() => {
                   fetchLiveDatabaseRecords();
@@ -4175,7 +4785,7 @@ export default function App() {
                   Total Decisions
                 </div>
                 <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                  {auditSummary.total_decisions}
+                  {visibleAuditSummary.total_decisions}
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                   100% Provenance Captured
@@ -4187,10 +4797,10 @@ export default function App() {
                   Policy Allow Rate
                 </div>
                 <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--success-text)', marginTop: '4px' }}>
-                  {auditSummary.allow_rate_pct}%
+                  {visibleAuditSummary.allow_rate_pct}%
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  {auditSummary.allow_count} Allowed / {auditSummary.block_count} Blocked
+                  {visibleAuditSummary.allow_count} Allowed / {visibleAuditSummary.block_count} Blocked
                 </div>
               </div>
 
@@ -4198,11 +4808,11 @@ export default function App() {
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
                   Risk Interceptions
                 </div>
-                <div style={{ fontSize: '1.6rem', fontWeight: 800, color: auditSummary.block_count > 0 ? 'var(--danger-text, #ef4444)' : 'var(--text-main)', marginTop: '4px' }}>
-                  {auditSummary.block_count + auditSummary.review_count}
+                <div style={{ fontSize: '1.6rem', fontWeight: 800, color: visibleAuditSummary.block_count > 0 ? 'var(--danger-text, #ef4444)' : 'var(--text-main)', marginTop: '4px' }}>
+                  {visibleAuditSummary.block_count + visibleAuditSummary.review_count}
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  {auditSummary.high_risk_count} High Risk Blocked
+                  {visibleAuditSummary.high_risk_count} High Risk Blocked
                 </div>
               </div>
 
@@ -4220,10 +4830,10 @@ export default function App() {
                   <span className="badge badge-allow" style={{ fontSize: '0.62rem', padding: '1px 5px' }}>ROI View</span>
                 </div>
                 <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#059669', marginTop: '4px' }}>
-                  ${auditSummary.financial_liability_prevented_usd ? Number(auditSummary.financial_liability_prevented_usd).toLocaleString() : '0'}
+                  ${visibleAuditSummary.financial_liability_prevented_usd ? Number(visibleAuditSummary.financial_liability_prevented_usd).toLocaleString() : '0'}
                 </div>
                 <div style={{ fontSize: '0.7rem', color: '#047857', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span>💰</span> {auditSummary.total_blocked_incidents || (auditSummary.block_count + auditSummary.review_count)} Incidents Intercepted
+                  <span>💰</span> {visibleAuditSummary.total_blocked_incidents || (visibleAuditSummary.block_count + visibleAuditSummary.review_count)} Incidents Intercepted
                 </div>
               </div>
 
@@ -4244,7 +4854,7 @@ export default function App() {
                   Avg Gate Latency
                 </div>
                 <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '4px' }}>
-                  {auditSummary.avg_latency_ms} <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>ms</span>
+                  {visibleAuditSummary.avg_latency_ms} <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>ms</span>
                 </div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
                   Real-time inline guard
@@ -4649,14 +5259,16 @@ export default function App() {
         {activeTab === 'profile' && (
           <div>
             <UserProfileStudio
+              key={`profile:${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
               activeOrg={activeOrg}
+              sessionEpoch={liveAuthScope.sessionEpoch}
               organizations={myOrganizations && myOrganizations.length > 0 ? myOrganizations : (activeOrg ? [activeOrg] : [])}
               onSwitchOrg={handleSwitchOrganization}
               activeWorkspace={activeWorkspace}
               workspaces={workspaces}
-              onSwitchWorkspace={setActiveWorkspace}
-              activePersona={activePersona}
-              personas={personas && personas.length > 0 ? personas : DEFAULT_ENTERPRISE_PERSONAS}
+              onSwitchWorkspace={handleSwitchWorkspace}
+              activePersona={visibleActivePersona}
+              personas={visiblePersonas}
               onSelectPersona={handleSelectPersona}
               effectiveRole={effectiveRole}
               roleMetadata={roleMetadata}
@@ -4667,12 +5279,18 @@ export default function App() {
               }}
               onLaunchSetupWizard={(org) => {
                 if (org && org.id !== activeOrg?.id) {
+                  transitionProtectedContext({ orgId: org.id, workspaceId: null });
+                  setWorkspaces([]);
+                  setActiveWorkspace(null);
                   setActiveOrg(org);
                 }
                 setActiveTab('settings');
               }}
               onOpenOrgSettings={(targetOrg) => {
                 if (targetOrg && targetOrg.id !== activeOrg?.id) {
+                  transitionProtectedContext({ orgId: targetOrg.id, workspaceId: null });
+                  setWorkspaces([]);
+                  setActiveWorkspace(null);
                   setActiveOrg(targetOrg);
                 }
                 setActiveTab('settings');
@@ -5339,10 +5957,31 @@ export default function App() {
 
       {/* Enterprise Multi-Step Organization Onboarding & Setup Wizard Modal */}
       <OrganizationSetupWizardModal
-        isOpen={isSetupWizardOpen}
+        isOpen={isSetupWizardOpen && isAuthenticated}
         onClose={() => setIsSetupWizardOpen(false)}
         initialOrg={setupWizardTargetOrg}
-        onSetupComplete={(updatedOrg, newAccessToken) => {
+        onSetupComplete={(updatedOrg, newAccessToken, newRefreshToken, setupResult) => {
+          if (!isAuthenticated || setupResult?.superseded) {
+            return;
+          }
+          if (newAccessToken && sessionLifecycle.getSnapshot().token !== newAccessToken) {
+            const req = sessionLifecycle.capture(token || null, authUser?.id || null);
+            if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) {
+              return;
+            }
+            handleAuthSuccess(
+              {
+                access_token: newAccessToken,
+                refresh_token: newRefreshToken || undefined,
+                user: {
+                  ...(authUser || {}),
+                  organization_id: updatedOrg.id,
+                  organization_name: updatedOrg.name,
+                },
+              },
+              { preserveAccountSession: true, activeOrgId: updatedOrg.id }
+            );
+          }
           setActiveOrg(updatedOrg);
           setOrganizations(prev => {
             const exists = prev.some(o => o.id === updatedOrg.id);
@@ -5499,10 +6138,11 @@ export default function App() {
 
       {/* Executive Financial Liability Prevented & Loss Avoidance ROI Modal */}
       <ExecutiveRoiModal
+        key={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         isOpen={isRoiModalOpen}
         onClose={() => setIsRoiModalOpen(false)}
         activeOrg={activeOrg}
-        auditSummary={auditSummary}
+        auditSummary={visibleAuditSummary}
       />
 
       {/* Regulatory Compliance Dossier Export Modal (NIST AI 600-1 / EU AI Act) */}

@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
+  authTransitionGuard,
+  buildAuthorizationScope,
+  createScopedValue,
+  EMPTY_SCOPED_VALUE,
+  isProtectedResponseFresh,
+  normalizeWorkspaceId,
+  readScopedValue,
+  sessionLifecycle,
+} from '../utils/batchLoader.js';
+import {
   Activity,
   AlertTriangle,
   ArrowRight,
@@ -114,9 +124,32 @@ function HealthDonut({ percent, label }) {
   );
 }
 
+const EMPTY_HOME_STATS = Object.freeze({
+  totalClaims: 0,
+  approvedClaims: 0,
+  reviewQueuedClaims: 0,
+  rejectedClaims: 0,
+  averageTrustScore: 0,
+  documentsCount: 0,
+  activeTokens: 0,
+  pendingConflicts: [],
+  pendingEscalations: [],
+  recentTelemetry: [],
+  auditSummary: null,
+  driftAnalysis: null,
+  qualityMetrics: null,
+  loading: false,
+});
+
+const LOADING_HOME_STATS = Object.freeze({
+  ...EMPTY_HOME_STATS,
+  loading: true,
+});
+
 export default function HomeOverview({
   authUser,
   authToken,
+  sessionEpoch = 0,
   activeOrg,
   activeWorkspace,
   health,
@@ -124,22 +157,22 @@ export default function HomeOverview({
   onOpenHitlModal,
   onOpenComplianceDossier,
 }) {
-  const [stats, setStats] = useState({
-    totalClaims: 0,
-    approvedClaims: 0,
-    reviewQueuedClaims: 0,
-    rejectedClaims: 0,
-    averageTrustScore: 0,
-    documentsCount: 0,
-    activeTokens: 0,
-    pendingConflicts: [],
-    pendingEscalations: [],
-    recentTelemetry: [],
-    auditSummary: null,
-    driftAnalysis: null,
-    qualityMetrics: null,
-    loading: true,
+  // Full authorization-scope state prevents previous org/workspace/user/session values
+  // (including /v1/steward/drift decayed_claims) from rendering even on the first commit.
+  const [statsState, setStatsState] = useState(EMPTY_SCOPED_VALUE);
+
+  const liveScope = buildAuthorizationScope({
+    sessionEpoch: Math.max(sessionLifecycle.getSnapshot().sessionEpoch, sessionEpoch || 0),
+    userId: authUser?.id || null,
+    orgId: activeOrg?.id || null,
+    workspaceId: normalizeWorkspaceId(activeWorkspace?.id),
   });
+  const stats = readScopedValue(
+    statsState,
+    liveScope,
+    authToken && activeOrg?.id && normalizeWorkspaceId(activeWorkspace?.id) ? LOADING_HOME_STATS : EMPTY_HOME_STATS,
+    { includeWorkspace: true }
+  );
 
   const [rightMode, setRightMode] = useState('auto');
 
@@ -150,11 +183,53 @@ export default function HomeOverview({
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    const capturedSessionEpoch = sessionLifecycle.getSnapshot().sessionEpoch;
+    const wsId = normalizeWorkspaceId(activeWorkspace?.id);
+    const guardSnap = authTransitionGuard.getSnapshot();
+    const capturedGuard = {
+      epoch: guardSnap.epoch,
+      userId: authUser?.id || null,
+      orgId: activeOrg?.id || null,
+      workspaceId: wsId,
+      token: authToken || null,
+      signal: controller.signal,
+    };
+    const capturedScope = buildAuthorizationScope({
+      sessionEpoch: capturedSessionEpoch,
+      userId: authUser?.id || null,
+      orgId: activeOrg?.id || null,
+      workspaceId: wsId,
+    });
+
+    const isStillFresh = () => {
+      if (cancelled || controller.signal.aborted) return false;
+      if (sessionLifecycle.getSnapshot().sessionEpoch !== capturedSessionEpoch) return false;
+      const curGuard = authTransitionGuard.getSnapshot();
+      if (curGuard.token !== null && curGuard.token !== capturedGuard.token) return false;
+      if (curGuard.userId !== null && curGuard.userId !== capturedGuard.userId) return false;
+      if (curGuard.orgId !== null && curGuard.orgId !== capturedGuard.orgId) return false;
+      if (wsId && normalizeWorkspaceId(curGuard.workspaceId) !== null && normalizeWorkspaceId(curGuard.workspaceId) !== wsId) return false;
+      const liveWs = normalizeWorkspaceId(typeof window !== 'undefined' ? window.trulinWorkspaceId : undefined);
+      if (typeof window !== 'undefined' && window.trulinWorkspaceId !== undefined && liveWs !== wsId) return false;
+      return true;
+    };
+
+    const unsubGuard = authTransitionGuard.subscribe((nextSnap) => {
+      const scopeChanged =
+        (nextSnap.token !== null && nextSnap.token !== capturedGuard.token) ||
+        (nextSnap.userId !== null && nextSnap.userId !== capturedGuard.userId) ||
+        (nextSnap.orgId !== null && nextSnap.orgId !== capturedGuard.orgId) ||
+        (wsId && normalizeWorkspaceId(nextSnap.workspaceId) !== null && normalizeWorkspaceId(nextSnap.workspaceId) !== wsId);
+      if (scopeChanged) {
+        controller.abort();
+      }
+    });
 
     async function loadHomeData() {
-      if (!authToken || !activeOrg?.id || !activeWorkspace?.id || activeWorkspace.id === "all") {
+      if (!authToken || !activeOrg?.id || !wsId) {
         if (!cancelled) {
-          setStats((prev) => ({ ...prev, loading: false }));
+          setStatsState(createScopedValue(EMPTY_HOME_STATS, capturedScope));
         }
         return;
       }
@@ -162,16 +237,22 @@ export default function HomeOverview({
       const headers = {
         Authorization: `Bearer ${authToken}`,
         'X-Organization-ID': activeOrg.id,
+        'X-Workspace-ID': wsId,
       };
-      if (activeWorkspace?.id) {
-        headers['X-Workspace-ID'] = activeWorkspace.id;
-      }
 
+      let sawUnauthorized = false;
       const safeFetchJson = async (url) => {
         try {
-          const res = await fetch(url, { headers });
+          const res = await fetch(url, { headers, signal: controller.signal });
+          if (!isStillFresh()) return null;
+          if (res.status === 401) {
+            sawUnauthorized = true;
+            return null;
+          }
           if (!res.ok) return null;
-          return await res.json();
+          const json = await res.json();
+          if (!isStillFresh()) return null;
+          return json;
         } catch {
           return null;
         }
@@ -200,7 +281,12 @@ export default function HomeOverview({
         safeFetchJson(`/v1/monitoring/quality?organization_id=${orgQuery}`),
       ]);
 
-      if (cancelled) return;
+      if (!isStillFresh()) return;
+
+      if (sawUnauthorized) {
+        setStatsState(createScopedValue(EMPTY_HOME_STATS, capturedScope));
+        return;
+      }
 
       const docsList = Array.isArray(docs) ? docs : docs?.items || [];
       const tokensList = Array.isArray(tokens) ? tokens : tokens?.tokens || [];
@@ -209,7 +295,7 @@ export default function HomeOverview({
       const escalationsList = Array.isArray(escalations) ? escalations : escalations?.items || [];
       const telemetryList = Array.isArray(telemetry) ? telemetry : telemetry?.events || [];
 
-      setStats({
+      setStatsState(createScopedValue({
         totalClaims: Number(claimsSummary?.total_claims) || 0,
         approvedClaims: Number(claimsSummary?.approved_claims) || 0,
         reviewQueuedClaims: Number(claimsSummary?.review_queued_claims) || 0,
@@ -224,14 +310,16 @@ export default function HomeOverview({
         driftAnalysis: driftAnalysis || null,
         qualityMetrics: qualityMetrics || null,
         loading: false,
-      });
+      }, capturedScope));
     }
 
     loadHomeData();
     return () => {
       cancelled = true;
+      unsubGuard();
+      controller.abort();
     };
-  }, [authToken, activeOrg?.id, activeWorkspace?.id]);
+  }, [authToken, authUser?.id, sessionEpoch, activeOrg?.id, activeWorkspace?.id]);
 
   const decayedClaims = stats.driftAnalysis?.decayed_claims || [];
   const decayedCount = Number(stats.driftAnalysis?.decayed_claims_count) || 0;

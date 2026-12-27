@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -324,14 +324,17 @@ def source_access(permission):
 
 @router.get("/catalog")
 async def get_connector_catalog(
+    response: Response,
     category: str | None = Query(None, description="Optional category filter"),
     search: str | None = Query(None, description="Optional search term matching connector name, description, or id"),
     scope=Depends(workspace_access(Permission.SOURCES_READ)),
 ):
     """
     Get the complete catalog of supported enterprise data source connectors,
-    marking the five live supported connectors (GitHub, MongoDB Atlas, Jira, Confluence, PostgreSQL).
+    marking the live supported providers.
     """
+    # Authenticated & permission-gated: never permit shared/public HTTP caching.
+    response.headers["Cache-Control"] = "private, no-store"
     all_connectors = ConnectorRegistry.get_all()
     categories = ConnectorRegistry.get_categories()
 
@@ -1479,7 +1482,7 @@ async def get_source_artifacts(
     - all conflicts originating from this connector
     """
     from sqlalchemy import or_, select
-    from sqlalchemy.orm import selectinload
+    from sqlalchemy.orm import defer, selectinload
     from app.db.models.claim import Claim
     from app.db.models.claim_conflict import ClaimConflict
     from app.db.models.document import Document
@@ -1522,6 +1525,7 @@ async def get_source_artifacts(
             select(Claim).where(Claim.id.in_(visible_ids))
             .where(Claim.document_version_id.in_(version_ids))
             .options(
+                defer(Claim.embedding),
                 selectinload(Claim.evidence),
                 selectinload(Claim.validity_records),
                 selectinload(Claim.trust_scores),
@@ -1541,8 +1545,8 @@ async def get_source_artifacts(
                     )
                 )
                 .options(
-                    selectinload(ClaimConflict.claim_a).selectinload(Claim.trust_scores),
-                    selectinload(ClaimConflict.claim_b).selectinload(Claim.trust_scores),
+                    selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.trust_scores),
+                    selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.trust_scores),
                 )
             )
             res_conflicts = await db.execute(conflicts_stmt)

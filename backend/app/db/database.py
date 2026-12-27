@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import settings
+from app.core.perf_middleware import attach_db_timing_listeners
 from sqlalchemy.pool import NullPool
 
 connect_args = {}
@@ -40,6 +41,8 @@ else:
         connect_args=connect_args,
     )
 
+
+attach_db_timing_listeners(engine.sync_engine)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
