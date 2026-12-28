@@ -66,19 +66,34 @@ def test_source_intent_classification():
 
 
 def test_source_capabilities_flags():
-    """Verify Layer 1 connectors declare precise capabilities for incremental sync and discovery."""
+    """Verify Layer 1 connectors declare truthful capabilities matching actual driver implementations."""
     pg_caps = get_default_capabilities("postgresql")
-    assert pg_caps["supports_incremental"] is True
+    assert pg_caps["supports_incremental"] is False
     assert pg_caps["supports_schema_discovery"] is True
-    assert pg_caps["pagination_type"] == "cursor"
+    assert pg_caps["pagination_type"] == "none"
     assert pg_caps["native_identifier_field"] == "primary_key"
+
+    mongo_caps = get_default_capabilities("mongodb")
+    assert mongo_caps["supports_incremental"] is False
+    assert mongo_caps["pagination_type"] == "sample"
+    assert mongo_caps["sampling_mode"] == "bounded_sample"
 
     doc_caps = get_default_capabilities("github")
     assert doc_caps["supports_granular_selection"] is True
-    assert doc_caps["pagination_type"] == "none"
+    assert doc_caps["supports_incremental"] is True
+    assert doc_caps["pagination_type"] == "cursor"
+
+    jira_caps = get_default_capabilities("jira")
+    assert jira_caps["supports_incremental"] is False
+    assert jira_caps["pagination_type"] == "cursor"
+
+    conf_caps = get_default_capabilities("confluence")
+    assert conf_caps["supports_incremental"] is False
+    assert conf_caps["pagination_type"] == "cursor"
 
     chat_caps = get_default_capabilities("slack")
-    assert chat_caps["pagination_type"] == "page"
+    assert chat_caps["supports_incremental"] is True
+    assert chat_caps["pagination_type"] == "cursor"
 
 
 def test_typed_scope_configurations():

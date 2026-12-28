@@ -387,6 +387,8 @@ class SyncEngine:
         doc: Document,
         version: DocumentVersion,
         run_id: uuid.UUID | None,
+        *,
+        snapshot_id: str | None = None,
     ) -> str:
         ext_asset_id = str(doc.external_id or doc.id)[:512]
         asset = await self.session.scalar(
@@ -397,6 +399,9 @@ class SyncEngine:
         )
         now = _utcnow()
         if asset is None:
+            meta: dict[str, Any] = {"title": doc.title}
+            if snapshot_id:
+                meta["last_snapshot_id"] = snapshot_id
             asset = ConnectorAsset(
                 organization_id=source.organization_id,
                 source_id=source.id,
@@ -408,7 +413,7 @@ class SyncEngine:
                 status="active",
                 last_seen_run_id=run_id,
                 last_synced_at=now,
-                asset_metadata={"title": doc.title},
+                asset_metadata=meta,
             )
             self.session.add(asset)
         else:
@@ -418,6 +423,10 @@ class SyncEngine:
             asset.status = "active"
             asset.last_seen_run_id = run_id
             asset.last_synced_at = now
+            if snapshot_id:
+                updated_meta = dict(asset.asset_metadata or {})
+                updated_meta["last_snapshot_id"] = snapshot_id
+                asset.asset_metadata = updated_meta
             # When an existing deleted asset reappears, reactivate its linked document too.
             if doc.status == RecordStatus.INACTIVE:
                 doc.status = RecordStatus.ACTIVE
@@ -671,14 +680,21 @@ class SyncEngine:
 
         try:
             connector = self.get_connector_for_source(source, owner_id=effective_owner)
+            # Supply persisted checkpoint so connectors can resume bounded inventories or run incremental delta.
+            setattr(connector, "_sync_checkpoint", dict(prior_checkpoint))
             synced_docs = await connector.sync()
             documents_synced_count = len(synced_docs)
             raw_meta = getattr(connector, "last_sync_meta", None)
             sync_meta = raw_meta if isinstance(raw_meta, dict) else {}
             # Fail-closed: only True when the driver explicitly proves a complete snapshot.
             inventory_complete = bool(sync_meta.get("inventory_complete", False))
+            is_incremental = bool(sync_meta.get("is_incremental", False))
             meta_warnings = list(sync_meta.get("warnings") or [])
             meta_errors = list(sync_meta.get("errors") or [])
+            continuation_cursor = sync_meta.get("next_cursor")
+            clear_continuation = bool(sync_meta.get("clear_continuation", False))
+            snapshot_id = str(sync_meta.get("snapshot_id") or "").strip() or None
+            expected_snapshot_count = sync_meta.get("expected_snapshot_count")
 
             # Re-verify fencing & authorization immediately after external fetch!
             fence_after_fetch = await self._verify_run_fence(run_id, expected_worker_id, expected_attempt, expected_fencing_token)
@@ -791,7 +807,9 @@ class SyncEngine:
                     raise ValueError("Connector document ownership mismatch.")
 
                 await self._authorize_source(source, user_id)
-                seen_asset_ids.add(await self._upsert_connector_asset(source, doc, persisted, run_id))
+                seen_asset_ids.add(
+                    await self._upsert_connector_asset(source, doc, persisted, run_id, snapshot_id=snapshot_id)
+                )
 
                 if not is_changed:
                     documents_skipped_count += 1
@@ -806,9 +824,45 @@ class SyncEngine:
                     claims = await extraction_service.extract_claims_from_version(version.id)
                     total_claims_extracted += len(claims)
 
-                    if gov["conflict_handling"] != "skip":
+                    conflict_mode = gov["conflict_handling"]
+                    if conflict_mode != "skip":
                         conflicts = await conflict_service.run_conflict_detection_for_version(version.id)
                         total_conflicts_detected += len(conflicts)
+                        if conflicts and conflict_mode in ("quarantine", "supersede"):
+                            # LC-18: Distinguish quarantine vs supersede without weakening governance.
+                            # Neither mode may silently auto-supersede existing VERIFIED claims without human approval.
+                            conflicted_incoming_ids: set[uuid.UUID] = set()
+                            version_claim_ids = {c.id for c in claims}
+                            for cf in conflicts:
+                                if cf.claim_a_id in version_claim_ids:
+                                    conflicted_incoming_ids.add(cf.claim_a_id)
+                                if cf.claim_b_id in version_claim_ids:
+                                    conflicted_incoming_ids.add(cf.claim_b_id)
+                            quarantined_count = 0
+                            for claim in claims:
+                                if claim.id in conflicted_incoming_ids and claim.status in (ClaimStatus.ACTIVE, ClaimStatus.CANDIDATE):
+                                    claim.status = ClaimStatus.CONFLICTED
+                                    quarantined_count += 1
+                            if conflict_mode == "quarantine":
+                                await self._record_event(
+                                    run_id,
+                                    source_org_val,
+                                    source_id_val,
+                                    "CONFLICT_QUARANTINED",
+                                    f"Quarantined {quarantined_count} incoming conflicting claim(s) as CONFLICTED pending human review.",
+                                    level="WARNING",
+                                    details={"mode": "quarantine", "quarantined_count": quarantined_count, "conflicts": len(conflicts)},
+                                )
+                            else:
+                                await self._record_event(
+                                    run_id,
+                                    source_org_val,
+                                    source_id_val,
+                                    "CONFLICT_SUPERSESSION_REQUIRES_REVIEW",
+                                    f"Automatic supersession held for {quarantined_count} incoming conflicting claim(s); quarantined pending human approval.",
+                                    level="WARNING",
+                                    details={"mode": "supersede", "quarantined_count": quarantined_count, "conflicts": len(conflicts), "auto_superseded": False},
+                                )
 
                     if gov["policy_evaluation"]:
                         await self.trust_service.calculate_for_version(version.id)
@@ -874,26 +928,64 @@ class SyncEngine:
                 )
             await self._authorize_source(source, user_id)
 
-            # Authoritative deletion ONLY after a PROVEN complete, error-free snapshot!
+            # Authoritative deletion ONLY after a PROVEN complete, non-incremental, authoritative, error-free snapshot!
             is_clean_complete = inventory_complete and not meta_errors
-            if do_authoritative_deletion and is_clean_complete:
+            doc_inventory_authoritative = sync_meta.get("document_inventory_authoritative", True) is not False
+            reconcile_seen_ids = set(seen_asset_ids)
+            if is_clean_complete and snapshot_id:
+                await self.session.flush()
+                persisted_snapshot_ids = (
+                    await self.session.scalars(
+                        select(ConnectorAsset.external_asset_id).where(
+                            ConnectorAsset.organization_id == source_org_val,
+                            ConnectorAsset.source_id == source_id_val,
+                            ConnectorAsset.status == "active",
+                            ConnectorAsset.asset_metadata["last_snapshot_id"].astext == snapshot_id,
+                        )
+                    )
+                ).all()
+                reconcile_seen_ids.update(persisted_snapshot_ids)
+                if isinstance(expected_snapshot_count, int) and len(reconcile_seen_ids) < expected_snapshot_count:
+                    inventory_complete = False
+                    is_clean_complete = False
+                    clear_continuation = True
+                    meta_warnings.append(
+                        f"Accumulated snapshot inventory incomplete ({len(reconcile_seen_ids)}/{expected_snapshot_count}); refusing authoritative deletion and resetting continuation."
+                    )
+
+            if do_authoritative_deletion and is_clean_complete and not is_incremental and doc_inventory_authoritative:
                 documents_deleted_count = await self._reconcile_authoritative_deletions(
-                    source, seen_asset_ids, run_id
+                    source, reconcile_seen_ids, run_id
                 )
 
             synced_at_ts = _utcnow()
-            # Never advance checkpoint when inventory is incomplete or errors occurred.
+            # Never advance freshness checkpoint when inventory is incomplete or errors occurred.
+            # On resumable partial runs with a dict continuation cursor, persist ONLY the continuation
+            # cursor while keeping last_synced_at untouched so the next run resumes cleanly.
+            # On terminal completion or explicit clear_continuation, atomically drop stale continuation.
             if is_clean_complete:
                 new_checkpoint = {
                     "last_synced_at": synced_at_ts.isoformat(),
-                    "documents_count": documents_synced_count,
+                    "documents_count": len(reconcile_seen_ids) if snapshot_id else documents_synced_count,
                     "claims_count": total_claims_extracted,
                     "deleted_count": documents_deleted_count,
                     "run_id": str(run_id) if run_id else None,
-                    "cursor": sync_meta.get("next_cursor"),
+                    "cursor": continuation_cursor,
                 }
+                if snapshot_id:
+                    new_checkpoint["last_snapshot_id"] = snapshot_id
                 final_run_status = "SUCCEEDED"
                 result_status = "success"
+            elif isinstance(continuation_cursor, dict) and continuation_cursor:
+                new_checkpoint = dict(prior_checkpoint)
+                new_checkpoint["continuation"] = continuation_cursor
+                final_run_status = "PARTIAL"
+                result_status = "partial"
+            elif clear_continuation and "continuation" in prior_checkpoint:
+                new_checkpoint = dict(prior_checkpoint)
+                new_checkpoint.pop("continuation", None)
+                final_run_status = "PARTIAL"
+                result_status = "partial"
             else:
                 new_checkpoint = prior_checkpoint
                 final_run_status = "PARTIAL"
@@ -901,11 +993,15 @@ class SyncEngine:
 
             runtime_patch: dict[str, Any] = {
                 "connection_status": "connected",
-                "discovered_items_count": documents_synced_count,
+                "discovered_items_count": len(reconcile_seen_ids) if (is_clean_complete and snapshot_id) else documents_synced_count,
                 "last_error": "; ".join(meta_errors + meta_warnings)[:500] if (meta_errors or meta_warnings) else None,
             }
             if is_clean_complete:
                 runtime_patch["last_successful_sync_at"] = synced_at_ts.isoformat()
+                runtime_patch["sync_checkpoint"] = new_checkpoint
+            elif (isinstance(continuation_cursor, dict) and continuation_cursor) or (
+                clear_continuation and "continuation" in prior_checkpoint
+            ):
                 runtime_patch["sync_checkpoint"] = new_checkpoint
 
             await self._patch_source_runtime_state(

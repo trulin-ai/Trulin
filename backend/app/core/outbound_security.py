@@ -294,16 +294,63 @@ def resolve_and_pin_db_target(host: str, port: int) -> tuple[str, str, int]:
     return clean_host, str(ips[0]), port
 
 
+class _BoundedAsyncByteStream(httpx.AsyncByteStream):
+    """Wrap an httpx AsyncByteStream and abort immediately when bytes exceed max_bytes."""
+
+    def __init__(self, inner: httpx.AsyncByteStream, max_bytes: int) -> None:
+        self._inner = inner
+        self._max_bytes = max_bytes
+        self._seen = 0
+
+    async def __aiter__(self):
+        try:
+            async for chunk in self._inner:
+                self._seen += len(chunk)
+                if self._seen > self._max_bytes:
+                    raise OutboundNetworkError(
+                        f"Outbound response exceeded maximum allowed size ({self._max_bytes} bytes)."
+                    )
+                yield chunk
+        except OutboundNetworkError:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def _check_content_length_limit(headers: httpx.Headers, limit_bytes: int) -> None:
+    raw_cl = headers.get("content-length")
+    if not raw_cl:
+        return
+    try:
+        declared = int(str(raw_cl).strip())
+    except ValueError:
+        return
+    if declared > limit_bytes:
+        raise OutboundNetworkError(
+            f"Outbound response Content-Length ({declared} bytes) exceeded maximum allowed size ({limit_bytes} bytes)."
+        )
+
+
+def _default_max_response_bytes(max_bytes: int | None = None) -> int:
+    if max_bytes is not None:
+        return max(1, int(max_bytes))
+    return max(1, int(getattr(settings, "connector_max_response_bytes", 10 * 1024 * 1024)))
+
+
 class PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
     """
     httpx AsyncHTTPTransport that validates every outbound URL, resolves DNS once,
-    pins the TCP dial to the checked literal IP, preserves the Host header, and
-    preserves TLS SNI/hostname verification for DNS HTTPS targets.
+    pins the TCP dial to the checked literal IP, preserves the Host header,
+    preserves TLS SNI/hostname verification for DNS HTTPS targets, and enforces
+    bounded streaming response sizes.
     """
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, max_bytes: int | None = None, **kwargs: Any) -> None:
         kwargs["verify"] = True
         kwargs["trust_env"] = False
+        self._max_bytes = _default_max_response_bytes(max_bytes)
         super().__init__(**kwargs)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -321,7 +368,21 @@ class PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
             stream=request.stream,
             extensions=merged_ext,
         )
-        return await super().handle_async_request(pinned_request)
+        response = await super().handle_async_request(pinned_request)
+        try:
+            _check_content_length_limit(response.headers, self._max_bytes)
+        except OutboundNetworkError:
+            await response.aclose()
+            raise
+        if isinstance(response.stream, httpx.AsyncByteStream):
+            return httpx.Response(
+                status_code=response.status_code,
+                headers=response.headers,
+                stream=_BoundedAsyncByteStream(response.stream, self._max_bytes),
+                extensions=response.extensions,
+                request=pinned_request,
+            )
+        return response
 
 
 def create_pinned_http_client(
@@ -330,11 +391,13 @@ def create_pinned_http_client(
     follow_redirects: bool = False,
     verify: bool = True,
     trust_env: bool = False,
+    max_bytes: int | None = None,
     **kwargs: Any,
 ) -> httpx.AsyncClient:
     """
     Construct a connector httpx.AsyncClient with fail-closed security defaults:
-    trust_env=False, follow_redirects=False, verify=True, and DNS-pinning transport.
+    trust_env=False, follow_redirects=False, verify=True, DNS-pinning transport,
+    and bounded streaming response sizes.
     """
     if trust_env:
         raise OutboundNetworkError("Connector HTTP clients must set trust_env=False.")
@@ -343,7 +406,7 @@ def create_pinned_http_client(
     if verify is not True:
         raise OutboundNetworkError("Connector HTTP clients must enforce TLS certificate verification.")
     if "transport" not in kwargs:
-        kwargs["transport"] = PinnedAsyncHTTPTransport()
+        kwargs["transport"] = PinnedAsyncHTTPTransport(max_bytes=max_bytes)
     return httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,
@@ -478,6 +541,7 @@ async def safe_http_request(
                     if resp.status_code == 303 and current_method != "HEAD":
                         current_method = "GET"
                     continue
+                _check_content_length_limit(resp.headers, limit_bytes)
                 chunks: list[bytes] = []
                 total = 0
                 async for chunk in resp.aiter_bytes():

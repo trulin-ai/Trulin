@@ -1,4 +1,6 @@
 import base64
+import hashlib
+import json
 import os
 import uuid
 from typing import Any, Sequence
@@ -105,9 +107,34 @@ class GitHubConnector(BaseConnector):
             "supports_schema_discovery": True,
             "supports_granular_selection": True,
             "supports_snapshots": True,
-            "pagination_type": "none",
+            "pagination_type": "cursor",
             "native_identifier_field": "commit_sha",
         }
+
+    def _resolve_selected_assets(self, override: list[str] | None = None) -> set[str] | None:
+        """
+        Distinguish unset selection (None -> all matching files) from explicit
+        empty selection (set() -> zero files, fail closed).
+        """
+        if override is not None:
+            raw = override
+        elif "selected_assets" in self.scope_config:
+            raw = self.scope_config.get("selected_assets")
+        elif "selected_entities" in self.scope_config:
+            raw = self.scope_config.get("selected_entities")
+        else:
+            return None
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            items = [x.strip() for x in raw.split(",") if x.strip()]
+        elif isinstance(raw, (list, tuple, set)):
+            items = [str(x).strip() for x in raw if str(x).strip()]
+        else:
+            return set()
+        if "*" in items:
+            return None
+        return set(items)
 
     async def discover_assets(self) -> list[DiscoveredAsset]:
         """Layer 2 discovery: Discovers selectable files in the repository."""
@@ -368,11 +395,16 @@ class GitHubConnector(BaseConnector):
                 active_branch = "main"
             self.branch = active_branch
 
-            selected_assets = set(
-                str(x).strip()
-                for x in (self.scope_config.get("selected_assets") or self.scope_config.get("selected_entities") or [])
-                if str(x).strip()
-            )
+            selected_assets = self._resolve_selected_assets()
+            # Explicitly empty selection must sync 0 files and refuse authoritative deletion.
+            if selected_assets is not None and len(selected_assets) == 0:
+                self.last_sync_meta = {
+                    "inventory_complete": False,
+                    "warnings": ["Explicit empty asset selection; refusing authoritative reconciliation."],
+                    "errors": [],
+                    "next_cursor": None,
+                }
+                return []
 
             # 2. Single-call Git Trees API
             synced = []
@@ -384,45 +416,105 @@ class GitHubConnector(BaseConnector):
                 raise RuntimeError(f"GitHub Trees API returned HTTP {tree_resp.status_code} for '{self.repo}@{active_branch}'.")
 
             tree_data = tree_resp.json()
-            if isinstance(tree_data, dict) and tree_data.get("truncated"):
-                inventory_complete = False
+            tree_truncated = bool(isinstance(tree_data, dict) and tree_data.get("truncated"))
+            if tree_truncated:
                 warnings.append("GitHub tree listing was truncated by the provider.")
             items = tree_data.get("tree", []) if isinstance(tree_data, dict) else []
 
-            doc_items = [
-                it for it in items
-                if it.get("type") == "blob"
-                and it.get("path", "").lower().endswith((".md", ".txt", ".yaml", ".yml", ".json"))
-                and not it.get("path", "").lower().endswith(("package-lock.json", ".min.json", "tsconfig.tsbuildinfo"))
-                and not any(ignored in it.get("path", "").lower() for ignored in ("node_modules/", ".git/", "vendor/"))
-            ]
-            if selected_assets and "*" not in selected_assets:
-                doc_items = [
-                    it for it in doc_items
-                    if it.get("path") in selected_assets or f"github://{self.repo}/{it.get('path')}" in selected_assets
-                ]
+            seen_paths: set[str] = set()
+            doc_items: list[dict[str, Any]] = []
+            for it in items:
+                p = str(it.get("path") or "")
+                if (
+                    it.get("type") != "blob"
+                    or not p
+                    or p in seen_paths
+                    or not p.lower().endswith((".md", ".txt", ".yaml", ".yml", ".json"))
+                    or p.lower().endswith(("package-lock.json", ".min.json", "tsconfig.tsbuildinfo"))
+                    or any(ignored in p.lower() for ignored in ("node_modules/", ".git/", "vendor/"))
+                ):
+                    continue
+                if selected_assets is not None:
+                    if p not in selected_assets and f"github://{self.repo}/{p}" not in selected_assets:
+                        continue
+                seen_paths.add(p)
+                doc_items.append(it)
 
+            # Deterministic ordering ensures cursor resumption never skips or repeats items.
             doc_items.sort(
                 key=lambda x: (
                     0 if any(p in x.get("path", "").lower() for p in ("docs/", "policies/", "mandate", "secops", "governance"))
                     else 1 if x.get("path", "").lower().endswith(".md")
-                    else 2
+                    else 2,
+                    str(x.get("path", "")),
                 )
             )
 
-            max_files = 50
-            if len(doc_items) > max_files:
-                inventory_complete = False
-                warnings.append(f"GitHub sync capped at {max_files}/{len(doc_items)} matching files.")
+            # Stable snapshot identity bound to branch, tree SHA, and selection scope.
+            selection_key = sorted(selected_assets) if selected_assets is not None else ["*"]
+            selection_digest = hashlib.sha256(
+                json.dumps(selection_key, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()[:16]
+            tree_sha = (
+                str(tree_data.get("sha") or "").strip() if isinstance(tree_data, dict) else ""
+            ) or hashlib.sha256(
+                "\n".join(f"{it.get('path','')}:{it.get('sha','')}" for it in doc_items).encode("utf-8")
+            ).hexdigest()
+            snapshot_id = f"{active_branch}:{tree_sha}:{selection_digest}"
+            expected_snapshot_count = len(doc_items)
 
-            for item in doc_items[:max_files]:
+            # Bounded, resumable traversal across repositories exceeding 50 files.
+            raw_batch = self.scope_config.get("batch_size", 50)
+            try:
+                max_files = max(1, min(200, int(raw_batch)))
+            except (TypeError, ValueError):
+                max_files = 50
+
+            prior_cp = getattr(self, "_sync_checkpoint", None)
+            if not isinstance(prior_cp, dict):
+                prior_cp = {}
+            cont = prior_cp.get("continuation")
+            start_idx = 0
+            resumed_from_cursor = False
+            prior_had_errors = False
+            if cont is not None:
+                if not isinstance(cont, dict):
+                    warnings.append("Malformed GitHub continuation checkpoint; restarting traversal from beginning.")
+                elif cont.get("branch") != active_branch or cont.get("snapshot_id") != snapshot_id:
+                    warnings.append(
+                        "GitHub repository snapshot changed since prior partial batch; restarting inventory traversal from beginning."
+                    )
+                else:
+                    cursor_path = cont.get("last_path")
+                    if isinstance(cursor_path, str) and cursor_path:
+                        matched_idx = next(
+                            (i for i, it in enumerate(doc_items) if it.get("path") == cursor_path),
+                            None,
+                        )
+                        if matched_idx is not None and matched_idx + 1 < len(doc_items):
+                            start_idx = matched_idx + 1
+                            resumed_from_cursor = True
+                            prior_had_errors = bool(cont.get("had_errors", False))
+                        else:
+                            warnings.append(
+                                f"GitHub continuation cursor '{cursor_path}' not resumable in current tree; restarting traversal from beginning."
+                            )
+                    else:
+                        warnings.append("Malformed GitHub continuation cursor; restarting traversal from beginning.")
+
+            end_idx = min(len(doc_items), start_idx + max_files)
+            batch_items = doc_items[start_idx:end_idx]
+            has_more = end_idx < len(doc_items)
+
+            batch_had_errors = False
+            for item in batch_items:
                 path = item.get("path")
                 file_sha = item.get("sha", "latest")
                 # Same-origin GitHub Blobs API with bearer auth (never forwarding token to raw CDN).
                 blob_url = f"https://api.github.com/repos/{self.repo}/git/blobs/{file_sha}"
                 raw_resp = await client.get(blob_url, headers={**headers, "Accept": "application/vnd.github.raw+json"})
                 if raw_resp.status_code != 200:
-                    inventory_complete = False
+                    batch_had_errors = True
                     warnings.append(f"Failed to read '{path}' (HTTP {raw_resp.status_code}).")
                     continue
                 content = raw_resp.text
@@ -435,11 +527,45 @@ class GitHubConnector(BaseConnector):
                 )
                 synced.append(res)
 
+            cumulative_had_errors = prior_had_errors or batch_had_errors or tree_truncated
+            next_cursor: dict[str, Any] | None = None
+            clear_continuation = False
+            if has_more and batch_items:
+                inventory_complete = False
+                last_path = str(batch_items[-1].get("path") or "")
+                next_cursor = {
+                    "branch": active_branch,
+                    "snapshot_sha": tree_sha,
+                    "selection_digest": selection_digest,
+                    "snapshot_id": snapshot_id,
+                    "last_path": last_path,
+                    "processed": end_idx,
+                    "total": expected_snapshot_count,
+                    "had_errors": cumulative_had_errors,
+                }
+                warnings.append(
+                    f"GitHub sync processed batch {start_idx + 1}-{end_idx} of {expected_snapshot_count} matching files; continuation saved."
+                )
+            else:
+                # Terminal batch: always clear continuation atomically to prevent infinite repetition.
+                clear_continuation = True
+                if cumulative_had_errors:
+                    inventory_complete = False
+                    warnings.append(
+                        f"GitHub terminal batch completed with errors or truncation across snapshot '{tree_sha[:12]}'; clearing continuation and refusing authoritative deletion."
+                    )
+                else:
+                    inventory_complete = True
+
             self.last_sync_meta = {
                 "inventory_complete": inventory_complete,
                 "warnings": warnings,
                 "errors": [],
-                "next_cursor": active_branch,
+                "next_cursor": next_cursor,
+                "clear_continuation": clear_continuation,
+                "snapshot_id": snapshot_id,
+                "snapshot_sha": tree_sha,
+                "expected_snapshot_count": expected_snapshot_count,
             }
             return synced
 
@@ -498,13 +624,18 @@ class GitHubConnector(BaseConnector):
                 except Exception:
                     pass
 
+                # Explicit empty selection returns zero native assets.
+                effective_selected = self._resolve_selected_assets(selected_asset_ids)
+                if effective_selected is not None and len(effective_selected) == 0:
+                    return []
+
                 # 2. Get discovered files
                 discovered = await self.discover_assets()
                 for asset in discovered:
                     # Robust scope matching: matches exact asset_id, repo URL, path prefix, or wildcard
-                    if selected_asset_ids and "*" not in selected_asset_ids:
+                    if effective_selected is not None:
                         matched = False
-                        for sel in selected_asset_ids:
+                        for sel in effective_selected:
                             sel_clean = (sel or "").strip().rstrip("/")
                             if not sel_clean:
                                 continue
@@ -520,13 +651,19 @@ class GitHubConnector(BaseConnector):
                             continue
 
                     path = asset.metadata.get("path") or asset.asset_id or asset.id or asset.name
-                    raw_url = f"https://raw.githubusercontent.com/{self.repo}/{branch}/{path}"
-                    raw_headers = {"User-Agent": "Context-Trust-Layer-Bot"}
-                    if self.token:
-                        raw_headers["Authorization"] = f"token {self.token}"
+                    file_sha = asset.metadata.get("sha")
+                    if file_sha:
+                        fetch_url = f"{api_base}/repos/{self.repo}/git/blobs/{file_sha}"
+                        fetch_headers = {**headers, "Accept": "application/vnd.github.raw+json"}
+                    elif not self.token:
+                        # Unauthenticated public fallback only when no bearer token is present.
+                        fetch_url = f"https://raw.githubusercontent.com/{self.repo}/{branch}/{path}"
+                        fetch_headers = {"User-Agent": "Context-Trust-Layer-Bot"}
+                    else:
+                        continue
 
                     try:
-                        resp = await client.get(raw_url, headers=raw_headers)
+                        resp = await client.get(fetch_url, headers=fetch_headers)
                         if resp.status_code == 200 and resp.text.strip():
                             native_assets.append(
                                 RawSourceAsset(

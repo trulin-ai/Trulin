@@ -43,6 +43,168 @@ class JiraConnector(BaseConnector):
         self.last_sync_meta: dict[str, Any] = {"inventory_complete": False, "warnings": [], "errors": [], "next_cursor": None}
         self.ingestion_service = DocumentIngestionService(session)
 
+    @property
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "cursor",
+            "native_identifier_field": "issue_key",
+        }
+
+    def _resolve_selected_assets(self, override: list[str] | None = None) -> set[str] | None:
+        """Distinguish unset selection (None) from explicit empty selection (set())."""
+        if override is not None:
+            raw = override
+        elif "selected_assets" in self.scope_config:
+            raw = self.scope_config.get("selected_assets")
+        elif "selected_entities" in self.scope_config:
+            raw = self.scope_config.get("selected_entities")
+        else:
+            return None
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            items = [x.strip() for x in raw.split(",") if x.strip()]
+        elif isinstance(raw, (list, tuple, set)):
+            items = [str(x).strip() for x in raw if str(x).strip()]
+        else:
+            return set()
+        if "*" in items:
+            return None
+        return set(items)
+
+    def _issue_matches_selection(self, key: str, selected: set[str] | None) -> bool:
+        if selected is None:
+            return True
+        if not selected:
+            return False
+        candidates = {
+            key,
+            f"jira://{self.project_key}",
+            f"jira://{self.project_key}/{key}",
+            f"jira://{self.project_key}/issue/{key}",
+            self.project_key,
+        }
+        return any(s in candidates for s in selected)
+
+    async def _paginate_jira_issues(
+        self,
+        client: httpx.AsyncClient,
+        valid_url: str,
+        auth: tuple[str, str],
+        headers: dict[str, str],
+        *,
+        max_pages: int = 20,
+        page_size: int = 50,
+    ) -> tuple[list[dict[str, Any]], bool, list[str], dict[str, Any] | None]:
+        """
+        Paginate Jira Cloud /rest/api/3/search/jql supporting both nextPageToken/isLast
+        and legacy startAt/total pagination while detecting repeated or malformed cursors.
+        """
+        jql = f"project = '{self.project_key}' ORDER BY updated DESC"
+        all_issues: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        inventory_complete = True
+        next_cursor: dict[str, Any] | None = None
+
+        seen_tokens: set[str] = set()
+        next_page_token: str | None = None
+        start_at = 0
+        use_token_mode: bool | None = None
+
+        for page_idx in range(max_pages):
+            params: dict[str, Any] = {
+                "jql": jql,
+                "maxResults": str(page_size),
+                "fields": "summary,description,status,creator,updated",
+            }
+            if use_token_mode is True and next_page_token:
+                params["nextPageToken"] = next_page_token
+            elif use_token_mode is False:
+                params["startAt"] = str(start_at)
+
+            resp = await client.get(f"{valid_url}/rest/api/3/search/jql", params=params, auth=auth, headers=headers)
+            if resp.status_code != 200:
+                raise RuntimeError(f"Jira API returned HTTP {resp.status_code}: {resp.text[:200]}")
+
+            data = resp.json()
+            if not isinstance(data, dict):
+                inventory_complete = False
+                warnings.append("Jira search response was not a JSON object.")
+                break
+
+            issues = data.get("issues", [])
+            if not isinstance(issues, list):
+                inventory_complete = False
+                warnings.append("Jira search response 'issues' field was malformed.")
+                break
+            all_issues.extend(issues)
+
+            # Mode 1: Jira Cloud v3 cursor pagination (nextPageToken / isLast)
+            if "nextPageToken" in data or "isLast" in data:
+                use_token_mode = True
+                if data.get("isLast") is True:
+                    break
+                raw_token = data.get("nextPageToken")
+                if raw_token is None or raw_token == "":
+                    if data.get("isLast") is False:
+                        inventory_complete = False
+                        warnings.append("Jira reported isLast=false without a nextPageToken.")
+                    break
+                if not isinstance(raw_token, str):
+                    inventory_complete = False
+                    warnings.append("Jira returned a malformed non-string nextPageToken.")
+                    break
+                if raw_token in seen_tokens:
+                    inventory_complete = False
+                    warnings.append("Jira pagination stopped after detecting a repeated nextPageToken.")
+                    break
+                seen_tokens.add(raw_token)
+                next_page_token = raw_token
+                if page_idx + 1 >= max_pages:
+                    inventory_complete = False
+                    next_cursor = {"mode": "token", "nextPageToken": next_page_token}
+                    warnings.append(f"Jira pagination cap ({max_pages} pages) reached.")
+                    break
+                continue
+
+            # Mode 2: Legacy offset pagination (startAt / total)
+            total = data.get("total")
+            if isinstance(total, int) and not isinstance(total, bool):
+                use_token_mode = False
+                batch_len = len(issues)
+                next_start = start_at + batch_len
+                if batch_len == 0:
+                    if next_start < total:
+                        inventory_complete = False
+                        warnings.append(f"Jira returned empty page at startAt={start_at} before total={total}.")
+                    break
+                if next_start >= total:
+                    break
+                if next_start <= start_at:
+                    inventory_complete = False
+                    warnings.append("Jira offset pagination failed to advance startAt.")
+                    break
+                start_at = next_start
+                if page_idx + 1 >= max_pages:
+                    inventory_complete = False
+                    next_cursor = {"mode": "offset", "startAt": start_at}
+                    warnings.append(f"Jira pagination cap ({max_pages} pages) reached.")
+                    break
+                continue
+
+            # No pagination metadata present: treat single page as complete only if fewer than page_size.
+            if len(issues) >= page_size:
+                inventory_complete = False
+                warnings.append("Jira response hit maxResults without pagination metadata; refusing authoritative reconciliation.")
+            break
+
+        return all_issues, inventory_complete, warnings, next_cursor
+
     async def test_connection(self) -> dict[str, Any]:
         """Verifies authentication, site reachability, and project access against live Jira REST API."""
         if not self.base_url:
@@ -207,6 +369,16 @@ class JiraConnector(BaseConnector):
         return await self._sync_live_jira()
 
     async def _sync_live_jira(self) -> list[tuple[Document, DocumentVersion]]:
+        selected = self._resolve_selected_assets()
+        if selected is not None and len(selected) == 0:
+            self.last_sync_meta = {
+                "inventory_complete": False,
+                "warnings": ["Explicit empty asset selection; refusing authoritative reconciliation."],
+                "errors": [],
+                "next_cursor": None,
+            }
+            return []
+
         synced = []
         valid_url = EncryptionService.validate_external_url(self.base_url)
         auth = (self.user_email.strip(), self.api_token.strip())
@@ -222,16 +394,17 @@ class JiraConnector(BaseConnector):
                             self.project_key = p.get("key")
                             break
 
-            jql = f"project = '{self.project_key}' ORDER BY updated DESC"
-            url = f"{valid_url}/rest/api/3/search/jql?jql={jql}&maxResults=50&fields=summary,description,status,creator,updated"
-            resp = await client.get(url, auth=auth, headers=headers)
-            if resp.status_code != 200:
-                raise RuntimeError(f"Jira API returned HTTP {resp.status_code}: {resp.text[:200]}")
-
-            data = resp.json()
-            issues = data.get("issues", [])
+            issues, inventory_complete, warnings, next_cursor = await self._paginate_jira_issues(
+                client, valid_url, auth, headers
+            )
+            seen_keys: set[str] = set()
             for issue in issues:
-                key = issue.get("key")
+                key = str(issue.get("key") or "")
+                if not key or key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                if not self._issue_matches_selection(key, selected):
+                    continue
                 fields = issue.get("fields", {})
                 summary = fields.get("summary", f"Jira {key}")
                 status_name = fields.get("status", {}).get("name", "Active")
@@ -255,6 +428,13 @@ class JiraConnector(BaseConnector):
                     author=creator_name,
                 )
                 synced.append(res)
+
+            self.last_sync_meta = {
+                "inventory_complete": inventory_complete,
+                "warnings": warnings,
+                "errors": [],
+                "next_cursor": next_cursor,
+            }
 
         return synced
 
@@ -303,43 +483,47 @@ class JiraConnector(BaseConnector):
         sync_mode: SyncMode = SyncMode.INITIAL_FULL,
         checkpoint: dict[str, Any] | None = None,
     ) -> list[RawSourceAsset]:
-        """Fetches native Jira issues with full author, timestamps, status transitions, and fields."""
+        """Fetches native Jira issues with pagination, selection filtering, and full metadata."""
         native_assets: list[RawSourceAsset] = []
         if not self.base_url or not self.user_email or not self.api_token:
             return native_assets
 
-        jql = f"project = '{self.project_key}' ORDER BY updated DESC"
-        url = f"{self.base_url}/rest/api/3/search/jql?jql={httpx.URL('', params={'q': jql}).query.decode()[2:]}&maxResults=50&fields=summary,description,status,creator,updated"
-        auth = (self.user_email, self.api_token)
+        selected = self._resolve_selected_assets(selected_asset_ids)
+        if selected is not None and len(selected) == 0:
+            return []
+
+        valid_url = EncryptionService.validate_external_url(self.base_url)
+        auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
         async with create_pinned_http_client(timeout=25.0) as client:
             try:
-                resp = await client.get(url, auth=auth, headers=headers)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    for issue in data.get("issues", []):
-                        key = issue.get("key")
-                        asset_id = f"jira://{self.project_key}/issue/{key}"
-                        if selected_asset_ids and asset_id not in selected_asset_ids:
-                            continue
-
-                        fields = issue.get("fields", {})
-                        native_assets.append(
-                            RawSourceAsset(
-                                asset_id=asset_id,
-                                source_family=SourceFamily.CONVERSATION,
-                                native_format="jira_issue",
-                                source_version=str(fields.get("updated") or "1"),
-                                raw_payload=issue,
-                                locator_metadata={
-                                    "project_key": self.project_key,
-                                    "issue_key": key,
-                                    "status": fields.get("status", {}).get("name"),
-                                    "author": fields.get("creator", {}).get("displayName"),
-                                },
-                            )
+                issues, _, _, _ = await self._paginate_jira_issues(client, valid_url, auth, headers)
+                seen_keys: set[str] = set()
+                for issue in issues:
+                    key = str(issue.get("key") or "")
+                    if not key or key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    if not self._issue_matches_selection(key, selected):
+                        continue
+                    asset_id = f"jira://{self.project_key}/issue/{key}"
+                    fields = issue.get("fields", {})
+                    native_assets.append(
+                        RawSourceAsset(
+                            asset_id=asset_id,
+                            source_family=SourceFamily.CONVERSATION,
+                            native_format="jira_issue",
+                            source_version=str(fields.get("updated") or "1"),
+                            raw_payload=issue,
+                            locator_metadata={
+                                "project_key": self.project_key,
+                                "issue_key": key,
+                                "status": fields.get("status", {}).get("name"),
+                                "author": fields.get("creator", {}).get("displayName"),
+                            },
                         )
+                    )
             except Exception:
                 pass
         return native_assets

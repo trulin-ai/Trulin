@@ -208,13 +208,15 @@ class SlackConnector(BaseConnector):
         method: str,
         params: dict[str, Any] | None = None,
         item_key: str = "channels",
+        max_pages: int = 50,
     ) -> list[dict[str, Any]]:
-        """Paginates through Slack endpoints using cursor-based pagination."""
+        """Paginates through Slack endpoints with loop/cursor validation and bounded page count."""
         all_items: list[dict[str, Any]] = []
         p = dict(params or {})
-        cursor = None
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
 
-        while True:
+        for page_idx in range(max_pages):
             if cursor:
                 p["cursor"] = cursor
 
@@ -223,20 +225,51 @@ class SlackConnector(BaseConnector):
             if isinstance(items, list):
                 all_items.extend(items)
 
-            cursor = data.get("response_metadata", {}).get("next_cursor")
-            if not cursor:
+            resp_meta = data.get("response_metadata") or {}
+            next_cursor = resp_meta.get("next_cursor") if isinstance(resp_meta, dict) else None
+            if not next_cursor:
+                break
+            if not isinstance(next_cursor, str):
+                warn = f"Slack pagination for {method} returned a malformed non-string cursor."
+                logger.warning(warn)
+                self.warnings.append(warn)
+                self.last_sync_meta["inventory_complete"] = False
+                self.last_sync_meta.setdefault("warnings", []).append(warn)
+                break
+            if next_cursor in seen_cursors:
+                warn = f"Slack pagination for {method} stopped after repeated cursor."
+                logger.warning(warn)
+                self.warnings.append(warn)
+                self.last_sync_meta["inventory_complete"] = False
+                self.last_sync_meta.setdefault("warnings", []).append(warn)
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+            if page_idx + 1 >= max_pages:
+                warn = f"Slack pagination cap ({max_pages} pages) reached for {method}."
+                logger.warning(warn)
+                self.warnings.append(warn)
+                self.last_sync_meta["inventory_complete"] = False
+                self.last_sync_meta["next_cursor"] = {"method": method, "cursor": cursor}
+                self.last_sync_meta.setdefault("warnings", []).append(warn)
                 break
 
         return all_items
 
-    async def download_file_bytes(self, file_url: str) -> Optional[bytes]:
+    async def download_file_bytes(self, file_url: str, max_bytes: int | None = None) -> Optional[bytes]:
         """
-        Downloads a private file from Slack using the Bot token.
-        Follows redirects and validates that the response is binary content, not an HTML error.
+        Downloads a private file from Slack using the Bot token with SSRF validation,
+        redirect blocking, Content-Length pre-check, and bounded streaming size enforcement.
         """
         if not file_url or not self.bot_token:
             return None
-        from app.core.outbound_security import OutboundNetworkError, validate_outbound_url
+        from app.core.outbound_security import (
+            OutboundNetworkError,
+            _check_content_length_limit,
+            _default_max_response_bytes,
+            validate_outbound_url,
+        )
+        limit_bytes = _default_max_response_bytes(max_bytes)
         try:
             validated_url = validate_outbound_url(file_url, resolve_dns=True)
         except OutboundNetworkError as exc:
@@ -246,23 +279,52 @@ class SlackConnector(BaseConnector):
         should_close = self._injected_client is None
         try:
             req_headers = {"Authorization": f"Bearer {self.bot_token}"}
-            resp = await client.get(validated_url, headers=req_headers, follow_redirects=False)
-            if resp.status_code in (301, 302, 303, 307, 308):
-                logger.warning("Refused redirect during authenticated Slack file download to prevent token leakage.")
-                return None
-            if resp.status_code == 200:
-                content_type = resp.headers.get("content-type", "").lower()
-                # If Slack returned HTML login or error page instead of binary file
-                if "text/html" in content_type or resp.content[:200].strip().startswith(b"<!DOCTYPE html"):
-                    logger.warning("Slack file download returned HTML instead of document bytes. Token likely lacks 'files:read' scope.")
+            async with client.stream("GET", validated_url, headers=req_headers, follow_redirects=False) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    logger.warning("Refused redirect during authenticated Slack file download to prevent token leakage.")
                     return None
-                return resp.content
-            elif resp.status_code == 403:
-                logger.warning("Slack file download returned HTTP 403 Forbidden. Bot token lacks 'files:read' scope: %s", file_url)
-                return None
-            else:
-                logger.warning("Failed to download Slack file from %s: HTTP %s", file_url, resp.status_code)
-                return None
+                if resp.status_code == 200:
+                    try:
+                        _check_content_length_limit(resp.headers, limit_bytes)
+                    except OutboundNetworkError as exc:
+                        warn = f"Slack file download rejected (oversized): {exc}"
+                        logger.warning(warn)
+                        self.warnings.append(warn)
+                        self.last_sync_meta["inventory_complete"] = False
+                        self.last_sync_meta.setdefault("warnings", []).append(warn)
+                        return None
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.aiter_bytes():
+                        total += len(chunk)
+                        if total > limit_bytes:
+                            warn = f"Slack file download exceeded maximum allowed size ({limit_bytes} bytes)."
+                            logger.warning(warn)
+                            self.warnings.append(warn)
+                            self.last_sync_meta["inventory_complete"] = False
+                            self.last_sync_meta.setdefault("warnings", []).append(warn)
+                            return None
+                        chunks.append(chunk)
+                    payload = b"".join(chunks)
+                    content_type = resp.headers.get("content-type", "").lower()
+                    # If Slack returned HTML login or error page instead of binary file
+                    if "text/html" in content_type or payload[:200].strip().startswith(b"<!DOCTYPE html"):
+                        logger.warning("Slack file download returned HTML instead of document bytes. Token likely lacks 'files:read' scope.")
+                        return None
+                    return payload
+                elif resp.status_code == 403:
+                    logger.warning("Slack file download returned HTTP 403 Forbidden. Bot token lacks 'files:read' scope: %s", file_url)
+                    return None
+                else:
+                    logger.warning("Failed to download Slack file from %s: HTTP %s", file_url, resp.status_code)
+                    return None
+        except OutboundNetworkError as exc:
+            warn = f"Slack file download blocked: {exc}"
+            logger.warning(warn)
+            self.warnings.append(warn)
+            self.last_sync_meta["inventory_complete"] = False
+            self.last_sync_meta.setdefault("warnings", []).append(warn)
+            return None
         except Exception as exc:
             logger.warning("Exception downloading Slack file %s: %s", file_url, exc)
             return None
@@ -527,9 +589,18 @@ class SlackConnector(BaseConnector):
         if not self.bot_token:
             return []
 
-        # Determine target channels
+        # Determine target channels — explicit empty list returns zero assets (fail closed).
+        if selected_asset_ids is not None and len(selected_asset_ids) == 0:
+            self.last_sync_meta = {
+                "inventory_complete": False,
+                "is_incremental": sync_mode == SyncMode.INCREMENTAL_DELTA,
+                "warnings": ["Explicit empty channel selection; refusing authoritative reconciliation."],
+                "errors": [],
+                "next_cursor": None,
+            }
+            return []
         target_channel_identifiers = []
-        if selected_asset_ids:
+        if selected_asset_ids is not None and "*" not in selected_asset_ids:
             for aid in selected_asset_ids:
                 clean_id = aid.replace("slack://", "").split("/")[0]
                 target_channel_identifiers.append(clean_id)
@@ -799,9 +870,20 @@ class SlackConnector(BaseConnector):
         if not self.bot_token:
             raise RuntimeError("Slack sync failed: Bot token is not configured.")
 
-        # 1. Fetch native messages
-        checkpoint = (self.connection_config or {}).get("sync_checkpoint")
-        native_assets = await self.fetch_native_assets(sync_mode=SyncMode.INITIAL_FULL, checkpoint=checkpoint)
+        # Reset sync metadata for this pass (assume complete until any warning/skip/truncation occurs).
+        self.last_sync_meta = {
+            "inventory_complete": True,
+            "is_incremental": False,
+            "warnings": [],
+            "errors": [],
+            "next_cursor": None,
+        }
+        prior_cp = getattr(self, "_sync_checkpoint", None)
+        checkpoint = prior_cp if isinstance(prior_cp, dict) and prior_cp else (self.connection_config or {}).get("sync_checkpoint")
+        use_incremental = bool(isinstance(checkpoint, dict) and checkpoint.get("last_synced_at"))
+        sync_mode = SyncMode.INCREMENTAL_DELTA if use_incremental else SyncMode.INITIAL_FULL
+        self.last_sync_meta["is_incremental"] = use_incremental
+        native_assets = await self.fetch_native_assets(sync_mode=sync_mode, checkpoint=checkpoint)
 
         # Group messages by thread (external_id = slack://{ch_id}/{thread_id})
         threads: dict[str, list[dict[str, Any]]] = {}

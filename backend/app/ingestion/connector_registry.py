@@ -42,9 +42,30 @@ def get_default_intent(source_type: str) -> SourceIntent:
 
 
 def get_default_capabilities(source_type: str) -> Dict[str, Any]:
-    """Returns technical capability flags for the connector."""
-    fam = resolve_source_family(source_type)
-    if fam == SourceFamily.STRUCTURED_DATA:
+    """Returns truthful technical capability flags aligned with actual connector implementations."""
+    st = (source_type or "").lower().strip()
+    if st in ("postgresql", "postgres"):
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "none",
+            "native_identifier_field": "primary_key",
+        }
+    if st in ("mongodb", "mongo", "mongo_atlas", "mongodb_atlas", "mongodb_self", "documentdb", "cosmos_mongo"):
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "sample",
+            "sampling_mode": "bounded_sample",
+            "native_identifier_field": "_id",
+        }
+    if st in ("github", "git", "repo"):
         return {
             "supports_incremental": True,
             "supports_cdc": False,
@@ -52,11 +73,52 @@ def get_default_capabilities(source_type: str) -> Dict[str, Any]:
             "supports_granular_selection": True,
             "supports_snapshots": True,
             "pagination_type": "cursor",
+            "native_identifier_field": "commit_sha",
+        }
+    if st in ("jira", "jira_issues"):
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "cursor",
+            "native_identifier_field": "issue_key",
+        }
+    if st in ("confluence", "wiki"):
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "cursor",
+            "native_identifier_field": "page_id",
+        }
+    if st in ("slack", "slack_channel", "slack_workspace"):
+        return {
+            "supports_incremental": True,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "cursor",
+            "native_identifier_field": "message_ts",
+        }
+    fam = resolve_source_family(source_type)
+    if fam == SourceFamily.STRUCTURED_DATA:
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "none",
             "native_identifier_field": "primary_key",
         }
     elif fam == SourceFamily.DOCUMENT:
         return {
-            "supports_incremental": True,
+            "supports_incremental": False,
             "supports_cdc": False,
             "supports_schema_discovery": True,
             "supports_granular_selection": True,
@@ -66,17 +128,17 @@ def get_default_capabilities(source_type: str) -> Dict[str, Any]:
         }
     elif fam == SourceFamily.CONVERSATION:
         return {
-            "supports_incremental": True,
+            "supports_incremental": False,
             "supports_cdc": False,
             "supports_schema_discovery": True,
             "supports_granular_selection": True,
             "supports_snapshots": True,
-            "pagination_type": "page",
+            "pagination_type": "cursor",
             "native_identifier_field": "message_or_issue_id",
         }
     else:
         return {
-            "supports_incremental": True,
+            "supports_incremental": False,
             "supports_cdc": False,
             "supports_schema_discovery": True,
             "supports_granular_selection": True,

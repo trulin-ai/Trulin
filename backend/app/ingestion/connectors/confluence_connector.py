@@ -110,6 +110,131 @@ class ConfluenceConnector(BaseConnector):
         self.last_sync_meta: dict[str, Any] = {"inventory_complete": False, "warnings": [], "errors": [], "next_cursor": None}
         self.ingestion_service = DocumentIngestionService(session)
 
+    @property
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "supports_incremental": False,
+            "supports_cdc": False,
+            "supports_schema_discovery": True,
+            "supports_granular_selection": True,
+            "supports_snapshots": True,
+            "pagination_type": "cursor",
+            "native_identifier_field": "page_id",
+        }
+
+    def _resolve_selected_assets(self, override: list[str] | None = None) -> set[str] | None:
+        """Distinguish unset selection (None) from explicit empty selection (set())."""
+        if override is not None:
+            raw = override
+        elif "selected_assets" in self.scope_config:
+            raw = self.scope_config.get("selected_assets")
+        elif "selected_entities" in self.scope_config:
+            raw = self.scope_config.get("selected_entities")
+        else:
+            return None
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            items = [x.strip() for x in raw.split(",") if x.strip()]
+        elif isinstance(raw, (list, tuple, set)):
+            items = [str(x).strip() for x in raw if str(x).strip()]
+        else:
+            return set()
+        if "*" in items:
+            return None
+        return set(items)
+
+    def _page_matches_selection(self, sp: str, pid: str, selected: set[str] | None) -> bool:
+        if selected is None:
+            return True
+        if not selected:
+            return False
+        candidates = {
+            f"confluence://{sp}/{pid}",
+            f"confluence://{sp}/page/{pid}",
+            f"confluence://{sp}",
+            pid,
+            sp,
+        }
+        return any(s in candidates for s in selected)
+
+    async def _paginate_space_content(
+        self,
+        valid_url: str,
+        auth: tuple[str, str],
+        headers: dict[str, str],
+        space_key: str,
+        *,
+        expand: str | None = None,
+        max_pages: int = 20,
+        limit: int = 50,
+    ) -> tuple[list[dict[str, Any]], bool, list[str], list[str], str | None]:
+        """Shared paginated Confluence content fetcher with origin/loop/size guards."""
+        import json as _json
+        from urllib.parse import urljoin
+        from app.core.outbound_security import safe_http_request
+
+        expand_q = f"&expand={expand}" if expand else ""
+        next_url: str | None = f"{valid_url}/wiki/rest/api/content?spaceKey={space_key}{expand_q}&limit={limit}"
+        items: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        errors: list[str] = []
+        inventory_complete = True
+        seen_urls: set[str] = set()
+        pages_fetched = 0
+        continuation_url: str | None = None
+
+        while next_url:
+            if next_url in seen_urls:
+                inventory_complete = False
+                warnings.append(f"Confluence pagination loop detected in space '{space_key}'.")
+                break
+            if pages_fetched >= max_pages:
+                inventory_complete = False
+                continuation_url = next_url
+                warnings.append(f"Pagination cap reached for Confluence space '{space_key}'.")
+                break
+            seen_urls.add(next_url)
+            status_code, _, raw_bytes = await safe_http_request(
+                "GET",
+                next_url,
+                headers=headers,
+                auth=auth,
+                timeout=25.0,
+                resolve_dns=True,
+            )
+            pages_fetched += 1
+            if status_code == 404:
+                inventory_complete = False
+                errors.append(f"Confluence space '{space_key}' returned HTTP 404.")
+                break
+            if status_code != 200:
+                raise RuntimeError(f"Confluence API returned HTTP {status_code} for space '{space_key}'.")
+
+            data = _json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            page_results = data.get("results", [])
+            if isinstance(page_results, list):
+                items.extend(page_results)
+            links = data.get("_links") or data.get("links") or {}
+            raw_next = links.get("next") if isinstance(links, dict) else None
+            if raw_next:
+                if not isinstance(raw_next, str):
+                    inventory_complete = False
+                    warnings.append(f"Malformed Confluence pagination link in space '{space_key}'.")
+                    next_url = None
+                else:
+                    candidate = urljoin(f"{valid_url}/", raw_next) if not raw_next.startswith("http") else raw_next
+                    if not candidate.startswith(valid_url):
+                        inventory_complete = False
+                        warnings.append(f"Blocked cross-origin Confluence pagination link in space '{space_key}'.")
+                        next_url = None
+                    else:
+                        next_url = candidate
+            else:
+                next_url = None
+
+        return items, inventory_complete, warnings, errors, continuation_url
+
     async def test_connection(self) -> dict[str, Any]:
         """Verifies authentication, site reachability, and space access against live Confluence REST API across target spaces."""
         if not self.base_url:
@@ -293,85 +418,63 @@ class ConfluenceConnector(BaseConnector):
         return await self._sync_live_confluence()
 
     async def _sync_live_confluence(self) -> list[tuple[Document, DocumentVersion]]:
-        from urllib.parse import urljoin
-        from app.core.outbound_security import safe_http_request, validate_outbound_url
+        from app.core.outbound_security import validate_outbound_url
+
+        selected_assets = self._resolve_selected_assets()
+        if selected_assets is not None and len(selected_assets) == 0:
+            self.last_sync_meta = {
+                "inventory_complete": False,
+                "warnings": ["Explicit empty asset selection; refusing authoritative reconciliation."],
+                "errors": [],
+                "next_cursor": None,
+            }
+            return []
 
         synced = []
         warnings: list[str] = []
         errors: list[str] = []
         inventory_complete = True
-        max_pages_per_space = 20
-        selected_assets = set(str(x).strip() for x in (self.scope_config.get("selected_assets") or self.scope_config.get("selected_entities") or []) if str(x).strip())
 
         valid_url = self._normalize_base_url(validate_outbound_url(self.base_url, resolve_dns=True))
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
         for sp in self.space_keys:
-            next_url: str | None = f"{valid_url}/wiki/rest/api/content?spaceKey={sp}&expand=body.storage,version,history&limit=50"
-            pages_fetched = 0
-            while next_url:
-                if pages_fetched >= max_pages_per_space:
-                    inventory_complete = False
-                    warnings.append(f"Pagination cap reached for Confluence space '{sp}'.")
-                    break
-                status_code, _, raw_bytes = await safe_http_request(
-                    "GET",
-                    next_url,
-                    headers=headers,
-                    auth=auth,
-                    timeout=25.0,
-                    resolve_dns=True,
+            items, sp_complete, sp_warnings, sp_errors, _ = await self._paginate_space_content(
+                valid_url,
+                auth,
+                headers,
+                sp,
+                expand="body.storage,version,history",
+            )
+            if not sp_complete:
+                inventory_complete = False
+            warnings.extend(sp_warnings)
+            errors.extend(sp_errors)
+
+            for item in items:
+                pid = str(item.get("id"))
+                if not self._page_matches_selection(sp, pid, selected_assets):
+                    continue
+                title = item.get("title", f"Confluence Page {pid}")
+                body_html = (item.get("body") or {}).get("storage", {}).get("value", "")
+                ver_num = (item.get("version") or {}).get("number", 1)
+                created_by = (item.get("history") or {}).get("createdBy") or {}
+                by_info = created_by.get("displayName", "Confluence User")
+
+                clean_content = _html_to_markdown(body_html)
+                if not clean_content:
+                    clean_content = f"# {title}\n\n*Empty Confluence page.*"
+
+                res = await self.ingest_page(
+                    title=title,
+                    content=clean_content,
+                    page_id=pid,
+                    version_num=ver_num,
+                    author=by_info,
+                    space_key=sp,
                 )
-                pages_fetched += 1
-                if status_code == 404:
-                    inventory_complete = False
-                    errors.append(f"Confluence space '{sp}' returned HTTP 404.")
-                    break
-                if status_code != 200:
-                    raise RuntimeError(f"Confluence API returned HTTP {status_code} for space '{sp}'.")
-
-                import json as _json
-                data = _json.loads(raw_bytes.decode("utf-8", errors="replace"))
-                for item in data.get("results", []):
-                    pid = str(item.get("id"))
-                    ext_id = f"confluence://{sp}/{pid}"
-                    if selected_assets and "*" not in selected_assets:
-                        if ext_id not in selected_assets and pid not in selected_assets and sp not in selected_assets:
-                            continue
-                    title = item.get("title", f"Confluence Page {pid}")
-                    body_html = (item.get("body") or {}).get("storage", {}).get("value", "")
-                    ver_num = (item.get("version") or {}).get("number", 1)
-                    created_by = (item.get("history") or {}).get("createdBy") or {}
-                    by_info = created_by.get("displayName", "Confluence User")
-
-                    clean_content = _html_to_markdown(body_html)
-                    if not clean_content:
-                        clean_content = f"# {title}\n\n*Empty Confluence page.*"
-
-                    res = await self.ingest_page(
-                        title=title,
-                        content=clean_content,
-                        page_id=pid,
-                        version_num=ver_num,
-                        author=by_info,
-                        space_key=sp,
-                    )
-                    synced.append(res)
-
-                links = data.get("_links") or data.get("links") or {}
-                raw_next = links.get("next") if isinstance(links, dict) else None
-                if raw_next:
-                    # Resolve relative next links against validated site origin.
-                    candidate = urljoin(f"{valid_url}/", raw_next) if not str(raw_next).startswith("http") else str(raw_next)
-                    if not candidate.startswith(valid_url):
-                        inventory_complete = False
-                        warnings.append(f"Blocked cross-origin Confluence pagination link in space '{sp}'.")
-                        next_url = None
-                    else:
-                        next_url = candidate
-                else:
-                    next_url = None
+                synced.append(res)
 
         self.last_sync_meta = {
             "inventory_complete": inventory_complete,
@@ -382,7 +485,7 @@ class ConfluenceConnector(BaseConnector):
         return synced
 
     async def discover_assets(self) -> list[DiscoveredAsset]:
-        """Discovers Confluence spaces and root pages as DiscoveredAssets."""
+        """Discovers Confluence spaces and all paginated pages as DiscoveredAssets."""
         assets: list[DiscoveredAsset] = []
         if not self.base_url or not self.api_token or not self.user_email:
             return assets
@@ -391,37 +494,33 @@ class ConfluenceConnector(BaseConnector):
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Discovery"}
 
-        async with create_pinned_http_client(timeout=15.0) as client:
-            try:
-                for sp in self.space_keys:
+        try:
+            for sp in self.space_keys:
+                assets.append(
+                    DiscoveredAsset(
+                        asset_id=f"confluence://{sp}",
+                        name=f"Space: {sp}",
+                        asset_type="space",
+                        source_family=SourceFamily.DOCUMENT,
+                        metadata={"space_key": sp},
+                    )
+                )
+                items, _, _, _, _ = await self._paginate_space_content(valid_url, auth, headers, sp)
+                for item in items:
+                    pid = str(item.get("id"))
+                    title = item.get("title", f"Page {pid}")
                     assets.append(
                         DiscoveredAsset(
-                            asset_id=f"confluence://{sp}",
-                            name=f"Space: {sp}",
-                            asset_type="space",
+                            asset_id=f"confluence://{sp}/page/{pid}",
+                            name=title,
+                            asset_type="page",
                             source_family=SourceFamily.DOCUMENT,
-                            metadata={"space_key": sp},
+                            parent_id=f"confluence://{sp}",
+                            metadata={"space_key": sp, "page_id": pid},
                         )
                     )
-                    url = f"{valid_url}/wiki/rest/api/content?spaceKey={sp}&limit=50"
-                    resp = await client.get(url, auth=auth, headers=headers)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        for item in data.get("results", []):
-                            pid = str(item.get("id"))
-                            title = item.get("title", f"Page {pid}")
-                            assets.append(
-                                DiscoveredAsset(
-                                    asset_id=f"confluence://{sp}/page/{pid}",
-                                    name=title,
-                                    asset_type="page",
-                                    source_family=SourceFamily.DOCUMENT,
-                                    parent_id=f"confluence://{sp}",
-                                    metadata={"space_key": sp, "page_id": pid},
-                                )
-                            )
-            except Exception:
-                pass
+        except Exception:
+            pass
         return assets
 
     async def fetch_native_assets(
@@ -430,55 +529,60 @@ class ConfluenceConnector(BaseConnector):
         sync_mode: SyncMode = SyncMode.INITIAL_FULL,
         checkpoint: dict[str, Any] | None = None,
     ) -> list[RawSourceAsset]:
-        """Fetches raw Confluence page HTML/storage trees and metadata."""
+        """Fetches raw Confluence page HTML/storage trees with consistent pagination and selection semantics."""
         native_assets: list[RawSourceAsset] = []
         if not self.base_url or not self.api_token or not self.user_email:
             return native_assets
+
+        selected = self._resolve_selected_assets(selected_asset_ids)
+        if selected is not None and len(selected) == 0:
+            return []
 
         valid_url = self._normalize_base_url(EncryptionService.validate_external_url(self.base_url))
         auth = (self.user_email.strip(), self.api_token.strip())
         headers = {"Accept": "application/json", "User-Agent": "Context-Trust-Layer-Ingestion"}
 
-        async with create_pinned_http_client(timeout=25.0) as client:
-            try:
-                for sp in self.space_keys:
-                    url = f"{valid_url}/wiki/rest/api/content?spaceKey={sp}&expand=body.storage,version,history&limit=50"
-                    resp = await client.get(url, auth=auth, headers=headers)
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        for item in data.get("results", []):
-                            pid = str(item.get("id"))
-                            asset_id = f"confluence://{sp}/page/{pid}"
-                            if selected_asset_ids and asset_id not in selected_asset_ids:
-                                continue
+        try:
+            for sp in self.space_keys:
+                items, _, _, _, _ = await self._paginate_space_content(
+                    valid_url,
+                    auth,
+                    headers,
+                    sp,
+                    expand="body.storage,version,history",
+                )
+                for item in items:
+                    pid = str(item.get("id"))
+                    if not self._page_matches_selection(sp, pid, selected):
+                        continue
+                    asset_id = f"confluence://{sp}/page/{pid}"
+                    title = item.get("title", f"Confluence Page {pid}")
+                    body_html = (item.get("body") or {}).get("storage", {}).get("value", "")
+                    ver_num = str((item.get("version") or {}).get("number", 1))
+                    created_by = (item.get("history") or {}).get("createdBy") or {}
+                    by_info = created_by.get("displayName", "Confluence User")
 
-                            title = item.get("title", f"Confluence Page {pid}")
-                            body_html = (item.get("body") or {}).get("storage", {}).get("value", "")
-                            ver_num = str((item.get("version") or {}).get("number", 1))
-                            created_by = (item.get("history") or {}).get("createdBy") or {}
-                            by_info = created_by.get("displayName", "Confluence User")
-
-                            native_assets.append(
-                                RawSourceAsset(
-                                    asset_id=asset_id,
-                                    source_family=SourceFamily.DOCUMENT,
-                                    native_format="confluence_html",
-                                    source_version=ver_num,
-                                    raw_payload={
-                                        "title": title,
-                                        "body_storage_html": body_html,
-                                        "version": ver_num,
-                                        "author": by_info,
-                                    },
-                                    locator_metadata={
-                                        "space_key": sp,
-                                        "page_id": pid,
-                                        "page_title": title,
-                                        "version": ver_num,
-                                    },
-                                )
-                            )
-            except Exception:
-                pass
+                    native_assets.append(
+                        RawSourceAsset(
+                            asset_id=asset_id,
+                            source_family=SourceFamily.DOCUMENT,
+                            native_format="confluence_html",
+                            source_version=ver_num,
+                            raw_payload={
+                                "title": title,
+                                "body_storage_html": body_html,
+                                "version": ver_num,
+                                "author": by_info,
+                            },
+                            locator_metadata={
+                                "space_key": sp,
+                                "page_id": pid,
+                                "page_title": title,
+                                "version": ver_num,
+                            },
+                        )
+                    )
+        except Exception:
+            pass
         return native_assets
 

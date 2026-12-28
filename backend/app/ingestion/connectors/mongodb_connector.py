@@ -72,8 +72,60 @@ class MongoDbConnector(BaseConnector):
         self.collections = config.get("collections", collections or ["*"])
         self.auth_database = config.get("auth_database", auth_database)
         self.tls_enabled = config.get("tls_enabled", tls_enabled)
-        self.sample_size = int(config.get("sample_size", sample_size))
+        self.sample_size = max(1, int(config.get("sample_size", sample_size)))
+        self.scope_config = scope_config if isinstance(scope_config, dict) else {}
+        self.last_sync_meta: dict[str, Any] = {
+            "inventory_complete": False,
+            "warnings": [],
+            "errors": [],
+            "next_cursor": None,
+            "sampling_mode": "bounded_sample",
+            "sample_size": self.sample_size,
+        }
         self.ingestion_service = DocumentIngestionService(session)
+
+    def _resolve_selected_collections(self, override: list[str] | None = None) -> set[str] | None:
+        """Distinguish unset collection selection (None) from explicit empty selection (set())."""
+        if override is not None:
+            raw = override
+        elif "selected_assets" in self.scope_config:
+            raw = self.scope_config.get("selected_assets")
+        elif "selected_entities" in self.scope_config:
+            raw = self.scope_config.get("selected_entities")
+        elif self.collections is not None:
+            raw = self.collections
+        else:
+            return None
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            items = [x.strip() for x in raw.split(",") if x.strip()]
+        elif isinstance(raw, (list, tuple, set)):
+            items = [str(x).strip() for x in raw if str(x).strip()]
+        else:
+            return set()
+        if "*" in items:
+            return None
+        return set(items)
+
+    def _collection_matches(self, col_name: str, selected: set[str] | None, matched_out: set[str] | None = None) -> bool:
+        if selected is None:
+            return True
+        if not selected:
+            return False
+        candidates = {
+            col_name,
+            f"{self.database}.{col_name}",
+            f"mongodb://{self.database}/{col_name}",
+        }
+        matched = False
+        for sel in selected:
+            s = sel.strip().rstrip("/")
+            if s in candidates:
+                matched = True
+                if matched_out is not None:
+                    matched_out.add(s)
+        return matched
 
     @property
     def source_family(self) -> SourceFamily:
@@ -85,13 +137,16 @@ class MongoDbConnector(BaseConnector):
 
     @property
     def capabilities(self) -> dict[str, Any]:
+        # Truthful declaration: MongoDB performs bounded document sampling, not full cursor/incremental sync.
         return {
-            "supports_incremental": True,
+            "supports_incremental": False,
             "supports_cdc": False,
             "supports_schema_discovery": True,
             "supports_granular_selection": True,
             "supports_snapshots": True,
-            "pagination_type": "cursor",
+            "pagination_type": "sample",
+            "sampling_mode": "bounded_sample",
+            "sample_limit": self.sample_size,
             "native_identifier_field": "_id",
         }
 
@@ -377,22 +432,37 @@ class MongoDbConnector(BaseConnector):
         return self._open_validated_mongo_client(self.connection_string, timeout_ms=timeout_ms)
 
     async def _sync_live_mongodb(self) -> list[tuple[Document, DocumentVersion]]:
+        selected_cols = self._resolve_selected_collections()
+        if selected_cols is not None and len(selected_cols) == 0:
+            self.last_sync_meta = {
+                "inventory_complete": False,
+                "warnings": ["Explicit empty collection selection; refusing authoritative reconciliation."],
+                "errors": [],
+                "next_cursor": None,
+                "sampling_mode": "bounded_sample",
+                "sample_size": self.sample_size,
+            }
+            return []
+
         client = self._get_validated_client(timeout_ms=10000)
         synced = []
+        warnings: list[str] = []
+        errors: list[str] = []
+        matched_selections: set[str] = set()
         try:
             db = client[self.database]
-            all_cols = await db.list_collection_names()
-            
-            target_cols = all_cols
-            if self.collections and self.collections != ["*"]:
-                target_cols = [c for c in all_cols if c in self.collections]
+            all_cols = [c for c in await db.list_collection_names() if not c.startswith("system.")]
+            target_cols = [
+                c for c in all_cols
+                if self._collection_matches(c, selected_cols, matched_out=matched_selections)
+            ]
 
             for col_name in target_cols:
                 col = db[col_name]
                 # Fetch collection indexes
                 indexes = await col.index_information()
-                
-                # Sample documents with cursor-based limit
+
+                # Bounded sample of up to self.sample_size documents (not a full collection scan)
                 sample_docs = await col.find().to_list(length=self.sample_size)
                 field_types = {}
                 for doc in sample_docs:
@@ -417,13 +487,15 @@ class MongoDbConnector(BaseConnector):
                         "collection": col_name,
                         "indexes_count": len(indexes),
                         "sampled_fields_count": len(field_types),
+                        "sampling_mode": "bounded_sample",
+                        "sample_limit": self.sample_size,
                         "owner_id": str(self.owner_id) if self.owner_id else None,
                     },
                 )
                 doc, ver, _, is_changed = await self.ingestion_service.ingest_document_with_dedup(doc_in)
                 synced.append((doc, ver))
 
-                # 2. Ingest individual records (bounded batch: up to 2 representative records) for Stored Documents visibility
+                # 2. Ingest individual records (bounded batch: up to 2 representative sampled records)
                 for doc_record in sample_docs[:2]:
                     doc_id_val = str(doc_record.get("_id", "unknown"))
                     clean_record = {}
@@ -435,7 +507,7 @@ class MongoDbConnector(BaseConnector):
                     rec_json = json.dumps(clean_record, default=str, indent=2)
                     rec_content = (
                         f"# MongoDB Record: {self.database}.{col_name} [{doc_id_val}]\n\n"
-                        f"**Database**: `{self.database}` | **Collection**: `{col_name}` | **ID**: `{doc_id_val}`\n\n"
+                        f"**Database**: `{self.database}` | **Collection**: `{col_name}` | **ID**: `{doc_id_val}` | **Sampling**: bounded sample (`limit={self.sample_size}`)\n\n"
                         f"```json\n{rec_json}\n```"
                     )
                     rec_in = DocumentCreate(
@@ -451,11 +523,36 @@ class MongoDbConnector(BaseConnector):
                             "database": self.database,
                             "collection": col_name,
                             "document_id": doc_id_val,
+                            "sampling_mode": "bounded_sample",
+                            "sample_limit": self.sample_size,
                             "owner_id": str(self.owner_id) if self.owner_id else None,
                         },
                     )
                     r_doc, r_ver, _, _ = await self.ingestion_service.ingest_document_with_dedup(rec_in)
                     synced.append((r_doc, r_ver))
+
+            if selected_cols is not None:
+                unmatched = sorted(s for s in selected_cols if s.strip().rstrip("/") not in matched_selections)
+                if unmatched:
+                    warnings.append(
+                        f"{len(unmatched)} selected collection(s) were not visible; refusing authoritative deletion."
+                    )
+            elif len(all_cols) == 0:
+                warnings.append(
+                    "No visible collections found; refusing authoritative reconciliation because an empty inventory cannot be distinguished from revoked permissions."
+                )
+
+            # Sampling is not an authoritative full document snapshot; mark sampling transparently.
+            self.last_sync_meta = {
+                "inventory_complete": len(warnings) == 0 and len(errors) == 0,
+                "warnings": warnings,
+                "errors": errors,
+                "next_cursor": None,
+                "sampling_mode": "bounded_sample",
+                "sample_size": self.sample_size,
+                "is_incremental": False,
+                "document_inventory_authoritative": False,
+            }
         finally:
             client.close()
 
@@ -505,36 +602,30 @@ class MongoDbConnector(BaseConnector):
         if motor is None:
             return native_assets
 
+        selected_cols = self._resolve_selected_collections(selected_asset_ids)
+        if selected_cols is not None and len(selected_cols) == 0:
+            return []
+
         try:
             client = self._get_validated_client(timeout_ms=15000)
             try:
                 db = client[self.database]
-                target_cols = self.collections
-                if "*" in target_cols:
-                    target_cols = await db.list_collection_names()
+                if selected_cols is None:
+                    target_cols = [c for c in await db.list_collection_names() if not c.startswith("system.")]
+                else:
+                    # Normalize qualified collection selectors without requiring list_collection_names() on explicit scopes.
+                    target_cols = []
+                    for sel in selected_cols:
+                        s = sel.strip().rstrip("/")
+                        if s.startswith(f"mongodb://{self.database}/"):
+                            s = s[len(f"mongodb://{self.database}/"):]
+                        elif s.startswith(f"{self.database}."):
+                            s = s[len(f"{self.database}."):]
+                        if s and not s.startswith("system.") and s not in target_cols:
+                            target_cols.append(s)
 
                 for col_name in target_cols:
-                    if col_name.startswith("system."):
-                        continue
                     asset_id = f"mongodb://{self.database}/{col_name}"
-                    if selected_asset_ids and "*" not in selected_asset_ids:
-                        matched = False
-                        for sel in selected_asset_ids:
-                            sel_clean = (sel or "").strip().rstrip("/")
-                            if not sel_clean:
-                                continue
-                            if (
-                                sel_clean == asset_id
-                                or sel_clean == col_name
-                                or sel_clean == f"{self.database}.{col_name}"
-                                or sel_clean.endswith(f"/{col_name}")
-                                or sel_clean.endswith(f".{col_name}")
-                            ):
-                                matched = True
-                                break
-                        if not matched:
-                            continue
-
                     col = db[col_name]
                     cursor = col.find({}).limit(self.sample_size)
                     docs = await cursor.to_list(length=self.sample_size)
@@ -592,7 +683,7 @@ class MongoDbConnector(BaseConnector):
     ) -> str:
         lines = [
             f"# MongoDB Collection Contract: {self.database}.{col_name}",
-            f"\n**Database**: `{self.database}` | **Collection**: `{col_name}` | **Sampled Documents**: `{sample_count}`",
+            f"\n**Database**: `{self.database}` | **Collection**: `{col_name}` | **Sampled Documents**: `{sample_count}` (bounded sample limit: `{self.sample_size}`; schema reflects sampled documents, not a full collection scan)",
             "\n## Inferred Schema & Field Types\n",
             "| Field Name | Inferred BSON/Python Type | Sample Presence |",
             "| :--- | :--- | :--- |",

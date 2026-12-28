@@ -451,6 +451,7 @@ def test_nlc01_all_connector_http_clients_disable_trust_env(monkeypatch):
 
     connectors_dir = Path(__file__).resolve().parents[2] / "app" / "ingestion" / "connectors"
     pinned_count = 0
+    safe_req_count = 0
     for py_file in sorted(connectors_dir.glob("*_connector.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
@@ -468,7 +469,13 @@ def test_nlc01_all_connector_http_clients_disable_trust_env(monkeypatch):
                 and node.func.id == "create_pinned_http_client"
             ):
                 pinned_count += 1
-    assert pinned_count >= 18
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "safe_http_request"
+            ):
+                safe_req_count += 1
+    assert pinned_count + safe_req_count >= 18
 
     # Runtime verification with hostile proxy env: Jira & Confluence construct trust_env=False clients.
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
