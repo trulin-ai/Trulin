@@ -1,5 +1,19 @@
 # Development Status
 
+## Local Docker Compose Env & Startup Verification (2026-12-28)
+
+- **Scope:**
+  - Placed provided env configs into gitignored `backend/.env` and `frontend/.env`, enforced `*.sh text eol=lf` in `.gitattributes`, converted `backend/start.sh` to `LF`, wired `env_file` + local Docker overrides (`APP_ENV=development`, local `DATABASE_URL`, `CORS_ORIGINS`, `SSO_REDIRECT_URI`) and `backend` healthcheck in `docker-compose.yml`, and added `/health` + `/ready` proxy rules in `frontend/vite.config.js`.
+  - Fixed `ProgrammingError: operator does not exist: character varying = organization_status` / `record_status` in `context-trust-postgres` (caused by `database/init.sql` creating `VARCHAR(50)` columns instead of PostgreSQL enums) by converting all 9 affected `VARCHAR(50)` columns (`organizations.status`, `users.role`, `users.status`, `data_sources.status`, `documents.status`, `claims.status`, `claim_conflicts.resolution_status`, `agents.status`, `human_reviews.decision`) to their native enum types and removing the `./database/init.sql` mount from `docker-compose.yml` and `docker-compose.prod.yml` so fresh DBs are initialized solely by Alembic.
+  - Fixed `OutboundNetworkError` on Docker Desktop NAT64 (`64:ff9b::/96`) DNS responses (e.g. `api.github.com` resolving to `64:ff9b::14cf:4955`, which has `is_reserved=True` in Python `ipaddress`) in `backend/app/core/outbound_security.py` by extracting the embedded IPv4 address from `64:ff9b::/96` and checking `_is_restricted_ip(embedded_v4)` so public NAT64 targets are allowed while NAT64-wrapped loopback/private/metadata IPs remain blocked.
+- **Verification:**
+  - `docker compose up -d` exited `0`; `context-trust-postgres` (`healthy`), `context-trust-backend` (`healthy`), `context-trust-frontend` (`Up`); `GET http://localhost:4000/health` returned `200`.
+  - `psql` atomic `ALTER TABLE` conversion committed (`9/9`); inside `context-trust-backend`, `Organization.status == OrganizationStatus.ACTIVE` returned `True` and `SyncScheduler().tick()` returned `0` with exit `0`.
+  - NAT64 validation in `context-trust-backend` passed (`64:ff9b::14cf:4955` allowed; `64:ff9b::7f00:0001`, `64:ff9b::a9fe:a9fe`, `64:ff9b::0a00:0001` blocked; `create_pinned_http_client().get('https://api.github.com/zen')` returned `200`); `pytest tests/unit/test_live_connectors_production.py -k "outbound or ssrf or dns"` passed **15/15** (`6.09s`, exit `0`).
+- **Next Step:** Commit and push `.gitattributes`, `backend/start.sh`, `backend/app/core/outbound_security.py`, `docker-compose.yml`, `docker-compose.prod.yml`, `frontend/vite.config.js`, and `docs/DEVELOPMENT_STATUS.md` (keeping `backend/.env` and `frontend/.env` untracked/gitignored).
+
+---
+
 ## Consolidated Live Connectors Corrective Assignment (LC-01 through LC-22, 2026-12-23)
 
 **Status: CANONICAL BACKEND GREEN (`1,583/0/10`) — NLC-07, NLC-08, NLC-09 & NLC-10 FIXED; PENDING INDEPENDENT CODEX ACCEPTANCE (HOLD REMAINS).** Full register, ADRs, migration/recovery evidence, and addendum follow-ups in [LIVE_CONNECTORS_CORRECTIVE_REGISTER.md](file:///b:/Trulin/docs/LIVE_CONNECTORS_CORRECTIVE_REGISTER.md).

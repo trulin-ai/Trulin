@@ -35,6 +35,16 @@ export default defineConfig(({ mode }) => {
           target: backendTarget,
           changeOrigin: true,
           secure: false,
+        },
+        '/health': {
+          target: backendTarget,
+          changeOrigin: true,
+          secure: false,
+        },
+        '/ready': {
+          target: backendTarget,
+          changeOrigin: true,
+          secure: false,
         }
       }
     },
@@ -43,6 +53,16 @@ export default defineConfig(({ mode }) => {
       port: 4173,
       proxy: {
         '/v1': {
+          target: backendTarget,
+          changeOrigin: true,
+          secure: false,
+        },
+        '/health': {
+          target: backendTarget,
+          changeOrigin: true,
+          secure: false,
+        },
+        '/ready': {
           target: backendTarget,
           changeOrigin: true,
           secure: false,

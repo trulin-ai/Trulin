@@ -69,9 +69,16 @@ def _is_host_explicitly_allowed(hostname: str) -> bool:
     return False
 
 
+_NAT64_WELL_KNOWN_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
+
+
 def _is_restricted_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return _is_restricted_ip(ip.ipv4_mapped)
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_restricted_ip(ip.ipv4_mapped)
+        if ip in _NAT64_WELL_KNOWN_NETWORK:
+            embedded_v4 = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+            return _is_restricted_ip(embedded_v4)
     if ip in METADATA_IPS:
         return True
     return bool(
