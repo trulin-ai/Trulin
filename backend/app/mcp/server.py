@@ -1396,7 +1396,12 @@ async def execute_mcp_resource(
         }
 
     elif uri == "context://documents/active":
-        stmt = select(Document).where(Document.organization_id == org_id).limit(20)
+        stmt = (
+            select(Document)
+            .where(Document.organization_id == org_id)
+            .options(selectinload(Document.source))
+            .limit(20)
+        )
         if allowed_folder_ids is not None:
             stmt = stmt.where(Document.folder_id.in_(allowed_folder_ids))
         res = await session.execute(stmt)
@@ -1408,8 +1413,8 @@ async def execute_mcp_resource(
                 {
                     "id": str(d.id),
                     "title": d.title,
-                    "source_type": d.source_type,
-                    "sync_status": str(d.sync_status) if hasattr(d, "sync_status") else "active"
+                    "source_type": d.source.source_type if d.source else d.document_type,
+                    "sync_status": str(d.status.value if hasattr(d.status, "value") else d.status)
                 } for d in docs
             ], indent=2)
         }
@@ -1452,9 +1457,22 @@ async def execute_mcp_resource(
         }
 
     elif uri == "context://audit/health":
+        if not principal.is_org_admin() and not principal.is_platform_operator:
+            raise PermissionError("Forbidden: context://audit/health requires admin role")
         from app.services.steward_agent import StewardAgentService
         steward = StewardAgentService(session)
-        audit_res = await steward.run_context_audit(org_id)
+        visible_claim_ids = (
+            select(Claim.id)
+            .where(claim_folder_scope(org_id, allowed_folder_ids, current_only=True))
+            .correlate(None)
+            if allowed_folder_ids is not None
+            else None
+        )
+        audit_res = await steward.run_context_audit(
+            org_id,
+            folders=allowed_folder_ids,
+            visible=visible_claim_ids,
+        )
         return {
             "uri": uri,
             "mimeType": "application/json",
@@ -1532,7 +1550,11 @@ async def execute_mcp_resource(
         doc_id_str = uri.replace("context://documents/", "").strip()
         try:
             did = uuid.UUID(doc_id_str)
-            d_stmt = select(Document).where(Document.id == did, Document.organization_id == org_id)
+            d_stmt = (
+                select(Document)
+                .where(Document.id == did, Document.organization_id == org_id)
+                .options(selectinload(Document.source))
+            )
             if allowed_folder_ids is not None:
                 d_stmt = d_stmt.where(Document.folder_id.in_(allowed_folder_ids))
             d_res = await session.execute(d_stmt)
@@ -1542,12 +1564,16 @@ async def execute_mcp_resource(
                     select(Claim)
                     .where(Claim.organization_id == org_id)
                     .where(Claim.evidence.any(ClaimEvidence.document_id == did))
-                    .options(selectinload(Claim.evidence))
+                    .options(selectinload(Claim.evidence).selectinload(ClaimEvidence.document))
                     .limit(50)
                 )
+                if allowed_folder_ids is not None:
+                    c_stmt = c_stmt.where(claim_folder_scope(org_id, allowed_folder_ids, current_only=True))
                 c_res = await session.execute(c_stmt)
                 claims_list = []
                 for c in c_res.scalars().all():
+                    if not _claim_in_scope(c, org_id, allowed_folder_ids):
+                        continue
                     claims_list.append({
                         "id": str(c.id),
                         "claim_text": c.claim_text,
@@ -1559,7 +1585,7 @@ async def execute_mcp_resource(
                     "text": json.dumps({
                         "document_id": str(doc.id),
                         "title": doc.title,
-                        "source_type": doc.source_type,
+                        "source_type": doc.source.source_type if doc.source else doc.document_type,
                         "claims_count": len(claims_list),
                         "claims": claims_list,
                     }, indent=2)

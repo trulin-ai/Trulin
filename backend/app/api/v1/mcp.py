@@ -732,6 +732,15 @@ async def handle_mcp_jsonrpc(
                     "isError": False
                 }
             }
+        except DuplicateExecutionError as dup_err:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": -32009,
+                    "message": _sanitize_public_mcp_error(dup_err, "rpc"),
+                },
+            }
         except (PermissionError, ValueError) as dom_err:
             latency = round((time.perf_counter() - start_t) * 1000, 2)
             mcp_telemetry_service.record_event(

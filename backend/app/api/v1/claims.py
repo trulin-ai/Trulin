@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_permission
+from app.api.deps import require_authenticated_permission
 from app.core.permissions import Permission
 from app.db.database import get_db
 from app.db.enums import ClaimStatus
@@ -35,8 +35,7 @@ async def extract_and_score_claims(
             "Useful for quick testing - returns instantly without calling the LLM server."
         ),
     ),
-    user_role: str = Query(default="data_owner", description="Role of acting user"),
-    _authorized_user: Optional[User] = Depends(require_permission(Permission.CLAIMS_EXTRACT)),
+    _authorized_user: User = Depends(require_authenticated_permission(Permission.CLAIMS_EXTRACT)),
     scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
