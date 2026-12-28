@@ -3,12 +3,15 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import random
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from decimal import Decimal, InvalidOperation
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -111,7 +114,11 @@ def verify_permit_token(
     if not hmac.compare_digest(provided_sig, expected_sig):
         return False, "Permit token signature verification failed", None
 
-    if int(claims.get("exp", 0)) < int(time.time()):
+    try:
+        exp_val = float(claims.get("exp"))
+    except (TypeError, ValueError):
+        return False, "Permit token expiration is missing or invalid", None
+    if not math.isfinite(exp_val) or exp_val <= time.time():
         return False, "Permit token has expired", None
     if reject_simulated and claims.get("simulated"):
         return False, "Simulated permit rejected by enforcement point", None
@@ -253,7 +260,7 @@ def classify_tool_tier(tool_name: str) -> ToolRiskTier:
 def scan_arguments_for_threats(arguments: Dict[str, Any]) -> List[str]:
     """Inspects all string argument values recursively for SQL, shell, or exfiltration indicators."""
     threats = []
-    args_json = json.dumps(arguments).lower()
+    args_json = json.dumps(arguments or {}, default=str).lower()
 
     for pattern in SQL_INJECTION_PATTERNS:
         if re.search(pattern, args_json, re.IGNORECASE):
@@ -266,6 +273,309 @@ def scan_arguments_for_threats(arguments: Dict[str, Any]) -> List[str]:
             break
 
     return threats
+
+
+_TOTAL_KEY_EXACT = frozenset({
+    "total", "total_amount", "total_cents", "total_refund", "total_refund_cents",
+    "total_refund_amount", "total_refund_amount_cents", "grand_total", "grand_total_cents",
+    "order_total", "order_total_cents", "refund_total", "refund_total_cents",
+    "net_total", "net_total_cents", "gross_total", "gross_total_cents",
+    "amount_due", "amount_due_cents", "invoice_total", "invoice_total_cents",
+    "payment_total", "payment_total_cents", "total_price", "total_price_cents",
+    "total_charge", "total_charge_cents", "total_payout", "total_payout_cents",
+})
+_SUBTOTAL_KEY_EXACT = frozenset({
+    "subtotal", "sub_total", "subtotal_amount", "subtotal_cents",
+    "sub_total_amount", "sub_total_cents",
+})
+_UNIT_AMOUNT_TOKENS = ("amount", "refund", "price", "charge", "credit", "payout", "payment")
+_CURRENCY_KEYS = frozenset({"currency", "currency_code", "ccy"})
+_MAX_FIN_DEPTH = 16
+_CENT_TOLERANCE = Decimal("0.01")
+
+
+@dataclass
+class _FinancialEvaluation:
+    exposure_dollars: Decimal = Decimal("0")
+    has_non_finite: bool = False
+    has_negative: bool = False
+    has_inconsistent_total: bool = False
+    has_ambiguous_structure: bool = False
+    currencies: Set[str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.currencies is None:
+            self.currencies = set()
+
+    @property
+    def has_ambiguous_currency(self) -> bool:
+        if not self.currencies:
+            return False
+        if len(self.currencies) > 1:
+            return True
+        return self.currencies != {"usd"}
+
+    @property
+    def has_mixed_currencies(self) -> bool:
+        return len(self.currencies) > 1
+
+
+def _parse_monetary_value(value: Any, *, is_cents: bool) -> Decimal | str | None:
+    """Parse a scalar monetary value into exact Decimal dollars.
+
+    Returns Decimal (dollars), "NON_FINITE" for NaN/Infinity, or None if not numeric.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return "NON_FINITE"
+        dec = Decimal(str(value))
+    elif isinstance(value, Decimal):
+        if not value.is_finite():
+            return "NON_FINITE"
+        dec = value
+    elif isinstance(value, int):
+        dec = Decimal(value)
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        low = raw.lower()
+        if low in ("nan", "+nan", "-nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"):
+            return "NON_FINITE"
+        try:
+            dec = Decimal(raw)
+        except InvalidOperation:
+            return None
+        if not dec.is_finite():
+            return "NON_FINITE"
+    else:
+        return None
+    return (dec / Decimal("100")) if is_cents else dec
+
+
+def _normalize_base_key(key_lower: str) -> str:
+    if key_lower.endswith("_cents"):
+        return key_lower[:-6]
+    if key_lower.endswith("_in_cents"):
+        return key_lower[:-9]
+    if key_lower.endswith("cents") and len(key_lower) > 5:
+        return key_lower[:-5].rstrip("_")
+    return key_lower
+
+
+def _is_cents_key(key_lower: str) -> bool:
+    return "cent" in key_lower
+
+
+_NON_MONETARY_SUFFIXES = (
+    "_id", "_ids", "_reason", "_status", "_type", "_method", "_code",
+    "_currency", "_name", "_description", "_note", "_notes", "_date",
+    "_at", "_time", "_timestamp", "_url", "_email", "_flag", "_enabled",
+)
+
+
+def _is_monetary_key(key_lower: str) -> bool:
+    if key_lower in _TOTAL_KEY_EXACT or key_lower in _SUBTOTAL_KEY_EXACT:
+        return True
+    if key_lower.endswith(_NON_MONETARY_SUFFIXES):
+        return False
+    return any(tok in key_lower for tok in _UNIT_AMOUNT_TOKENS)
+
+
+def _merge_flags(dst: _FinancialEvaluation, src: _FinancialEvaluation) -> None:
+    dst.has_non_finite = dst.has_non_finite or src.has_non_finite
+    dst.has_negative = dst.has_negative or src.has_negative
+    dst.has_inconsistent_total = dst.has_inconsistent_total or src.has_inconsistent_total
+    dst.has_ambiguous_structure = dst.has_ambiguous_structure or src.has_ambiguous_structure
+    dst.currencies.update(src.currencies)
+
+
+def _evaluate_financial_exposure(payload: Any, _depth: int = 0) -> _FinancialEvaluation:
+    """Recursively calculates aggregate transaction exposure using exact Decimal arithmetic.
+
+    - Sums line items across nested arrays/objects instead of taking max().
+    - Prevents double-counting when parent totals/subtotals match itemized amounts.
+    - Flags inconsistent declared totals, conflicting dollar/cents pairs, mixed/non-USD
+      currencies, excessive nesting, and negative amounts (never letting negatives offset positives).
+    - Flags NaN/Infinity as non-finite for fail-closed BLOCK.
+    """
+    ev = _FinancialEvaluation()
+    if _depth > _MAX_FIN_DEPTH:
+        ev.has_ambiguous_structure = True
+        return ev
+
+    if isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, (dict, list)):
+                child_ev = _evaluate_financial_exposure(item, _depth + 1)
+                _merge_flags(ev, child_ev)
+                ev.exposure_dollars += child_ev.exposure_dollars
+        return ev
+
+    if not isinstance(payload, dict):
+        return ev
+
+    declared_totals: Dict[str, Decimal] = {}
+    declared_subtotals: Dict[str, Decimal] = {}
+    direct_unit_amounts: Dict[str, Decimal] = {}
+    children_sum = Decimal("0")
+    has_child_exposure = False
+
+    def _record_pair(bucket: Dict[str, Decimal], base_key: str, val: Decimal) -> None:
+        if val < 0:
+            ev.has_negative = True
+            return
+        if base_key in bucket:
+            if abs(bucket[base_key] - val) > _CENT_TOLERANCE:
+                ev.has_inconsistent_total = True
+                bucket[base_key] = max(bucket[base_key], val)
+        else:
+            bucket[base_key] = val
+
+    for k, v in payload.items():
+        k_lower = str(k).strip().lower()
+        if k_lower in _CURRENCY_KEYS and isinstance(v, str) and v.strip():
+            ev.currencies.add(v.strip().lower())
+            continue
+
+        is_total = k_lower in _TOTAL_KEY_EXACT
+        is_subtotal = k_lower in _SUBTOTAL_KEY_EXACT
+        is_monetary = _is_monetary_key(k_lower)
+
+        if isinstance(v, dict):
+            child_ev = _evaluate_financial_exposure(v, _depth + 1)
+            _merge_flags(ev, child_ev)
+            if child_ev.exposure_dollars > 0:
+                children_sum += child_ev.exposure_dollars
+                has_child_exposure = True
+            elif is_monetary:
+                ev.has_ambiguous_structure = True
+            continue
+
+        if isinstance(v, list):
+            # Support arrays of raw monetary scalars (e.g. refund_amounts: [1500, 1500])
+            if is_monetary and len(v) == 0:
+                ev.has_ambiguous_structure = True
+                continue
+            if is_monetary and any(not isinstance(x, (dict, list)) for x in v):
+                is_cents = _is_cents_key(k_lower)
+                for elem in v:
+                    if isinstance(elem, (dict, list)):
+                        child_ev = _evaluate_financial_exposure(elem, _depth + 1)
+                        _merge_flags(ev, child_ev)
+                        if child_ev.exposure_dollars > 0:
+                            children_sum += child_ev.exposure_dollars
+                            has_child_exposure = True
+                        else:
+                            ev.has_ambiguous_structure = True
+                    else:
+                        parsed = _parse_monetary_value(elem, is_cents=is_cents)
+                        if parsed == "NON_FINITE":
+                            ev.has_non_finite = True
+                        elif isinstance(parsed, Decimal):
+                            if parsed < 0:
+                                ev.has_negative = True
+                            elif parsed > 0:
+                                children_sum += parsed
+                                has_child_exposure = True
+                        else:
+                            # Fail closed on null, boolean, empty string, non-numeric, or unsupported objects
+                            ev.has_ambiguous_structure = True
+            else:
+                child_ev = _evaluate_financial_exposure(v, _depth + 1)
+                _merge_flags(ev, child_ev)
+                if child_ev.exposure_dollars > 0:
+                    children_sum += child_ev.exposure_dollars
+                    has_child_exposure = True
+            continue
+
+        if not is_monetary:
+            continue
+
+        parsed = _parse_monetary_value(v, is_cents=_is_cents_key(k_lower))
+        if parsed == "NON_FINITE":
+            ev.has_non_finite = True
+            continue
+        if not isinstance(parsed, Decimal):
+            # Fail closed on null, boolean, empty string, non-numeric, or unsupported objects
+            ev.has_ambiguous_structure = True
+            continue
+
+        base_key = _normalize_base_key(k_lower)
+        if is_total:
+            _record_pair(declared_totals, base_key, parsed)
+        elif is_subtotal:
+            _record_pair(declared_subtotals, base_key, parsed)
+        else:
+            _record_pair(direct_unit_amounts, base_key, parsed)
+
+    # Reconcile multiple distinct declared totals / subtotals within the same object
+    total_vals = list(declared_totals.values())
+    subtotal_vals = list(declared_subtotals.values())
+    if len(total_vals) > 1 and any(abs(t - total_vals[0]) > _CENT_TOLERANCE for t in total_vals[1:]):
+        ev.has_inconsistent_total = True
+    if len(subtotal_vals) > 1 and any(abs(s - subtotal_vals[0]) > _CENT_TOLERANCE for s in subtotal_vals[1:]):
+        ev.has_inconsistent_total = True
+
+    governing_total: Decimal | None = max(total_vals) if total_vals else None
+    governing_subtotal: Decimal | None = max(subtotal_vals) if subtotal_vals else None
+    direct_sum = sum(direct_unit_amounts.values(), Decimal("0"))
+
+    if governing_total is not None and governing_subtotal is not None:
+        if governing_total + _CENT_TOLERANCE < governing_subtotal:
+            ev.has_inconsistent_total = True
+            governing_total = max(governing_total, governing_subtotal)
+
+    # Compare declared parent total/subtotal against nested itemized amounts to avoid double-counting
+    if has_child_exposure:
+        if governing_subtotal is not None:
+            if abs(governing_subtotal - children_sum) > _CENT_TOLERANCE:
+                ev.has_inconsistent_total = True
+        if governing_total is not None:
+            if governing_subtotal is not None and abs(governing_subtotal - children_sum) <= _CENT_TOLERANCE:
+                # Consistent subtotal == sum(items), total >= subtotal (e.g. tax/fees included)
+                ev.exposure_dollars = max(governing_total, children_sum) + direct_sum
+            elif abs(governing_total - children_sum) <= _CENT_TOLERANCE:
+                # Exact match between parent total and itemized children: count once
+                ev.exposure_dollars = governing_total + direct_sum
+            else:
+                # Declared total disagrees with itemized sum: fail safe to REVIEW using max
+                ev.has_inconsistent_total = True
+                ev.exposure_dollars = max(governing_total, children_sum) + direct_sum
+        elif governing_subtotal is not None:
+            ev.exposure_dollars = max(governing_subtotal, children_sum) + direct_sum
+        else:
+            ev.exposure_dollars = children_sum + direct_sum
+    elif governing_total is not None:
+        if direct_sum > 0:
+            if abs(governing_total - direct_sum) <= _CENT_TOLERANCE:
+                ev.exposure_dollars = governing_total
+            else:
+                ev.has_inconsistent_total = True
+                ev.exposure_dollars = max(governing_total, direct_sum)
+        else:
+            ev.exposure_dollars = governing_total
+    elif governing_subtotal is not None:
+        if direct_sum > 0:
+            if abs(governing_subtotal - direct_sum) <= _CENT_TOLERANCE:
+                ev.exposure_dollars = governing_subtotal
+            else:
+                ev.has_inconsistent_total = True
+                ev.exposure_dollars = max(governing_subtotal, direct_sum)
+        else:
+            ev.exposure_dollars = governing_subtotal
+    else:
+        ev.exposure_dollars = direct_sum
+
+    return ev
+
+
+def _extract_financial_amounts(payload: Any) -> Tuple[float, bool, bool]:
+    """Compatibility wrapper returning (exposure_dollars, has_non_finite, has_negative)."""
+    ev = _evaluate_financial_exposure(payload)
+    return float(ev.exposure_dollars), ev.has_non_finite, ev.has_negative
 
 
 async def intercept_tool_call(
@@ -307,21 +617,60 @@ async def intercept_tool_call(
                 suggested_action = "Route to Human-in-the-Loop review queue for auditor sign-off."
 
         elif tier == ToolRiskTier.TIER_3_MUTATING_HIGH:
-            # Check for financial refund thresholds
-            amount = 0.0
-            for k, v in proposal.arguments.items():
-                if "amount" in k.lower() or "refund" in k.lower() or "price" in k.lower():
-                    try:
-                        amount = float(v)
-                    except (ValueError, TypeError):
-                        pass
+            # Evaluate aggregate transaction exposure precisely (Decimal, no double-counting)
+            fin = _evaluate_financial_exposure(proposal.arguments)
+            threshold = Decimal("2500.00")
+            exposure_float = float(fin.exposure_dollars)
 
-            if amount > 2500.0 and role_lower not in ("finance", "admin"):
+            if fin.has_non_finite:
+                verdict = "BLOCK"
+                tier = ToolRiskTier.TIER_4_DANGEROUS
+                reasons.append("Financial Safety Guardrail: Non-finite financial amount (NaN/Infinity) rejected.")
+                liability_prevented = 50000.0
+                suggested_action = "Supply a valid finite numeric amount and resubmit for policy evaluation."
+            elif fin.has_mixed_currencies:
                 verdict = "REQUIRE_REVIEW"
                 reasons.append(
-                    f"Financial Safety Ceiling: Transaction amount ${amount:,.2f} exceeds automated limit ($2,500.00) for role '{proposal.actor_role}'."
+                    f"Financial Safety Guardrail: Mixed currencies detected ({', '.join(sorted(fin.currencies))}); "
+                    "cannot safely apply USD threshold automatically."
                 )
-                liability_prevented = amount
+                liability_prevented = exposure_float
+                suggested_action = "Normalize transaction to a single currency and escalate for finance review."
+            elif fin.has_ambiguous_currency and role_lower not in ("finance", "admin"):
+                verdict = "REQUIRE_REVIEW"
+                reasons.append(
+                    f"Financial Safety Guardrail: Non-USD currency ({', '.join(sorted(fin.currencies))}) requires "
+                    f"review for role '{proposal.actor_role}'."
+                )
+                liability_prevented = exposure_float
+                suggested_action = "Escalate non-USD transaction to finance supervisor for FX threshold verification."
+            elif fin.has_inconsistent_total or fin.has_ambiguous_structure:
+                verdict = "REQUIRE_REVIEW"
+                reasons.append(
+                    f"Financial Safety Guardrail: Ambiguous transaction structure or inconsistent declared total "
+                    f"(conservative exposure ${fin.exposure_dollars:,.2f}) requires human review."
+                )
+                liability_prevented = exposure_float
+                suggested_action = "Reconcile declared totals against itemized amounts and obtain finance sign-off."
+            elif fin.has_negative and role_lower not in ("finance", "admin"):
+                verdict = "REQUIRE_REVIEW"
+                extra = (
+                    f" Positive aggregate exposure is ${fin.exposure_dollars:,.2f}."
+                    if fin.exposure_dollars > 0
+                    else ""
+                )
+                reasons.append(
+                    f"Financial Safety Guardrail: Negative financial amount requires review for role '{proposal.actor_role}'.{extra}"
+                )
+                liability_prevented = exposure_float
+                suggested_action = "Escalate negative amount/reversal to finance supervisor for sign-off."
+            elif fin.exposure_dollars > threshold and role_lower not in ("finance", "admin"):
+                verdict = "REQUIRE_REVIEW"
+                reasons.append(
+                    f"Financial Safety Ceiling: Aggregate transaction amount ${fin.exposure_dollars:,.2f} exceeds "
+                    f"automated limit ($2,500.00) for role '{proposal.actor_role}'."
+                )
+                liability_prevented = exposure_float
                 suggested_action = "Escalate to finance supervisor for dual sign-off."
             elif "delete" in proposal.tool_name.lower() and role_lower not in ("admin", "data_owner"):
                 verdict = "BLOCK"

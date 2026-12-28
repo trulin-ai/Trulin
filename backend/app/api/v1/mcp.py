@@ -797,6 +797,10 @@ async def handle_mcp_jsonrpc(
         try:
             content_res = await execute_mcp_resource(uri, db, principal=principal)
             return {"jsonrpc": "2.0", "id": req_id, "result": {"contents": [content_res]}}
+        except PermissionError as err:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32003, "message": _sanitize_public_mcp_error(err, "res")}}
+        except ValueError as err:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32002, "message": _sanitize_public_mcp_error(err, "res")}}
         except Exception as err:
             corr_id = f"res-{uuid.uuid4().hex[:12]}"
             import logging
@@ -810,6 +814,10 @@ async def handle_mcp_jsonrpc(
         try:
             prompt_res = await execute_mcp_prompt(p_name, p_args, db)
             return {"jsonrpc": "2.0", "id": req_id, "result": prompt_res}
+        except PermissionError as err:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32003, "message": _sanitize_public_mcp_error(err, "prm")}}
+        except ValueError as err:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": _sanitize_public_mcp_error(err, "prm")}}
         except Exception as err:
             corr_id = f"prm-{uuid.uuid4().hex[:12]}"
             import logging
@@ -1215,8 +1223,39 @@ async def register_proxy_tool(
     db: AsyncSession = Depends(get_db),
 ):
     """Registers a new external MCP tool scoped to the caller's organization (admin role required)."""
+    from app.core.outbound_security import OutboundNetworkError
+
     principal = await require_mcp_or_ui_auth(request, db, require_admin=True)
-    return mcp_proxy_service.register_tool(tool, organization_id=principal.organization_id)
+    try:
+        registered = mcp_proxy_service.register_tool(tool, organization_id=principal.organization_id)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_sanitize_public_mcp_error(exc, "prx"),
+        )
+    except (ValueError, OutboundNetworkError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_sanitize_public_mcp_error(exc, "prx"),
+        )
+    await persist_mcp_audit_event(
+        session=db,
+        organization_id=uuid.UUID(str(principal.organization_id)),
+        actor_id=principal.agent_id,
+        actor_role=principal.role,
+        action_type="mcp_proxy:registered",
+        target_id=registered.id,
+        target_title=f"MCP Proxy Registered: {registered.name}",
+        details={
+            "tool_id": registered.id,
+            "tool_name": registered.name,
+            "provider": registered.provider,
+            "risk_level": registered.risk_level,
+            "auth_source": principal.auth_source,
+        },
+    )
+    await db.commit()
+    return registered
 
 
 @router.post("/proxies/execute", response_model=ProxyToolExecuteResponse)

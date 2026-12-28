@@ -11,6 +11,11 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.outbound_security import (
+    OutboundNetworkError,
+    _build_pinned_request_target,
+    resolve_and_pin_outbound_url,
+)
 from app.db.database import AsyncSessionLocal
 from app.db.models.webhook import WebhookDispatchLog, WebhookSubscription
 from app.schemas.decision import DecisionEvaluateRequest, DecisionEvaluateResponse
@@ -185,15 +190,35 @@ async def dispatch_single_webhook(
     success = False
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(webhook.url, json=payload, headers=headers)
+        clean_url, pinned_ip, hostname, port = resolve_and_pin_outbound_url(
+            webhook.url, resolve_dns=True
+        )
+        dial_url, dial_headers, dial_ext = _build_pinned_request_target(
+            clean_url, pinned_ip, hostname, port, headers
+        )
+        async with httpx.AsyncClient(
+            timeout=5.0,
+            follow_redirects=False,
+            verify=True,
+            trust_env=False,
+        ) as client:
+            resp = await client.post(
+                dial_url,
+                json=payload,
+                headers=dial_headers,
+                extensions=dial_ext or None,
+            )
             status_code = resp.status_code
             resp_text = resp.text[:500]
             success = 200 <= status_code < 300
+    except OutboundNetworkError as e:
+        status_code = 0
+        resp_text = f"Blocked outbound webhook destination: {str(e)}"
+        logger.warning("Webhook dispatch blocked for org=%s: %s", webhook.organization_id, e)
     except Exception as e:
         status_code = 0
-        resp_text = f"Connection error: {str(e)}"
-        logger.warning(f"Webhook dispatch failed to {webhook.url}: {e}")
+        resp_text = f"Connection error: {type(e).__name__}"
+        logger.warning("Webhook dispatch failed for webhook=%s: %s", webhook.id, e)
 
     # Record log
     webhook.last_triggered_at = datetime.now(timezone.utc)

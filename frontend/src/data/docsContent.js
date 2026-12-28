@@ -299,15 +299,15 @@ export const DOCS_CATEGORIES = [
         id: 'audit-compliance',
         title: 'Audit Events & Telemetry',
         readTime: '3 min read',
-        summary: 'How Trulin persists MCP audit events and distinguishes them from in-memory telemetry.',
+        summary: 'How Trulin persists MCP audit events and invocation telemetry in PostgreSQL.',
         deepLink: { label: 'Open Audit Log', tab: 'audit' },
         sections: [
           {
             id: 'persisted-vs-memory',
-            heading: 'Persisted Audit vs. In-Memory Telemetry',
+            heading: 'Persisted Audit & Telemetry',
             body: [
-              'MCP tool invocations are persisted to PostgreSQL (user_activity_logs) as audit events intended to support compliance review.',
-              'The Live Telemetry waterfall in MCP & Agent Hub reads from an in-memory ring buffer (300 events) for real-time inspection and resets on server restart. Raw bearer tokens and HMAC signing secrets are never logged.'
+              'MCP tool invocations and governance decisions are persisted to PostgreSQL (user_activity_logs) as audit events intended to support compliance review.',
+              'The Live Telemetry view in MCP & Agent Hub reads durable, organization-scoped invocation records from PostgreSQL (mcp_telemetry_events), with an in-memory buffer used only as a transient write-through cache. Raw bearer tokens and HMAC signing secrets are never logged.'
             ]
           }
         ]

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.db.models.hitl_escalation import HitlEscalation
 from app.db.models.user import User
+from app.db.models.user_activity import UserActivityLog
 from app.schemas.hitl import (
     HitlEscalationResponse,
     HitlResolveRequest,
@@ -54,8 +55,9 @@ async def get_hitl_summary(
     rejected = sum(1 for e in escalations if e.status == "REJECTED")
     liability = sum(float(e.liability_prevented_usd or 0.0) for e in escalations)
 
-    # Human oversight adherence rate
-    compliance_rate = 100.0 if total > 0 else 100.0
+    # Real adjudication coverage rate: resolved / total within authorized scope (not a compliance certification)
+    resolved_count = approved + rejected
+    adjudication_coverage_rate = round((resolved_count / total) * 100.0, 1) if total > 0 else 0.0
 
     return HitlSummaryResponse(
         total_count=total,
@@ -63,7 +65,7 @@ async def get_hitl_summary(
         approved_count=approved,
         rejected_count=rejected,
         total_liability_prevented_usd=liability,
-        eu_act_compliance_rate=compliance_rate,
+        adjudication_coverage_rate=adjudication_coverage_rate,
     )
 
 
@@ -90,6 +92,13 @@ async def resolve_escalation(
         raise HTTPException(404, "Escalation not found.")
     if record.status != "PENDING":
         raise HTTPException(409, "Already resolved.")
+    # Separation of Duties: an actor cannot approve their own escalated action
+    if decision_clean == "APPROVE" and str(record.actor_id) == str(current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Separation of Duties violation: cannot approve your own escalated action.",
+        )
+    previous_status = record.status
     record.status = resolved_status
     record.resolution_decision = decision_clean
     record.resolution_notes = payload.notes
@@ -98,6 +107,28 @@ async def resolve_escalation(
     record.resolved_by_name = current_user.name
     record.resolved_by_role = current_user.role.value
     record.resolved_at = datetime.now(timezone.utc)
+    db.add(
+        UserActivityLog(
+            organization_id=record.organization_id,
+            user_id=current_user.id,
+            user_name=current_user.name[:255] if current_user.name else str(current_user.id),
+            user_role=current_user.role.value[:50],
+            action_type="hitl_escalation:resolved",
+            target_type="hitl_escalation",
+            target_id=str(record.id),
+            target_title=f"HITL Escalation {decision_clean}: {record.audit_id}"[:500],
+            domain="HITL",
+            details={
+                "escalation_id": str(record.id),
+                "audit_id": record.audit_id,
+                "actor_id": record.actor_id,
+                "decision": decision_clean,
+                "previous_status": previous_status,
+                "new_status": resolved_status,
+                "notes": (payload.notes or "")[:500],
+            },
+        )
+    )
     response = HitlEscalationResponse.model_validate(record, from_attributes=True)
     await db.commit()
     return response

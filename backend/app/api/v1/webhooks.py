@@ -20,6 +20,7 @@ from app.services.webhook_service import test_webhook_delivery
 logger = logging.getLogger(__name__)
 
 from app.api.resource_access import workspace_access
+from app.core.outbound_security import OutboundNetworkError, validate_outbound_url
 from app.core.permissions import Permission
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -56,11 +57,15 @@ async def create_webhook(
     """Register a new incident notification webhook (Slack, PagerDuty, Teams, Generic)."""
     if req.organization_id != scope[0]:
         raise HTTPException(403, "Organization mismatch.")
+    try:
+        clean_url = validate_outbound_url(req.url.strip(), resolve_dns=False)
+    except OutboundNetworkError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     wh = WebhookSubscription(
         id=uuid.uuid4(),
         organization_id=req.organization_id,
         name=req.name.strip(),
-        url=req.url.strip(),
+        url=clean_url,
         channel_type=req.channel_type.lower(),
         min_liability_threshold_usd=req.min_liability_threshold_usd,
         trigger_on_block=req.trigger_on_block,
@@ -84,7 +89,13 @@ async def update_webhook(
     wh=Depends(_subscription),
     db: AsyncSession = Depends(get_db),
 ):
-    for key, value in req.model_dump(exclude_none=True).items():
+    updates = req.model_dump(exclude_none=True)
+    if "url" in updates:
+        try:
+            updates["url"] = validate_outbound_url(updates["url"].strip(), resolve_dns=False)
+        except OutboundNetworkError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    for key, value in updates.items():
         setattr(wh, key, value)
     wh.updated_at = datetime.now(timezone.utc)
     response = WebhookResponse.model_validate(wh, from_attributes=True)

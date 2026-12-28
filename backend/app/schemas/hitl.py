@@ -38,4 +38,12 @@ class HitlSummaryResponse(BaseModel):
     approved_count: int
     rejected_count: int
     total_liability_prevented_usd: float
-    eu_act_compliance_rate: float
+    adjudication_coverage_rate: float = Field(
+        ...,
+        description=(
+            "Percentage of escalations within the authorized scope that have been resolved "
+            "((approved_count + rejected_count) / total_count * 100.0; 0.0 when total_count is 0). "
+            "This is an operational adjudication coverage ratio and does not certify EU AI Act "
+            "or other regulatory compliance."
+        ),
+    )

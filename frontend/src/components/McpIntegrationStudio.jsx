@@ -48,17 +48,8 @@ export default function McpIntegrationStudio({
   const [searchText, setSearchText] = useState('refund');
   const [claimText, setClaimText] = useState('Refund window is strictly limited to 30 days.');
   const [invoking, setInvoking] = useState(false);
-  const [invocationResult, setInvocationResult] = useState({
-    success: true,
-    tool: "context_trust_steward_audit",
-    result: {
-      health_score: 94.8,
-      grade: "A",
-      claims_verified: 147,
-      pending_conflicts: 0,
-      status: "healthy"
-    }
-  });
+  const [invocationResult, setInvocationResult] = useState(null);
+  const [invocationStatus, setInvocationStatus] = useState(null);
   
   // Configs State
   const [activeSnippet, setActiveSnippet] = useState('claude');
@@ -67,19 +58,22 @@ export default function McpIntegrationStudio({
   // Live Telemetry State
   const [telemetryEvents, setTelemetryEvents] = useState([]);
   const [telemetryStats, setTelemetryStats] = useState({
-    total_invocations: 10,
-    allowed_count: 6,
-    blocked_count: 2,
-    review_count: 2,
-    avg_latency_ms: 127,
-    avg_trust_score: 0.92,
-    active_connections: 4
+    total_invocations: 0,
+    allowed_count: 0,
+    blocked_count: 0,
+    review_count: 0,
+    avg_latency_ms: 0,
+    avg_trust_score: 0,
+    active_connections: 0
   });
+  const [telemetryError, setTelemetryError] = useState('');
   const [telemetryFilter, setTelemetryFilter] = useState('all');
   const [autoRefreshTelemetry, setAutoRefreshTelemetry] = useState(true);
 
   // Agent Tokens (RBAC) State
   const [agentTokens, setAgentTokens] = useState([]);
+  const [tokensError, setTokensError] = useState('');
+  const [revokingTokenId, setRevokingTokenId] = useState(null);
   const [showCreateTokenModal, setShowCreateTokenModal] = useState(false);
   const [newTokenName, setNewTokenName] = useState('');
   const [newTokenAgentId, setNewTokenAgentId] = useState('');
@@ -110,12 +104,9 @@ export default function McpIntegrationStudio({
   const [proxyToolArgs, setProxyToolArgs] = useState('{\n  "query": "SELECT user_id FROM accounts LIMIT 20"\n}');
   const [proxyActorRole, setProxyActorRole] = useState('developer');
   const [isExecutingProxy, setIsExecutingProxy] = useState(false);
-  const [proxyResult, setProxyResult] = useState({
-    tool: "execute_sql_query",
-    policy_checks: "ready",
-    interceptor: "active",
-    waiting_execution: true
-  });
+  const [proxyStatus, setProxyStatus] = useState(null);
+  const [proxyResult, setProxyResult] = useState(null);
+  const [proxyError, setProxyError] = useState('');
 
   // Tool Interception Middleware State
   const [interceptToolName, setInterceptToolName] = useState('execute_sql');
@@ -162,11 +153,16 @@ export default function McpIntegrationStudio({
       const res = await fetch(url, { headers: getStudioAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
+        setTelemetryError('');
         setTelemetryEvents(data.events || []);
         if (data.stats) setTelemetryStats(data.stats);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setTelemetryError(formatApiError(errData, res.status));
       }
     } catch (e) {
       if (isExpectedAbort(e)) return;
+      setTelemetryError(e.message || 'Failed to load MCP telemetry');
       console.error("Failed to load MCP telemetry", e);
     }
   };
@@ -177,10 +173,15 @@ export default function McpIntegrationStudio({
       const res = await fetch('/v1/mcp/tokens', { headers: getStudioAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
+        setTokensError('');
         setAgentTokens(data.tokens || []);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setTokensError(formatApiError(errData, res.status));
       }
     } catch (e) {
       if (isExpectedAbort(e)) return;
+      setTokensError(e.message || 'Failed to load agent tokens');
       console.error("Failed to load agent tokens", e);
     }
   };
@@ -195,13 +196,20 @@ export default function McpIntegrationStudio({
       if (resR.ok) {
         const dataR = await resR.json();
         setMcpResources(dataR.resources || []);
+      } else {
+        const errData = await resR.json().catch(() => ({}));
+        showToast?.(formatApiError(errData, resR.status), "error");
       }
       if (resP.ok) {
         const dataP = await resP.json();
         setMcpPrompts(dataP.prompts || []);
+      } else {
+        const errData = await resP.json().catch(() => ({}));
+        showToast?.(formatApiError(errData, resP.status), "error");
       }
     } catch (e) {
       if (isExpectedAbort(e)) return;
+      showToast?.(`Failed to load resources/prompts: ${e.message}`, "error");
       console.error("Failed to load resources/prompts", e);
     }
   };
@@ -212,15 +220,20 @@ export default function McpIntegrationStudio({
       const res = await fetch('/v1/mcp/proxies', { headers: getStudioAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
+        setProxyError('');
         setProxyTools(data.tools || []);
         if (data.tools && data.tools.length > 0 && !selectedProxyTool) {
           setSelectedProxyTool(data.tools[0]);
           setProxyToolArgs(JSON.stringify(data.tools[0].sample_args || {}, null, 2));
           setProxyActorRole(data.tools[0].default_role || 'developer');
         }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setProxyError(formatApiError(errData, res.status));
       }
     } catch (e) {
       if (isExpectedAbort(e)) return;
+      setProxyError(e.message || 'Failed to load proxy tools');
       console.error("Failed to load proxy tools", e);
     }
   };
@@ -302,8 +315,7 @@ export default function McpIntegrationStudio({
 
   const handleExecuteMcp = async () => {
     setInvoking(true);
-    const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
-    let args = { organization_id: orgId };
+    let args = activeOrg?.id ? { organization_id: activeOrg.id } : {};
 
     if (selectedTool === 'context_trust_get_trusted_context') {
       args = { ...args, query: toolQuery, min_trust_score: Number(minTrustScore), max_results: Number(maxResults) };
@@ -328,15 +340,24 @@ export default function McpIntegrationStudio({
         })
       });
 
+      setInvocationStatus(res.status);
       if (res.ok) {
         const data = await res.json();
         setInvocationResult(data);
-        showToast?.(`MCP tool '${selectedTool}' executed (${data.latency_ms || 35}ms)!`);
+        if (data.success) {
+          showToast?.(`MCP tool '${selectedTool}' executed (${data.latency_ms ?? 0}ms)!`);
+        } else {
+          showToast?.(data.error || `MCP tool '${selectedTool}' returned error`, "error");
+        }
       } else {
         const errData = await res.json().catch(() => ({}));
-        showToast?.(errData.detail || `MCP request failed (${res.status})`, "error");
+        const msg = formatApiError(errData, res.status);
+        setInvocationResult({ success: false, tool: selectedTool, error: msg });
+        showToast?.(msg, "error");
       }
     } catch (e) {
+      setInvocationStatus(null);
+      setInvocationResult({ success: false, tool: selectedTool, error: e.message });
       showToast?.(`MCP error: ${e.message}`, "error");
     } finally {
       setInvoking(false);
@@ -354,6 +375,11 @@ export default function McpIntegrationStudio({
         const data = await res.json();
         setResourceContent(data);
         showToast?.(`Read resource: ${uri}`);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        const msg = formatApiError(errData, res.status);
+        setResourceContent({ uri, text: JSON.stringify({ error: msg }, null, 2) });
+        showToast?.(msg, "error");
       }
     } catch (e) {
       showToast?.(`Failed to read resource: ${e.message}`, "error");
@@ -383,6 +409,9 @@ export default function McpIntegrationStudio({
         const data = await res.json();
         setHydratedPrompt(data);
         showToast?.(`Hydrated prompt: ${selectedPromptName}`);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        showToast?.(formatApiError(errData, res.status), "error");
       }
     } catch (e) {
       showToast?.(`Prompt error: ${e.message}`, "error");
@@ -440,6 +469,7 @@ export default function McpIntegrationStudio({
   };
 
   const handleRevokeToken = async (tokenId) => {
+    setRevokingTokenId(tokenId);
     try {
       const res = await fetch(`/v1/mcp/tokens/${tokenId}`, {
         method: 'DELETE',
@@ -448,17 +478,30 @@ export default function McpIntegrationStudio({
       if (res.ok) {
         setAgentTokens(prev => prev.map(t => t.id === tokenId ? { ...t, status: 'revoked' } : t));
         showToast?.("Token revoked");
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        showToast?.(formatApiError(errData, res.status), "error");
       }
     } catch (e) {
       showToast?.(`Failed to revoke token: ${e.message}`, "error");
+    } finally {
+      setRevokingTokenId(null);
     }
   };
 
   const handleExecuteProxyTool = async () => {
     if (!selectedProxyTool) return;
     setIsExecutingProxy(true);
+    setProxyError('');
     try {
-      let parsedArgs = JSON.parse(proxyToolArgs);
+      let parsedArgs = {};
+      try {
+        parsedArgs = JSON.parse(proxyToolArgs);
+      } catch {
+        showToast?.("Invalid JSON payload arguments", "error");
+        setIsExecutingProxy(false);
+        return;
+      }
       const res = await fetch('/v1/mcp/proxies/execute', {
         method: 'POST',
         headers: getStudioAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -468,12 +511,25 @@ export default function McpIntegrationStudio({
           simulate_role: proxyActorRole
         })
       });
+      setProxyStatus(res.status);
       if (res.ok) {
         const data = await res.json();
         setProxyResult(data);
-        showToast?.(`Proxy tool evaluated: ${data.guardrail_verdict}`);
+        showToast?.(
+          data.simulated
+            ? `Simulated proxy evaluated: ${data.guardrail_verdict}`
+            : `Proxy evaluated (${data.guardrail_verdict}) — real external execution unavailable`
+        );
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        const msg = formatApiError(errData, res.status);
+        setProxyResult({ success: false, error: msg });
+        setProxyError(msg);
+        showToast?.(msg, "error");
       }
     } catch (e) {
+      setProxyStatus(null);
+      setProxyError(e.message);
       showToast?.(`Proxy error: ${e.message}`, "error");
     } finally {
       setIsExecutingProxy(false);
@@ -827,13 +883,23 @@ export default function McpIntegrationStudio({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '0.9rem', color: '#F97316' }}>&gt;_</span>
                 <strong style={{ fontSize: '0.8rem', color: '#FFFFFF' }}>Gateway response</strong>
-                <span style={{ fontSize: '0.68rem', color: '#10B981', fontWeight: 600, background: 'rgba(16,185,129,0.1)', padding: '1px 6px', borderRadius: '4px' }}>
-                  JSON / 200 OK
-                </span>
+                {invocationStatus !== null && (
+                  <span style={{
+                    fontSize: '0.68rem',
+                    color: invocationResult?.success ? '#10B981' : '#F87171',
+                    fontWeight: 600,
+                    background: invocationResult?.success ? 'rgba(16,185,129,0.1)' : 'rgba(248,113,113,0.12)',
+                    padding: '1px 6px',
+                    borderRadius: '4px'
+                  }}>
+                    HTTP {invocationStatus}{invocationResult?.simulated ? ' · Simulated' : ''}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
                 onClick={() => {
+                  if (!invocationResult) return;
                   navigator.clipboard.writeText(JSON.stringify(invocationResult, null, 2));
                   showToast?.("Response copied!");
                 }}
@@ -843,18 +909,20 @@ export default function McpIntegrationStudio({
               </button>
             </div>
 
-            <div style={{ flex: 1, overflowY: 'auto', maxHeight: '380px', fontFamily: 'monospace', fontSize: '0.78rem', lineHeight: 1.5, color: '#FCD34D' }}>
+            <div style={{ flex: 1, overflowY: 'auto', maxHeight: '380px', fontFamily: 'monospace', fontSize: '0.78rem', lineHeight: 1.5, color: invocationResult?.success === false ? '#FCA5A5' : '#FCD34D' }}>
               <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                {JSON.stringify(invocationResult?.result || invocationResult, null, 2)}
+                {invocationResult
+                  ? JSON.stringify(invocationResult?.result ?? invocationResult, null, 2)
+                  : '// Select an MCP tool and click "Run endpoint" to inspect live gateway output.'}
               </pre>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #27272A', paddingTop: '8px', fontSize: '0.68rem', color: '#71717A' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10B981' }} />
-                <span>Gateway connected</span>
+                <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: invoking ? '#F59E0B' : invocationResult ? (invocationResult.success ? '#10B981' : '#EF4444') : '#71717A' }} />
+                <span>{invoking ? 'Executing...' : invocationResult ? (invocationResult.success ? 'Response received' : 'Error returned') : 'Ready'}</span>
               </div>
-              <span>45 ms</span>
+              <span>{invocationResult?.latency_ms != null ? `${invocationResult.latency_ms} ms` : '—'}</span>
             </div>
           </div>
         </div>
@@ -869,10 +937,15 @@ export default function McpIntegrationStudio({
             <span style={{ background: '#DCFCE7', color: '#166534', padding: '3px 9px', borderRadius: '999px', fontWeight: 700 }}>
               Persisted Audit: user_activity_logs (PostgreSQL)
             </span>
-            <span style={{ background: '#F1F5F9', color: '#475569', padding: '3px 9px', borderRadius: '999px', fontWeight: 600 }}>
-              Live Stream: In-Memory Ring Buffer (300 events)
+            <span style={{ background: '#DBEAFE', color: '#1E40AF', padding: '3px 9px', borderRadius: '999px', fontWeight: 600 }}>
+              Telemetry: mcp_telemetry_events (PostgreSQL)
             </span>
           </div>
+          {telemetryError && (
+            <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: '8px', padding: '8px 12px', fontSize: '0.76rem' }}>
+              {telemetryError}
+            </div>
+          )}
           {/* 4 KPI Cards with top stripes */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '14px' }}>
             <div className="mcp-kpi-card stripe-orange">
@@ -941,7 +1014,11 @@ export default function McpIntegrationStudio({
             </div>
 
             <div style={{ maxHeight: '420px', overflowY: 'auto' }}>
-              {telemetryEvents.map((evt) => (
+              {telemetryEvents.length === 0 ? (
+                <div style={{ padding: '28px 18px', textAlign: 'center', color: '#64748B', fontSize: '0.78rem' }}>
+                  No MCP telemetry events recorded yet for this organization.
+                </div>
+              ) : telemetryEvents.map((evt) => (
                 <div
                   key={evt.id}
                   style={{
@@ -1043,6 +1120,16 @@ export default function McpIntegrationStudio({
           )}
 
           {/* Tokens 4-Col Grid */}
+          {tokensError && (
+            <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: '8px', padding: '8px 12px', fontSize: '0.76rem' }}>
+              {tokensError}
+            </div>
+          )}
+          {agentTokens.length === 0 && !tokensError ? (
+            <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '24px', textAlign: 'center', color: '#64748B', fontSize: '0.8rem' }}>
+              No MCP agent tokens issued yet. Create a scoped token to connect an external agent client.
+            </div>
+          ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
             {agentTokens.map((t, idx) => (
               <div
@@ -1085,15 +1172,17 @@ export default function McpIntegrationStudio({
                 <div style={{ marginTop: 'auto', paddingTop: '8px', borderTop: '1px solid #F1F5F9' }}>
                   <button
                     type="button"
+                    disabled={t.status === 'revoked' || revokingTokenId === t.id}
                     onClick={() => handleRevokeToken(t.id)}
-                    style={{ background: 'transparent', border: 'none', color: '#DC2626', fontSize: '0.7rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                    style={{ background: 'transparent', border: 'none', color: t.status === 'revoked' ? '#94A3B8' : '#DC2626', fontSize: '0.7rem', fontWeight: 600, cursor: t.status === 'revoked' ? 'default' : 'pointer', padding: 0 }}
                   >
-                    Revoke access
+                    {t.status === 'revoked' ? 'Revoked' : revokingTokenId === t.id ? 'Revoking...' : 'Revoke access'}
                   </button>
                 </div>
               </div>
             ))}
           </div>
+          )}
 
           {/* Modal (rendered in document.body portal to escape .mcp-view-animated stacking context) */}
           {showCreateTokenModal && createPortal(
@@ -1375,8 +1464,13 @@ export default function McpIntegrationStudio({
       {activeSubView === 'sandbox' && (
         <div className="mcp-view-animated" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: '10px', padding: '10px 14px', fontSize: '0.78rem', color: '#9A3412', fontWeight: 600 }}>
-            Simulated Sandbox: 3rd-party proxy tools (PostgreSQL, Stripe, GitHub, Slack) return simulated responses after policy interception. Real external mutations are disabled.
+            Simulated Sandbox: 3rd-party proxy tools (PostgreSQL, Stripe, GitHub, Slack) return simulated responses only under admin role simulation. Real external mutations fail closed and remain disabled.
           </div>
+          {proxyError && (
+            <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: '8px', padding: '8px 12px', fontSize: '0.76rem' }}>
+              {proxyError}
+            </div>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
           {/* Left Panel: 01 External tools */}
           <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -1472,13 +1566,22 @@ export default function McpIntegrationStudio({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '0.9rem', color: '#F97316' }}>&gt;_</span>
                 <strong style={{ fontSize: '0.8rem', color: '#FFFFFF' }}>Guardrail ledger</strong>
-                <span style={{ fontSize: '0.68rem', color: '#10B981', background: 'rgba(16,185,129,0.1)', padding: '1px 6px', borderRadius: '4px' }}>
-                  JSON / 200 OK
-                </span>
+                {proxyStatus !== null && (
+                  <span style={{
+                    fontSize: '0.68rem',
+                    color: proxyResult?.simulated ? '#FDBA74' : (proxyResult?.success === false ? '#F87171' : '#10B981'),
+                    background: proxyResult?.simulated ? 'rgba(251,146,60,0.12)' : (proxyResult?.success === false ? 'rgba(248,113,113,0.12)' : 'rgba(16,185,129,0.1)'),
+                    padding: '1px 6px',
+                    borderRadius: '4px'
+                  }}>
+                    HTTP {proxyStatus}{proxyResult?.simulated ? ' · Simulated' : (proxyResult?.guardrail_verdict ? ' · Fail-Closed' : '')}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
                 onClick={() => {
+                  if (!proxyResult) return;
                   navigator.clipboard.writeText(JSON.stringify(proxyResult, null, 2));
                   showToast?.("Ledger copied!");
                 }}
@@ -1488,18 +1591,20 @@ export default function McpIntegrationStudio({
               </button>
             </div>
 
-            <div style={{ flex: 1, overflowY: 'auto', maxHeight: '380px', fontFamily: 'monospace', fontSize: '0.78rem', lineHeight: 1.5, color: '#FCD34D' }}>
+            <div style={{ flex: 1, overflowY: 'auto', maxHeight: '380px', fontFamily: 'monospace', fontSize: '0.78rem', lineHeight: 1.5, color: proxyResult?.error ? '#FCA5A5' : '#FCD34D' }}>
               <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                {JSON.stringify(proxyResult, null, 2)}
+                {proxyResult
+                  ? JSON.stringify(proxyResult, null, 2)
+                  : '// Select an external proxy tool and click "Execute through proxy" to inspect the guardrail verdict.'}
               </pre>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #27272A', paddingTop: '8px', fontSize: '0.68rem', color: '#71717A' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10B981' }} />
-                <span>Gateway connected</span>
+                <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: isExecutingProxy ? '#F59E0B' : proxyResult ? (proxyResult.guardrail_verdict === 'PERMIT' ? '#10B981' : '#F97316') : '#71717A' }} />
+                <span>{isExecutingProxy ? 'Evaluating...' : proxyResult?.simulated ? 'Simulated sandbox response' : proxyResult?.guardrail_verdict ? 'Evaluated (fail-closed)' : 'Ready'}</span>
               </div>
-              <span>450 ms</span>
+              <span>{proxyResult?.execution_ms != null ? `${proxyResult.execution_ms} ms` : '—'}</span>
             </div>
           </div>
         </div>
@@ -1555,12 +1660,20 @@ export default function McpIntegrationStudio({
               onClick={async () => {
                 setIsIntercepting(true);
                 try {
+                  let parsedArgs = {};
+                  try {
+                    parsedArgs = JSON.parse(interceptArgs);
+                  } catch {
+                    showToast?.("Invalid JSON arguments", "error");
+                    setIsIntercepting(false);
+                    return;
+                  }
                   const res = await fetch('/v1/mcp/intercept-tool', {
                     method: 'POST',
                     headers: getStudioAuthHeaders({ 'Content-Type': 'application/json' }),
                     body: JSON.stringify({
                       tool_name: interceptToolName,
-                      arguments: JSON.parse(interceptArgs),
+                      arguments: parsedArgs,
                       simulate_role: interceptRole
                     })
                   });
@@ -1568,6 +1681,11 @@ export default function McpIntegrationStudio({
                     const data = await res.json();
                     setInterceptResult(data);
                     showToast?.(`Audit verdict: ${data.verdict}`);
+                  } else {
+                    const errData = await res.json().catch(() => ({}));
+                    const msg = formatApiError(errData, res.status);
+                    setInterceptResult({ verdict: 'ERROR', reasons: [msg], risk_tier: 'N/A', risk_score: 0 });
+                    showToast?.(msg, "error");
                   }
                 } catch (e) {
                   showToast?.(`Audit failed: ${e.message}`, "error");

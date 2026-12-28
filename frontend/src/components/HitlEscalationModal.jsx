@@ -26,7 +26,8 @@ export default function HitlEscalationModal({
   organizationId,
   showToast
 }) {
-  const { currentRole, user } = useAuth();
+  const { effectiveRole, user } = useAuth();
+  const currentRole = (effectiveRole || user?.role || '').toLowerCase();
   const [escalations, setEscalations] = useState([]);
   const [summary, setSummary] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -37,22 +38,32 @@ export default function HitlEscalationModal({
   // Adjudication form state
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
-  const orgId = organizationId || '11111111-1111-1111-1111-111111111111';
+  const orgId = organizationId || '';
+
+  const getAuthHeaders = (extra = {}) => {
+    const jwt = localStorage.getItem('ctl_token');
+    return jwt ? { Authorization: `Bearer ${jwt}`, ...extra } : { ...extra };
+  };
 
   // Can the current user resolve HITL escalations?
-  // Only 'admin' or 'reviewer' has separation of duties sign-off authorization
-  const canResolve = ['admin', 'reviewer'].includes(currentRole);
+  // Matches backend Permission.CONFLICTS_RESOLVE: admin, reviewer, compliance_officer
+  const canResolve = ['admin', 'reviewer', 'compliance_officer'].includes(currentRole);
 
   const fetchData = async () => {
     try {
       setIsLoading(true);
+      setLoadError('');
       const [escRes, sumRes] = await Promise.all([
-        fetch(`/v1/hitl/escalations?organization_id=${orgId}`),
-        fetch(`/v1/hitl/summary?organization_id=${orgId}`)
+        fetch('/v1/hitl/escalations', { headers: getAuthHeaders() }),
+        fetch('/v1/hitl/summary', { headers: getAuthHeaders() })
       ]);
 
-      if (escRes.ok) {
+      if (!escRes.ok) {
+        const err = await escRes.json().catch(() => ({}));
+        setLoadError(err.detail || `Failed to load escalations (${escRes.status})`);
+      } else {
         const escData = await escRes.json();
         setEscalations(escData);
         if (escData.length > 0 && !selectedId) {
@@ -65,8 +76,12 @@ export default function HitlEscalationModal({
       if (sumRes.ok) {
         const sumData = await sumRes.json();
         setSummary(sumData);
+      } else if (escRes.ok) {
+        const err = await sumRes.json().catch(() => ({}));
+        setLoadError(err.detail || `Failed to load summary (${sumRes.status})`);
       }
     } catch (err) {
+      setLoadError(err.message || 'Failed to load HITL escalations.');
       console.warn('Failed to fetch HITL escalations:', err);
     } finally {
       setIsLoading(false);
@@ -104,7 +119,7 @@ export default function HitlEscalationModal({
       setIsSubmitting(true);
       const res = await fetch(`/v1/hitl/escalations/${selectedEscalation.id}/resolve`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           decision,
           notes: resolutionNotes.trim() || (decision === 'APPROVE' ? 'Approved with auditor override under EU AI Act Art. 14' : 'Blocked rogue execution'),
@@ -127,7 +142,7 @@ export default function HitlEscalationModal({
         decision === 'APPROVE' ? 'success' : 'info'
       );
       // Refresh summary
-      fetch(`/v1/hitl/summary?organization_id=${orgId}`)
+      fetch('/v1/hitl/summary', { headers: getAuthHeaders() })
         .then(r => r.ok && r.json())
         .then(data => data && setSummary(data))
         .catch(() => {});
@@ -317,9 +332,9 @@ export default function HitlEscalationModal({
               <ShieldCheck size={16} />
             </div>
             <div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>ARTICLE 14 OVERSIGHT</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>ADJUDICATION COVERAGE</div>
               <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#4F46E5' }}>
-                {summary?.eu_act_compliance_rate ?? 100}% Compliant
+                {summary ? `${summary.adjudication_coverage_rate}% Reviewed` : '—'}
               </div>
             </div>
           </div>
@@ -336,6 +351,14 @@ export default function HitlEscalationModal({
             </div>
           </div>
         </div>
+
+        {/* Error Banner */}
+        {loadError && (
+          <div style={{ margin: '12px 24px 0', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', padding: '10px 14px', borderRadius: '8px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertTriangle size={15} />
+            <span>{loadError}</span>
+          </div>
+        )}
 
         {/* Main Body: 2-Column Layout */}
         <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -646,7 +669,7 @@ export default function HitlEscalationModal({
                 ) : (
                   <div style={{ background: '#ffffff', border: '1px solid var(--border-subtle, #e2e8f0)', borderRadius: '12px', padding: '18px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
                     <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: '10px' }}>
-                      Auditor Resolution Record (Cryptographically Signed)
+                      Auditor Resolution Record
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px', fontSize: '0.82rem' }}>
                       <div>

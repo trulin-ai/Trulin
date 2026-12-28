@@ -1,11 +1,38 @@
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qsl, urlparse
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.outbound_security import OutboundNetworkError, validate_outbound_url
 from app.services.mcp_middleware_service import intercept_tool_call
 from app.schemas.mcp_middleware import ToolCallProposal, ToolInterceptionResult
+
+
+_SENSITIVE_QUERY_PARAM_RE = re.compile(
+    r"^(?:api[-_]?key|apikey|token|access[-_]?token|refresh[-_]?token|id[-_]?token|"
+    r"secret|client[-_]?secret|password|passwd|auth|authorization|sig|signature|key)$",
+    re.IGNORECASE,
+)
+
+
+def _validate_proxy_endpoint_url(endpoint_url: Optional[str]) -> Optional[str]:
+    """Validate optional third-party proxy endpoint URL against SSRF, userinfo, and credential query params."""
+    if endpoint_url is None:
+        return None
+    stripped = endpoint_url.strip()
+    if not stripped:
+        return None
+    clean_url = validate_outbound_url(stripped, resolve_dns=False, allow_userinfo=False)
+    parsed = urlparse(clean_url)
+    for k, _ in parse_qsl(parsed.query, keep_blank_values=True):
+        if _SENSITIVE_QUERY_PARAM_RE.match(k):
+            raise ValueError(
+                f"Credential-bearing query parameter '{k}' is not permitted in proxy endpoint_url."
+            )
+    return clean_url
 
 
 DEFAULT_DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
@@ -144,7 +171,23 @@ class MCPProxyService:
         ]
 
     def register_tool(self, tool: ThirdPartyToolDefinition, organization_id: str) -> ThirdPartyToolDefinition:
-        scoped = tool.model_copy(update={"organization_id": str(organization_id)})
+        org_str = str(organization_id)
+        tool_id = (tool.id or "").strip()
+        if not tool_id:
+            raise ValueError("Proxy tool id cannot be empty.")
+        existing = self._tools.get(tool_id)
+        if existing is not None and str(existing.organization_id) != org_str:
+            raise PermissionError(
+                f"Forbidden: Proxy tool id '{tool_id}' is already owned by another organization."
+            )
+        clean_endpoint = _validate_proxy_endpoint_url(tool.endpoint_url)
+        scoped = tool.model_copy(
+            update={
+                "id": tool_id,
+                "organization_id": org_str,
+                "endpoint_url": clean_endpoint,
+            }
+        )
         self._tools[scoped.id] = scoped
         return scoped
 
