@@ -5,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -24,6 +25,8 @@ class ClaimEvidence(Base):
             "page_number IS NULL OR page_number > 0",
             name="chk_page_number",
         ),
+        Index("idx_claim_evidence_claim_id", "claim_id"),
+        Index("idx_claim_evidence_document_id", "document_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

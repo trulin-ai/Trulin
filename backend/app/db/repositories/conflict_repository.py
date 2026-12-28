@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from app.db.enums import ConflictStatus
 from app.db.models.claim import Claim
@@ -27,9 +27,10 @@ class ConflictRepository(BaseRepository[ClaimConflict]):
                     ClaimConflict.claim_b_id == claim_id,
                 )
             )
+            .order_by(ClaimConflict.created_at.desc(), ClaimConflict.id)
             .options(
-                selectinload(ClaimConflict.claim_a),
-                selectinload(ClaimConflict.claim_b),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
             )
         )
         result = await self.session.execute(stmt)
@@ -42,7 +43,7 @@ class ConflictRepository(BaseRepository[ClaimConflict]):
         offset: int = 0,
         visible_ids=None,
     ) -> Sequence[ClaimConflict]:
-        stmt = (
+        base_stmt = (
             select(ClaimConflict)
             .where(
                 ClaimConflict.resolution_status
@@ -51,34 +52,51 @@ class ConflictRepository(BaseRepository[ClaimConflict]):
         )
         if visible_ids is not None:
             from app.db.repositories.claim_repository import conflict_scope
-            stmt = stmt.where(conflict_scope(visible_ids))
+            base_stmt = base_stmt.where(conflict_scope(visible_ids))
         if organization_id:
-            stmt = stmt.join(ClaimConflict.claim_a).where(
+            base_stmt = base_stmt.join(ClaimConflict.claim_a).where(
                 Claim.organization_id == organization_id
             )
-        stmt = stmt.options(
-            selectinload(ClaimConflict.claim_a).selectinload(Claim.validity_records),
-            selectinload(ClaimConflict.claim_a).selectinload(Claim.trust_scores),
-            selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence),
-            selectinload(ClaimConflict.claim_b).selectinload(Claim.validity_records),
-            selectinload(ClaimConflict.claim_b).selectinload(Claim.trust_scores),
-            selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence),
+        base_stmt = (
+            base_stmt
+            .order_by(ClaimConflict.created_at.desc(), ClaimConflict.id)
+            .options(
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.validity_records),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.trust_scores),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.validity_records),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.trust_scores),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence),
+            )
         )
-        result = await self.session.execute(stmt)
-        all_conflicts = result.scalars().all()
 
-        # Deduplicate semantically: ensure unique (text_a, text_b) pairs in queue
+        # Fetch in bounded ordered SQL batches until enough deduplicated pairs are collected
+        # (preserves exact deduplication semantics while avoiding unbounded full-table loads).
+        target = offset + limit
+        batch_size = max(limit * 2, 100)
+        sql_offset = 0
         seen_pairs: set[tuple[str, str]] = set()
         deduped: list[ClaimConflict] = []
-        for c in all_conflicts:
-            if not c.claim_a or not c.claim_b:
-                continue
-            ta = " ".join(c.claim_a.claim_text.strip().lower().split())
-            tb = " ".join(c.claim_b.claim_text.strip().lower().split())
-            pair_key = (min(ta, tb), max(ta, tb))
-            if pair_key in seen_pairs:
-                continue
-            seen_pairs.add(pair_key)
-            deduped.append(c)
+
+        while len(deduped) < target:
+            res = await self.session.execute(base_stmt.offset(sql_offset).limit(batch_size))
+            batch = res.scalars().all()
+            if not batch:
+                break
+            sql_offset += len(batch)
+            for c in batch:
+                if not c.claim_a or not c.claim_b:
+                    continue
+                ta = " ".join(c.claim_a.claim_text.strip().lower().split())
+                tb = " ".join(c.claim_b.claim_text.strip().lower().split())
+                pair_key = (min(ta, tb), max(ta, tb))
+                if pair_key in seen_pairs:
+                    continue
+                seen_pairs.add(pair_key)
+                deduped.append(c)
+                if len(deduped) >= target:
+                    break
+            if len(batch) < batch_size:
+                break
 
         return deduped[offset : offset + limit]

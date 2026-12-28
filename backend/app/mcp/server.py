@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import aliased, defer, selectinload
 
 from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus
 from app.db.models.agent import Agent
@@ -570,8 +570,8 @@ async def handle_get_trusted_context(
             )
             .where(ClaimConflict.resolution_status != ConflictStatus.RESOLVED)
             .options(
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
             )
         )
         cf_res = await session.execute(cf_stmt)
@@ -900,8 +900,8 @@ async def handle_check_conflicts(
         .join(ClaimB, ClaimConflict.claim_b_id == ClaimB.id)
         .where(ClaimA.organization_id == org_id, ClaimB.organization_id == org_id)
         .options(
-            selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
-            selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+            selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+            selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
         )
         .limit(50)
     )
@@ -1432,8 +1432,8 @@ async def execute_mcp_resource(
                 ClaimConflict.resolution_status != ConflictStatus.RESOLVED,
             )
             .options(
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
             )
             .limit(20)
         )

@@ -48,6 +48,20 @@ class Document(Base):
             "organization_id",
             "folder_id",
         ),
+        Index(
+            "idx_documents_org_status_created_id",
+            "organization_id",
+            "status",
+            text("created_at DESC"),
+            "id",
+        ),
+        Index(
+            "idx_documents_org_folder_updated_id",
+            "organization_id",
+            "folder_id",
+            text("updated_at DESC"),
+            "id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

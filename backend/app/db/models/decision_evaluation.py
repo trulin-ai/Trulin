@@ -27,6 +27,12 @@ class DecisionEvaluation(Base):
         Index("idx_decision_evaluations_verdict", "verdict"),
         Index("idx_decision_evaluations_created_at", "created_at"),
         Index("idx_decision_evaluations_actor", "actor_id"),
+        Index(
+            "idx_decision_evaluations_org_created_id",
+            "organization_id",
+            text("created_at DESC"),
+            "id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

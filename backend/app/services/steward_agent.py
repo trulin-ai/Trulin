@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from sqlalchemy import select, or_, and_, desc, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from app.db.enums import ClaimStatus, ConflictStatus, RecordStatus, ReviewDecision
 from app.db.models.claim import Claim
@@ -85,8 +85,8 @@ class StewardAgentService:
             .join(Claim, ClaimConflict.claim_a_id == Claim.id)
             .where(Claim.organization_id == organization_id)
             .options(
-                selectinload(ClaimConflict.claim_a),
-                selectinload(ClaimConflict.claim_b),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
             )
         )
         from app.db.repositories.claim_repository import conflict_scope

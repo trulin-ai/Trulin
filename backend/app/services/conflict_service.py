@@ -7,7 +7,7 @@ from typing import Sequence
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from app.conflict_engine.detector import (
     ConflictDetector,
@@ -300,8 +300,8 @@ class ConflictService:
             select(ClaimConflict)
             .where(ClaimConflict.resolution_status == ConflictStatus.HUMAN_REVIEW_REQUIRED)
             .options(
-                selectinload(ClaimConflict.claim_a),
-                selectinload(ClaimConflict.claim_b),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
             )
         )
         if self.visible_ids is not None:
@@ -771,18 +771,21 @@ class ConflictService:
                 if not tenant_allowed:
                     canary_mode = True  # Restrict to safe canary scope if tenant opted out of broad autonomy
 
+        max_batch = settings.autonomous_resolution_max_batch_size or 50
         stmt = (
             select(ClaimConflict)
             .where(ClaimConflict.resolution_status == ConflictStatus.HUMAN_REVIEW_REQUIRED)
+            .order_by(ClaimConflict.created_at.desc(), ClaimConflict.id)
+            .limit(max_batch)
             .options(
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.document_version),
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.trust_scores),
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.validity_records),
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.document_version),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.trust_scores),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.validity_records),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.document_version),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.trust_scores),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.validity_records),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.document_version),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.trust_scores),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.validity_records),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence),
             )
         )
         if organization_id:
@@ -792,11 +795,6 @@ class ConflictService:
             stmt = stmt.where(conflict_scope(self.visible_ids))
         res = await self.session.execute(stmt)
         conflicts = res.scalars().all()
-
-        # Operational Guardrail 3: Rate Limiting / Batch Size Cap
-        max_batch = settings.autonomous_resolution_max_batch_size or 50
-        if len(conflicts) > max_batch:
-            conflicts = conflicts[:max_batch]
 
         auto_resolved_count = 0
         rules_breakdown: dict[str, int] = {}
@@ -1042,8 +1040,8 @@ class ConflictService:
             select(ClaimConflict)
             .where(ClaimConflict.resolution_status == ConflictStatus.HUMAN_REVIEW_REQUIRED)
             .options(
-                selectinload(ClaimConflict.claim_a),
-                selectinload(ClaimConflict.claim_b),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
             )
         )
         if organization_id:

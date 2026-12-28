@@ -35,6 +35,12 @@ class UserActivityLog(Base):
             "idx_activity_action_type",
             "action_type",
         ),
+        Index(
+            "idx_activity_org_created_id",
+            "organization_id",
+            text("created_at DESC"),
+            "id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

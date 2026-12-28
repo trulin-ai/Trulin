@@ -46,6 +46,12 @@ class ClaimConflict(Base):
             "resolution_status",
         ),
         Index(
+            "idx_conflicts_status_created_id",
+            "resolution_status",
+            text("created_at DESC"),
+            "id",
+        ),
+        Index(
             "uq_claim_conflict_pair",
             text("LEAST(claim_a_id, claim_b_id)"),
             text("GREATEST(claim_a_id, claim_b_id)"),

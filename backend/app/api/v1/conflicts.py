@@ -1,6 +1,6 @@
 import uuid
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 from app.db.models.claim import Claim
 from app.db.models.claim_conflict import ClaimConflict
 from app.db.repositories.claim_repository import conflict_scope
@@ -217,7 +217,7 @@ async def resolve_conflict(
         select(ClaimConflict)
         .where(ClaimConflict.id == conflict_id, conflict_scope(visible_ids))
         .options(*(
-            selectinload(side).selectinload(relation)
+            selectinload(side).defer(Claim.embedding).selectinload(relation)
             for side in (ClaimConflict.claim_a, ClaimConflict.claim_b)
             for relation in (Claim.evidence, Claim.validity_records, Claim.trust_scores)
         ))

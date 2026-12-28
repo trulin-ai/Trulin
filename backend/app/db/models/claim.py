@@ -35,6 +35,19 @@ class Claim(Base):
             "idx_claims_status",
             "status",
         ),
+        Index(
+            "idx_claims_org_created_id",
+            "organization_id",
+            text("created_at DESC"),
+            "id",
+        ),
+        Index(
+            "idx_claims_org_status_created_id",
+            "organization_id",
+            "status",
+            text("created_at DESC"),
+            "id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

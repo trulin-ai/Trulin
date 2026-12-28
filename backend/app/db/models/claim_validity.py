@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     text,
 )
@@ -23,6 +24,7 @@ class ClaimValidity(Base):
             "valid_until IS NULL OR valid_from IS NULL OR valid_until > valid_from",
             name="chk_validity_range",
         ),
+        Index("idx_claim_validity_claim_id", "claim_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

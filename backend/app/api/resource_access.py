@@ -152,19 +152,34 @@ def workspace_sources(db, scope):
 
 
 def decision_scope(scope, claim_ids):
-    """Every context item must identify visible evidence. Exclude unbound legacy rows."""
-    from sqlalchemy import String, case, cast, func, literal, or_
+    """Every context item must identify visible evidence. Exclude unbound legacy rows.
+
+    Uses regex-guarded UUID casts so PostgreSQL can look up claims via claims_pkey
+    instead of casting the indexed PK column to text and sequentially scanning claims.
+    """
+    from sqlalchemy import case, cast, func, literal, or_
+    from sqlalchemy.dialects.postgresql import UUID as PG_UUID
     from app.db.models.claim import Claim
     from app.db.models.decision_evaluation import DecisionEvaluation as Decision
 
+    uuid_re = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     items = Decision.context_items
-    array = case((func.json_typeof(items) == 'array', items), else_=literal('[]', type_=items.type))
+    array = case((func.json_typeof(items) == 'array', items), else_=literal([], type_=items.type))
     item = func.json_array_elements(array).table_valued('value').alias('evidence')
+    raw_cid = item.c.value.op('->>')('claim_id')
+    parsed_cid = case(
+        (raw_cid.op('~')(uuid_re), cast(raw_cid, PG_UUID(as_uuid=True))),
+        else_=None,
+    )
     version = item.c.value.op('->>')('claim_version')
+    parsed_vid = case(
+        (version.op('~')(uuid_re), cast(version, PG_UUID(as_uuid=True))),
+        else_=None,
+    )
     matched = select(Claim.id).where(
+        Claim.id == parsed_cid,
         Claim.id.in_(claim_ids),
-        cast(Claim.id, String) == item.c.value.op('->>')('claim_id'),
-        or_(version.is_(None), version == cast(Claim.document_version_id, String)),
+        or_(version.is_(None), Claim.document_version_id == parsed_vid),
     ).correlate(item)
     unsafe = select(1).select_from(item).where(~matched.exists()).correlate(Decision)
     return (Decision.organization_id == scope[0]) & (func.json_array_length(array) > 0) & ~unsafe.exists()

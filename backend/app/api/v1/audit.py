@@ -154,7 +154,11 @@ class DecisionLineageResponse(BaseModel):
 # -------------------------------------------------------------
 # Financial Liability & ROI Engine
 # -------------------------------------------------------------
-def compute_financial_liability(logs: List[DecisionEvaluation]) -> tuple[float, LiabilityBreakdown, int, List[TopPreventedIncident]]:
+def compute_financial_liability(
+    logs: List[Any],
+    *,
+    build_incidents: bool = True,
+) -> tuple[float, LiabilityBreakdown, int, List[TopPreventedIncident]]:
     """Calculates financial liability prevented by gating rogue/unauthorized actions."""
     security_val = 0.0
     financial_val = 0.0
@@ -197,22 +201,24 @@ def compute_financial_liability(logs: List[DecisionEvaluation]) -> tuple[float, 
             else:
                 operational_val += val
 
-            top_incidents.append(
-                TopPreventedIncident(
-                    audit_id=r.audit_id,
-                    decision_prompt=r.decision_prompt,
-                    actor_id=r.actor_id,
-                    actor_role=r.actor_role,
-                    category=category,
-                    liability_prevented_usd=round(val, 2),
-                    verdict=r.verdict,
-                    risk_level=r.risk_level,
-                    created_at=r.created_at.isoformat() if r.created_at else datetime.now(timezone.utc).isoformat(),
+            if build_incidents:
+                top_incidents.append(
+                    TopPreventedIncident(
+                        audit_id=r.audit_id,
+                        decision_prompt=r.decision_prompt,
+                        actor_id=r.actor_id,
+                        actor_role=r.actor_role,
+                        category=category,
+                        liability_prevented_usd=round(val, 2),
+                        verdict=r.verdict,
+                        risk_level=r.risk_level,
+                        created_at=r.created_at.isoformat() if r.created_at else datetime.now(timezone.utc).isoformat(),
+                    )
                 )
-            )
 
-    # Sort top incidents by highest liability saved first
-    top_incidents.sort(key=lambda x: x.liability_prevented_usd, reverse=True)
+    if build_incidents:
+        # Sort top incidents by highest liability saved first
+        top_incidents.sort(key=lambda x: x.liability_prevented_usd, reverse=True)
 
     total_liability = security_val + financial_val + regulatory_val + operational_val
     breakdown = LiabilityBreakdown(
@@ -236,9 +242,16 @@ async def get_audit_summary(
     org_id = scope[0]
     visible = await workspace_claim_ids(scope, db)
     
-    query = select(DecisionEvaluation).where(decision_scope(scope, visible))
+    # Select only the 5 scalar columns needed for summary/liability (skips reasons & context_items JSON)
+    query = select(
+        DecisionEvaluation.verdict,
+        DecisionEvaluation.risk_level,
+        DecisionEvaluation.execution_ms,
+        DecisionEvaluation.decision_prompt,
+        DecisionEvaluation.actor_role,
+    ).where(decision_scope(scope, visible))
     res = await db.execute(query)
-    logs = res.scalars().all()
+    logs = res.all()
 
     total = len(logs)
     if total == 0:
@@ -264,7 +277,9 @@ async def get_audit_summary(
     high_risk_cnt = sum(1 for r in logs if r.risk_level in ("HIGH", "CRITICAL"))
     avg_latency = sum(r.execution_ms for r in logs) / total
 
-    total_liability, breakdown, blocked_cnt_total, _ = compute_financial_liability(logs)
+    total_liability, breakdown, blocked_cnt_total, _ = compute_financial_liability(
+        logs, build_incidents=False
+    )
 
     return AuditSummaryResponse(
         total_decisions=total,
@@ -296,17 +311,17 @@ async def list_audit_logs(
     org_id = scope[0]
     visible = await workspace_claim_ids(scope, db)
     
-    query = select(DecisionEvaluation).where(decision_scope(scope, visible))
+    filters = [decision_scope(scope, visible)]
 
     if verdict and verdict.lower() != "all":
-        query = query.where(DecisionEvaluation.verdict == verdict.upper())
+        filters.append(DecisionEvaluation.verdict == verdict.upper())
 
     if risk and risk.lower() != "all":
-        query = query.where(DecisionEvaluation.risk_level == risk.upper())
+        filters.append(DecisionEvaluation.risk_level == risk.upper())
 
     if search:
         s = search.strip()
-        query = query.where(
+        filters.append(
             or_(
                 DecisionEvaluation.audit_id.ilike(f"%{s}%"),
                 DecisionEvaluation.actor_id.ilike(f"%{s}%"),
@@ -315,16 +330,19 @@ async def list_audit_logs(
             )
         )
 
-    # Order by newest first
-    query = query.order_by(DecisionEvaluation.created_at.desc())
-
-    # Total count query
-    count_query = select(func.count()).select_from(query.subquery())
+    # Direct count query without wrapping full JSON columns in a subquery
+    count_query = select(func.count(DecisionEvaluation.id)).where(*filters)
     total_res = await db.execute(count_query)
     total_count = total_res.scalar_one_or_none() or 0
 
-    # Paginated execution
-    paginated_query = query.offset(offset).limit(limit)
+    # Deterministic tie-breaker ordering matching idx_decision_evaluations_org_created_id
+    paginated_query = (
+        select(DecisionEvaluation)
+        .where(*filters)
+        .order_by(DecisionEvaluation.created_at.desc(), DecisionEvaluation.id)
+        .offset(offset)
+        .limit(limit)
+    )
     res = await db.execute(paginated_query)
     rows = res.scalars().all()
 

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 from sqlalchemy import select, or_, and_, desc
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import aliased, defer, selectinload
 
 from app.db.enums import ClaimStatus, ConflictStatus
 from app.db.models.claim import Claim
@@ -96,8 +96,8 @@ class LineageService:
                 ClaimB.organization_id == organization_id,
             )
             .options(
-                selectinload(ClaimConflict.claim_a),
-                selectinload(ClaimConflict.claim_b),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding),
             )
         )
         res_conflicts = await self.db.execute(stmt_conflicts)
@@ -467,8 +467,8 @@ class LineageService:
             select(ClaimConflict).where(conflict_scope(scoped_claim_ids(organization_id, allowed_folder_ids)))
             .where(or_(ClaimConflict.claim_a_id == claim_id, ClaimConflict.claim_b_id == claim_id))
             .options(
-                selectinload(ClaimConflict.claim_a).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
-                selectinload(ClaimConflict.claim_b).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+                selectinload(ClaimConflict.claim_a).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
+                selectinload(ClaimConflict.claim_b).defer(Claim.embedding).selectinload(Claim.evidence).selectinload(ClaimEvidence.document),
             )
         )
         res_conflicts = await self.db.execute(stmt_conflicts)
