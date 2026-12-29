@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   Braces,
   Check,
@@ -26,8 +26,12 @@ import SpreadsheetViewer from './document_viewers/SpreadsheetViewer';
 import SlideDeckViewer from './document_viewers/SlideDeckViewer';
 import ImageOcrViewer from './document_viewers/ImageOcrViewer';
 import FaithfulHtmlViewer from './document_viewers/FaithfulHtmlViewer';
-import PdfOverlayViewer, { PdfThumbnail } from './document_viewers/PdfOverlayViewer';
-import DocxRawViewer, { DocxThumbnail } from './document_viewers/DocxRawViewer';
+const loadPdfViewer = () => import('./document_viewers/PdfOverlayViewer');
+const loadDocxViewer = () => import('./document_viewers/DocxRawViewer');
+const PdfOverlayViewer = lazy(loadPdfViewer);
+const PdfThumbnail = lazy(() => loadPdfViewer().then((m) => ({ default: m.PdfThumbnail })));
+const DocxRawViewer = lazy(loadDocxViewer);
+const DocxThumbnail = lazy(() => loadDocxViewer().then((m) => ({ default: m.DocxThumbnail })));
 import './DocumentReader.css';
 
 const PAGE_WEIGHT_BUDGET = 2200;
@@ -867,15 +871,17 @@ export default function DocumentReader({
               </div>
             </div>
           ) : (
-            <PdfOverlayViewer
-              fileHref={fileHref}
-              structuredDoc={structuredDoc}
-              claims={claims}
-              zoomPct={displayPct}
-              showOverlay={viewMode === 'overlay'}
-              selectedBlockId={selectedBlockId}
-              onSelectBlock={(bid) => setSelectedBlockId(bid)}
-            />
+            <Suspense fallback={<div style={{ padding: '24px', color: '#64748B', fontSize: '0.85rem' }}>Loading PDF viewer…</div>}>
+              <PdfOverlayViewer
+                fileHref={fileHref}
+                structuredDoc={structuredDoc}
+                claims={claims}
+                zoomPct={displayPct}
+                showOverlay={viewMode === 'overlay'}
+                selectedBlockId={selectedBlockId}
+                onSelectBlock={(bid) => setSelectedBlockId(bid)}
+              />
+            </Suspense>
           )}
         </div>
       ) : viewMode === 'faithful' && structuredDoc ? (
@@ -1073,7 +1079,9 @@ export default function DocumentReader({
                           onClick={() => jumpToPage(pNum)}
                         >
                           <div className="trulin-dv-thumb-sheet" style={{ overflow: 'hidden', padding: 0 }}>
-                            <PdfThumbnail pageProxy={pg} width={84} />
+                            <Suspense fallback={null}>
+                              <PdfThumbnail pageProxy={pg} width={84} />
+                            </Suspense>
                           </div>
                           <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
                             {pNum}
@@ -1094,7 +1102,9 @@ export default function DocumentReader({
                             onClick={() => jumpToPage(pNum)}
                           >
                             <div className="trulin-dv-thumb-sheet" style={{ overflow: 'hidden', padding: 0 }}>
-                              <DocxThumbnail pageEl={pgEl} width={84} />
+                              <Suspense fallback={null}>
+                                <DocxThumbnail pageEl={pgEl} width={84} />
+                              </Suspense>
                             </div>
                             <span className={`trulin-dv-thumb-num ${isActive ? 'is-active-badge' : ''}`}>
                               {pNum}
@@ -1465,30 +1475,34 @@ export default function DocumentReader({
               </div>
             ) : isShowingOriginalPdf ? (
               <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                <PdfOverlayViewer
-                  fileHref={fileHref}
-                  pdfData={originalFileState.pdfBytes}
-                  structuredDoc={structuredDoc}
-                  claims={claims}
-                  zoomPct={displayPct}
-                  showOverlay={false}
-                  selectedBlockId={selectedBlockId}
-                  onSelectBlock={(bid) => setSelectedBlockId(bid)}
-                  onPagesLoaded={setOriginalPdfPages}
-                  onActivePageChange={handleViewerActivePageChange}
-                  pageRefs={originalPageRefs}
-                  background="#F7F5F0"
-                />
+                <Suspense fallback={<div style={{ padding: '24px', color: '#64748B', fontSize: '0.85rem' }}>Loading PDF viewer…</div>}>
+                  <PdfOverlayViewer
+                    fileHref={fileHref}
+                    pdfData={originalFileState.pdfBytes}
+                    structuredDoc={structuredDoc}
+                    claims={claims}
+                    zoomPct={displayPct}
+                    showOverlay={false}
+                    selectedBlockId={selectedBlockId}
+                    onSelectBlock={(bid) => setSelectedBlockId(bid)}
+                    onPagesLoaded={setOriginalPdfPages}
+                    onActivePageChange={handleViewerActivePageChange}
+                    pageRefs={originalPageRefs}
+                    background="#F7F5F0"
+                  />
+                </Suspense>
               </div>
             ) : isShowingOriginalDocx ? (
               <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                <DocxRawViewer
-                  docxData={originalFileState.docxBytes}
-                  zoomPct={displayPct}
-                  onPagesLoaded={setOriginalDocxPages}
-                  onActivePageChange={handleViewerActivePageChange}
-                  pageRefs={originalDocxPageRefs}
-                />
+                <Suspense fallback={<div style={{ padding: '24px', color: '#64748B', fontSize: '0.85rem' }}>Loading DOCX viewer…</div>}>
+                  <DocxRawViewer
+                    docxData={originalFileState.docxBytes}
+                    zoomPct={displayPct}
+                    onPagesLoaded={setOriginalDocxPages}
+                    onActivePageChange={handleViewerActivePageChange}
+                    pageRefs={originalDocxPageRefs}
+                  />
+                </Suspense>
               </div>
             ) : isShowingOriginalImage ? (
               <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>

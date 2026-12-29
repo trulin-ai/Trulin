@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/utils/claimDisplay.test.js src/utils/apiClient.test.js src/utils/verificationDisplay.test.js src/utils/conflictPathways.test.js"
+    "test": "node --test src/utils/claimDisplay.test.js src/utils/apiClient.test.js src/utils/verificationDisplay.test.js src/utils/conflictPathways.test.js src/utils/batchLoader.test.js src/utils/folderTree.test.js src/utils/connectorIconState.test.js src/utils/lazyModalRecovery.test.js src/utils/pb3Optimizations.test.js"
   },
   "dependencies": {
     "@iconify-json/logos": "^1.2.21",

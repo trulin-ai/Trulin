@@ -66,31 +66,70 @@ import {
   BookOpen
 } from 'lucide-react';
 import AuthLandingView from './components/AuthLandingView';
-const UserProfileStudio = lazy(() => import('./components/UserProfileStudio'));
-const TeamAndActivityHub = lazy(() => import('./components/TeamAndActivityHub'));
-const AgentChatPlayground = lazy(() => import('./components/AgentChatPlayground'));
-const LiveIngestionStudio = lazy(() => import('./components/LiveIngestionStudio'));
-const VisualLineageGraph = lazy(() => import('./components/VisualLineageGraph'));
-const ContextCuratorStudio = lazy(() => import('./components/ContextCuratorStudio'));
-const McpIntegrationStudio = lazy(() => import('./components/McpIntegrationStudio'));
-const ConnectDataSourceWizard = lazy(() => import('./components/ConnectDataSourceWizard'));
-const TrulinDocsCenter = lazy(() => import('./components/TrulinDocsCenter'));
-import SignInModal from './components/SignInModal';
-import OrganizationSettingsModal from './components/OrganizationSettingsModal';
-import OrganizationSetupWizardModal from './components/OrganizationSetupWizardModal';
+const loadUserProfileStudio = () => import('./components/UserProfileStudio');
+const loadTeamAndActivityHub = () => import('./components/TeamAndActivityHub');
+const loadAgentChatPlayground = () => import('./components/AgentChatPlayground');
+const loadLiveIngestionStudio = () => import('./components/LiveIngestionStudio');
+const loadVisualLineageGraph = () => import('./components/VisualLineageGraph');
+const loadContextCuratorStudio = () => import('./components/ContextCuratorStudio');
+const loadMcpIntegrationStudio = () => import('./components/McpIntegrationStudio');
+const loadConnectDataSourceWizard = () => import('./components/ConnectDataSourceWizard');
+const loadTrulinDocsCenter = () => import('./components/TrulinDocsCenter');
+const loadLiveConnectorsHub = () => import('./components/LiveConnectorsHub');
+const loadWorkspaceSettingsStudio = () => import('./components/WorkspaceSettingsStudio');
+const loadMillionScaleClaimsGrid = () => import('./components/MillionScaleClaimsGrid');
+const loadDocumentWorkspaceExplorer = () => import('./components/DocumentWorkspaceExplorer');
+
+const UserProfileStudio = lazy(loadUserProfileStudio);
+const TeamAndActivityHub = lazy(loadTeamAndActivityHub);
+const AgentChatPlayground = lazy(loadAgentChatPlayground);
+const LiveIngestionStudio = lazy(loadLiveIngestionStudio);
+const VisualLineageGraph = lazy(loadVisualLineageGraph);
+const ContextCuratorStudio = lazy(loadContextCuratorStudio);
+const McpIntegrationStudio = lazy(loadMcpIntegrationStudio);
+const ConnectDataSourceWizard = lazy(loadConnectDataSourceWizard);
+const TrulinDocsCenter = lazy(loadTrulinDocsCenter);
+import ResilientModalBoundary from './components/ResilientModalBoundary';
+const loadSignInModal = () => import('./components/SignInModal');
+const loadOrganizationSettingsModal = () => import('./components/OrganizationSettingsModal');
+const loadOrganizationSetupWizardModal = () => import('./components/OrganizationSetupWizardModal');
 import HomeOverview from './components/HomeOverview';
-const LiveConnectorsHub = lazy(() => import('./components/LiveConnectorsHub'));
-const WorkspaceSettingsStudio = lazy(() => import('./components/WorkspaceSettingsStudio'));
-import RbacMatrixModal from './components/RbacMatrixModal';
-import ExecutiveRoiModal from './components/ExecutiveRoiModal';
-import ComplianceDossierModal from './components/ComplianceDossierModal';
-import WebhookSettingsModal from './components/WebhookSettingsModal';
-import HitlEscalationModal from './components/HitlEscalationModal';
-import RedTeamModal from './components/RedTeamModal';
-import MerkleVerificationModal from './components/MerkleVerificationModal';
-import AssetInspectorDrawer from './components/AssetInspectorDrawer';
-const MillionScaleClaimsGrid = lazy(() => import('./components/MillionScaleClaimsGrid'));
-const DocumentWorkspaceExplorer = lazy(() => import('./components/DocumentWorkspaceExplorer'));
+const LiveConnectorsHub = lazy(loadLiveConnectorsHub);
+const WorkspaceSettingsStudio = lazy(loadWorkspaceSettingsStudio);
+const loadRbacMatrixModal = () => import('./components/RbacMatrixModal');
+const loadExecutiveRoiModal = () => import('./components/ExecutiveRoiModal');
+const loadComplianceDossierModal = () => import('./components/ComplianceDossierModal');
+const loadWebhookSettingsModal = () => import('./components/WebhookSettingsModal');
+const loadHitlEscalationModal = () => import('./components/HitlEscalationModal');
+const loadRedTeamModal = () => import('./components/RedTeamModal');
+const loadMerkleVerificationModal = () => import('./components/MerkleVerificationModal');
+const loadAssetInspectorDrawer = () => import('./components/AssetInspectorDrawer');
+const MillionScaleClaimsGrid = lazy(loadMillionScaleClaimsGrid);
+const DocumentWorkspaceExplorer = lazy(loadDocumentWorkspaceExplorer);
+
+// JS-module-only hover/focus prefetch (never fetches authenticated API data; ADR-0001 compliant).
+const TAB_CHUNK_LOADERS = {
+  ingestion: loadDocumentWorkspaceExplorer,
+  live_ingestion: loadLiveIngestionStudio,
+  visual_lineage: loadVisualLineageGraph,
+  context_curator: loadContextCuratorStudio,
+  conflicts: loadContextCuratorStudio,
+  playground: loadAgentChatPlayground,
+  integrations: loadMcpIntegrationStudio,
+  team: loadTeamAndActivityHub,
+  profile: loadUserProfileStudio,
+  settings: loadWorkspaceSettingsStudio,
+  docs: loadTrulinDocsCenter,
+};
+const _prefetchedTabChunks = new Set();
+function prefetchTabChunk(tabId) {
+  const loader = TAB_CHUNK_LOADERS[tabId];
+  if (!loader || _prefetchedTabChunks.has(tabId)) return;
+  _prefetchedTabChunks.add(tabId);
+  loader().catch(() => {
+    _prefetchedTabChunks.delete(tabId);
+  });
+}
 import { useAuth, DEFAULT_ENTERPRISE_PERSONAS } from './context/AuthContext';
 import { ENTERPRISE_CONNECTORS, CATALOG_CATEGORIES, getConnectorById } from './utils/connectorsCatalog';
 
@@ -757,6 +796,7 @@ export default function App() {
     organization: authOrg,
     isAuthenticated,
     personas: authPersonas,
+    isAuthModalOpen,
     setIsAuthModalOpen,
     setAuthModalTab,
     loginAsPersona: authLoginAsPersona,
@@ -1718,6 +1758,26 @@ export default function App() {
     }
   };
 
+  const closeScopeBoundModals = () => {
+    setIsSetupWizardOpen(false);
+    setSetupWizardTargetOrg(null);
+    setIsOrgSettingsModalOpen(false);
+    setIsRbacModalOpen(false);
+    setIsRoiModalOpen(false);
+    setIsDossierModalOpen(false);
+    setIsWebhookModalOpen(false);
+    setIsHitlModalOpen(false);
+    setIsRedTeamModalOpen(false);
+    setIsMerkleModalOpen(false);
+    setMerkleSelectedToken(null);
+    setInspectorState({
+      isOpen: false,
+      assetType: 'document',
+      assetId: null,
+      assetTitle: '',
+    });
+  };
+
   const clearProtectedWorkspaceState = () => {
     catalogDeduperRef.current.clear();
     setCatalogConnectors([]);
@@ -1730,10 +1790,17 @@ export default function App() {
     setAuditTotal(0);
     setSelectedAuditLineage(null);
     setSelectedDocForViewer(null);
+    setInspectorState({
+      isOpen: false,
+      assetType: 'document',
+      assetId: null,
+      assetTitle: '',
+    });
   };
-  // A2 / C1: Clear organization-scoped state (including auditSummary & personas) on org/user/token change.
+  // A2 / C1: Clear organization-scoped state (including auditSummary, personas & scope-bound modals) on org/user/token change.
   const clearProtectedOrgState = () => {
     clearProtectedWorkspaceState();
+    closeScopeBoundModals();
     setAuditSummaryState(EMPTY_SCOPED_VALUE);
     setPersonasState(EMPTY_SCOPED_VALUE);
     setActivePersonaState(EMPTY_SCOPED_VALUE);
@@ -1744,7 +1811,6 @@ export default function App() {
     setIngestedDoc(null);
     setExtractedClaims([]);
     setIsLineageModalOpen(false);
-    setMerkleSelectedToken(null);
     setTestConnectionResult(null);
     setDiscoveryError(null);
   };
@@ -3763,6 +3829,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     closeDropdowns();
+                    closeScopeBoundModals();
                     if (authLogout) authLogout();
                   }}
                   style={{
@@ -3904,6 +3971,8 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
+                  onMouseEnter={() => prefetchTabChunk(item.id)}
+                  onFocus={() => prefetchTabChunk(item.id)}
                   onClick={() => { setActiveTab(item.id); setExpandedMenu(item.id); }}
                   style={{
                     padding: '6px 11px',
@@ -5956,48 +6025,61 @@ export default function App() {
       )}
 
       {/* Enterprise Multi-Step Organization Onboarding & Setup Wizard Modal */}
-      <OrganizationSetupWizardModal
+      <ResilientModalBoundary
+        loader={loadOrganizationSetupWizardModal}
         isOpen={isSetupWizardOpen && isAuthenticated}
+        label="Organization Setup Wizard"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsSetupWizardOpen(false)}
-        initialOrg={setupWizardTargetOrg}
-        onSetupComplete={(updatedOrg, newAccessToken, newRefreshToken, setupResult) => {
-          if (!isAuthenticated || setupResult?.superseded) {
-            return;
-          }
-          if (newAccessToken && sessionLifecycle.getSnapshot().token !== newAccessToken) {
-            const req = sessionLifecycle.capture(token || null, authUser?.id || null);
-            if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) {
+        componentProps={{
+          isOpen: isSetupWizardOpen && isAuthenticated,
+          onClose: () => setIsSetupWizardOpen(false),
+          initialOrg: setupWizardTargetOrg,
+          onSetupComplete: (updatedOrg, newAccessToken, newRefreshToken, setupResult) => {
+            if (!isAuthenticated || setupResult?.superseded) {
               return;
             }
-            handleAuthSuccess(
-              {
-                access_token: newAccessToken,
-                refresh_token: newRefreshToken || undefined,
-                user: {
-                  ...(authUser || {}),
-                  organization_id: updatedOrg.id,
-                  organization_name: updatedOrg.name,
+            if (newAccessToken && sessionLifecycle.getSnapshot().token !== newAccessToken) {
+              const req = sessionLifecycle.capture(token || null, authUser?.id || null);
+              if (!sessionLifecycle.isCurrent(req, localStorage.getItem('ctl_token'))) {
+                return;
+              }
+              handleAuthSuccess(
+                {
+                  access_token: newAccessToken,
+                  refresh_token: newRefreshToken || undefined,
+                  user: {
+                    ...(authUser || {}),
+                    organization_id: updatedOrg.id,
+                    organization_name: updatedOrg.name,
+                  },
                 },
-              },
-              { preserveAccountSession: true, activeOrgId: updatedOrg.id }
-            );
-          }
-          setActiveOrg(updatedOrg);
-          setOrganizations(prev => {
-            const exists = prev.some(o => o.id === updatedOrg.id);
-            return exists ? prev.map(o => o.id === updatedOrg.id ? updatedOrg : o) : [...prev, updatedOrg];
-          });
-          localStorage.setItem('context_layer_active_org_id', updatedOrg.id);
-          setOrgSetupRefreshTrigger(prev => prev + 1);
-          fetchOrganizations();
-          fetchHealthAndConflicts(updatedOrg.id);
-          fetchLiveDatabaseRecords(updatedOrg.id);
-          showToast(`Organization '${updatedOrg.name}' setup complete and active!`);
+                { preserveAccountSession: true, activeOrgId: updatedOrg.id }
+              );
+            }
+            setActiveOrg(updatedOrg);
+            setOrganizations(prev => {
+              const exists = prev.some(o => o.id === updatedOrg.id);
+              return exists ? prev.map(o => o.id === updatedOrg.id ? updatedOrg : o) : [...prev, updatedOrg];
+            });
+            localStorage.setItem('context_layer_active_org_id', updatedOrg.id);
+            setOrgSetupRefreshTrigger(prev => prev + 1);
+            fetchOrganizations();
+            fetchHealthAndConflicts(updatedOrg.id);
+            fetchLiveDatabaseRecords(updatedOrg.id);
+            showToast(`Organization '${updatedOrg.name}' setup complete and active!`);
+          },
         }}
       />
 
       {/* Enterprise Authentication & Persona Switching Modal */}
-      <SignInModal />
+      <ResilientModalBoundary
+        loader={loadSignInModal}
+        isOpen={Boolean(isAuthModalOpen)}
+        label="Sign In dialog"
+        scopeKey={`auth:${liveAuthScope.sessionEpoch}`}
+        onClose={() => setIsAuthModalOpen(false)}
+      />
 
       {/* Session Superseded Security Alert Modal (Single Device Policy Enforced) */}
       {sessionSupersededNotice && (
@@ -6120,81 +6202,143 @@ export default function App() {
       )}
 
       {/* Enterprise Organization & Workspace Governance Modal */}
-      <OrganizationSettingsModal
+      <ResilientModalBoundary
+        loader={loadOrganizationSettingsModal}
         isOpen={isOrgSettingsModalOpen}
+        label="Organization Settings"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsOrgSettingsModalOpen(false)}
-        activeOrg={activeOrg}
-        onOrgUpdated={(updated) => {
-          setActiveOrg(updated);
-          fetchOrganizations();
+        componentProps={{
+          isOpen: isOrgSettingsModalOpen,
+          onClose: () => setIsOrgSettingsModalOpen(false),
+          activeOrg,
+          onOrgUpdated: (updated) => {
+            setActiveOrg(updated);
+            fetchOrganizations();
+          },
         }}
       />
 
       {/* Enterprise RBAC & Separation of Duties (SoD) Permissions Matrix Modal */}
-      <RbacMatrixModal
+      <ResilientModalBoundary
+        loader={loadRbacMatrixModal}
         isOpen={isRbacModalOpen}
+        label="RBAC Permissions Matrix"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsRbacModalOpen(false)}
+        componentProps={{
+          isOpen: isRbacModalOpen,
+          onClose: () => setIsRbacModalOpen(false),
+        }}
       />
 
       {/* Executive Financial Liability Prevented & Loss Avoidance ROI Modal */}
-      <ExecutiveRoiModal
-        key={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
+      <ResilientModalBoundary
+        loader={loadExecutiveRoiModal}
         isOpen={isRoiModalOpen}
+        label="Executive ROI Report"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsRoiModalOpen(false)}
-        activeOrg={activeOrg}
-        auditSummary={visibleAuditSummary}
+        componentProps={{
+          isOpen: isRoiModalOpen,
+          onClose: () => setIsRoiModalOpen(false),
+          activeOrg,
+          auditSummary: visibleAuditSummary,
+        }}
       />
 
       {/* Regulatory Compliance Dossier Export Modal (NIST AI 600-1 / EU AI Act) */}
-      <ComplianceDossierModal
+      <ResilientModalBoundary
+        loader={loadComplianceDossierModal}
         isOpen={isDossierModalOpen}
+        label="Compliance Dossier"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsDossierModalOpen(false)}
-        activeOrg={activeOrg}
+        componentProps={{
+          isOpen: isDossierModalOpen,
+          onClose: () => setIsDossierModalOpen(false),
+          activeOrg,
+        }}
       />
 
       {/* Real-Time Webhook & Incident Dispatch Modal (Slack / PagerDuty / MS Teams) */}
-      <WebhookSettingsModal
+      <ResilientModalBoundary
+        loader={loadWebhookSettingsModal}
         isOpen={isWebhookModalOpen}
+        label="Webhook Settings"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsWebhookModalOpen(false)}
-        organizationId={activeOrg?.id}
-        showToast={showToast}
+        componentProps={{
+          isOpen: isWebhookModalOpen,
+          onClose: () => setIsWebhookModalOpen(false),
+          organizationId: activeOrg?.id,
+          showToast,
+        }}
       />
 
       {/* Human-in-the-Loop Decision Escalation Queue (EU AI Act Article 14) */}
-      <HitlEscalationModal
+      <ResilientModalBoundary
+        loader={loadHitlEscalationModal}
         isOpen={isHitlModalOpen}
+        label="HITL Escalation Queue"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsHitlModalOpen(false)}
-        organizationId={activeOrg?.id}
-        showToast={showToast}
+        componentProps={{
+          isOpen: isHitlModalOpen,
+          onClose: () => setIsHitlModalOpen(false),
+          organizationId: activeOrg?.id,
+          showToast,
+        }}
       />
 
       {/* Automated Red-Teaming & Adversarial Prompt Injector (OWASP LLM Top 10) */}
-      <RedTeamModal
+      <ResilientModalBoundary
+        loader={loadRedTeamModal}
         isOpen={isRedTeamModalOpen}
+        label="Red-Team Studio"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsRedTeamModalOpen(false)}
-        organizationId={activeOrg?.id}
-        showToast={showToast}
+        componentProps={{
+          isOpen: isRedTeamModalOpen,
+          onClose: () => setIsRedTeamModalOpen(false),
+          organizationId: activeOrg?.id,
+          showToast,
+        }}
       />
 
       {/* Cryptographic Merkle Tree Audit Ledger & Verifier (EU AI Act Article 12) */}
-      <MerkleVerificationModal
+      <ResilientModalBoundary
+        loader={loadMerkleVerificationModal}
         isOpen={isMerkleModalOpen}
+        label="Merkle Audit Verifier"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}`}
         onClose={() => setIsMerkleModalOpen(false)}
-        initialAuditToken={merkleSelectedToken}
-        organizationId={activeOrg?.id}
-        showToast={showToast}
+        componentProps={{
+          isOpen: isMerkleModalOpen,
+          onClose: () => setIsMerkleModalOpen(false),
+          initialAuditToken: merkleSelectedToken,
+          organizationId: activeOrg?.id,
+          showToast,
+        }}
       />
 
       {/* Interactive Asset Deep-Dive Inspector Drawer (Documents, Connectors, Claims & Conflicts) */}
-      <AssetInspectorDrawer
+      <ResilientModalBoundary
+        loader={loadAssetInspectorDrawer}
         isOpen={inspectorState.isOpen}
+        label="Asset Inspector"
+        scopeKey={`${liveAuthScope.sessionEpoch}:${liveAuthScope.userId || ''}:${liveAuthScope.orgId || ''}:${activeWorkspace?.id || ''}`}
         onClose={() => setInspectorState(prev => ({ ...prev, isOpen: false }))}
-        assetType={inspectorState.assetType}
-        assetId={inspectorState.assetId}
-        assetTitle={inspectorState.assetTitle}
-        onNavigateToCurator={() => {
-          setActiveTab('conflicts');
-          window.history.pushState(null, '', '/conflicts');
+        componentProps={{
+          isOpen: inspectorState.isOpen,
+          onClose: () => setInspectorState(prev => ({ ...prev, isOpen: false })),
+          assetType: inspectorState.assetType,
+          assetId: inspectorState.assetId,
+          assetTitle: inspectorState.assetTitle,
+          onNavigateToCurator: () => {
+            setActiveTab('conflicts');
+            window.history.pushState(null, '', '/conflicts');
+          },
         }}
       />
 

@@ -1,5 +1,10 @@
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import {
+  buildCandidateUrls,
+  selectNextCandidateUrl,
+  sharedIconFailureCache,
+} from '../utils/connectorIconState.js';
 import {
   Database,
   HardDrive,
@@ -130,8 +135,8 @@ const CONNECTOR_LOGOS = {
 
   redshift: ['logos:aws-redshift', 'logos:aws'],
   s3: ['logos:aws-s3', 'logos:aws'],
-  dremio: ['simple-icons:dremio', 'logos:dremio'],
-  bigquery: ['logos:google-bigquery', 'logos:google-cloud'],
+  dremio: [null, null],
+  bigquery: ['logos:google-cloud', 'logos:google-cloud'],
   gcs: ['logos:google-cloud', 'logos:google-cloud'],
   iceberg: ['simple-icons:apacheiceberg', 'logos:apache'],
   synapse: ['logos:azure', 'logos:microsoft'],
@@ -143,7 +148,7 @@ const CONNECTOR_LOGOS = {
   aws_glue: ['logos:aws-glue', 'logos:aws'],
   alteryx: ['simple-icons:alteryx', 'logos:alteryx'],
   coalesce: ['simple-icons:coalesce', 'logos:coalesce'],
-  fivetran: ['simple-icons:fivetran', 'logos:fivetran'],
+  fivetran: [null, null],
   hightouch: ['simple-icons:hightouch', 'logos:hightouch'],
   informatica_cdi: ['simple-icons:informatica', 'logos:informatica'],
   informatica_powercenter: ['simple-icons:informatica', 'logos:informatica'],
@@ -160,8 +165,8 @@ const CONNECTOR_LOGOS = {
   flink_openlineage: ['simple-icons:apacheflink', 'logos:apache-flink'],
   spark_openlineage: ['simple-icons:apachespark', 'logos:apache-spark'],
   astronomer_openlineage: ['simple-icons:astronomer', 'logos:astronomer'],
-  dagster: ['simple-icons:dagster', 'logos:dagster'],
-  generic_openlineage: ['simple-icons:openlineage', 'logos:openlineage'],
+  dagster: [null, null],
+  generic_openlineage: [null, null],
   cloud_composer_openlineage: ['logos:google-cloud', 'logos:google-cloud'],
   dataflow: ['logos:google-cloud', 'logos:google-cloud'],
 
@@ -170,16 +175,16 @@ const CONNECTOR_LOGOS = {
   aiven_kafka: ['simple-icons:aiven', 'logos:aiven'],
   amazon_msk: ['logos:aws-msk', 'logos:aws'],
   apache_kafka: ['simple-icons:apachekafka', 'logos:apache-kafka'],
-  confluent_kafka: ['simple-icons:confluent', 'logos:confluent'],
+  confluent_kafka: ['simple-icons:apachekafka', 'logos:apache-kafka'],
   azure_event_hubs: ['logos:azure', 'logos:microsoft'],
   redpanda_kafka: ['simple-icons:redpanda', 'logos:redpanda'],
-  confluent_schema_registry: ['simple-icons:confluent', 'logos:confluent'],
+  confluent_schema_registry: ['simple-icons:apachekafka', 'logos:apache-kafka'],
 
   // BUSINESS INTELLIGENCE
 
   quicksight: ['logos:aws-quicksight', 'logos:aws'],
   anaplan: ['simple-icons:anaplan', 'logos:anaplan'],
-  domo: ['simple-icons:domo', 'logos:domo'],
+  domo: [null, null],
   cognos: ['simple-icons:ibm', 'logos:ibm'],
   looker: ['simple-icons:looker', 'logos:looker'],
   metabase: ['simple-icons:metabase', 'logos:metabase'],
@@ -205,7 +210,7 @@ const CONNECTOR_LOGOS = {
   ataccama: ['simple-icons:ataccama', null],
   bigid: ['simple-icons:bigid', null],
   bigeye: ['simple-icons:bigeye', null],
-  cyera: ['simple-icons:cyera', null],
+  cyera: [null, null],
   elementary: ['simple-icons:elementary', null],
   google_knowledge_catalog: ['logos:google-cloud', 'logos:google-cloud'],
   immuta: ['simple-icons:immuta', null],
@@ -216,7 +221,7 @@ const CONNECTOR_LOGOS = {
 
   // CRM AND ERP
 
-  glean: ['simple-icons:glean', null],
+  glean: [null, null],
   netsuite: ['simple-icons:oracle', 'logos:oracle'],
   salesforce: ['simple-icons:salesforce', 'logos:salesforce'],
   sap_bw_4hana: ['simple-icons:sap', 'logos:sap'],
@@ -288,34 +293,47 @@ function getIconUrl(iconName) {
 
 export default function ConnectorIcon({
   connector,
-  size = 34
+  size = 34,
+  failureCache = sharedIconFailureCache,
 }) {
   const id = String(connector?.id || '').toLowerCase();
   const name = String(connector?.name || '');
   const category = String(connector?.category || '').toLowerCase();
 
-  const mapping = CONNECTOR_LOGOS[id];
+  const candidates = useMemo(
+    () => buildCandidateUrls(CONNECTOR_LOGOS[id], getIconUrl),
+    [id]
+  );
 
-  const candidates = mapping
-    ? [...new Set(mapping.filter(Boolean).map(getIconUrl))]
-    : [];
-
-  const [failed, setFailed] = useState({
-    id: '',
-    count: 0
+  // Store attempted URLs keyed by connector id so switching connectors resets cleanly
+  // without ever shifting an index into a filtered array.
+  const [attemptState, setAttemptState] = useState({
+    id,
+    attempted: [],
   });
 
-  const failedCount = failed.id === id ? failed.count : 0;
-  const currentUrl = candidates[failedCount];
+  const attempted = attemptState.id === id ? attemptState.attempted : [];
+  const currentUrl = selectNextCandidateUrl(candidates, attempted, failureCache);
 
   const handleError = () => {
-    setFailed(previous => ({
-      id,
-      count: Math.min(
-        previous.id === id ? previous.count + 1 : 1,
-        candidates.length
-      )
-    }));
+    if (!currentUrl) return;
+    // img onError does not expose HTTP status; treat as transient (TTL-bounded) so
+    // temporary outages never permanently suppress otherwise valid vendor icons.
+    failureCache.recordFailure(currentUrl);
+    setAttemptState((previous) => {
+      const prevAttempted = previous.id === id ? previous.attempted : [];
+      if (prevAttempted.includes(currentUrl)) return previous;
+      return {
+        id,
+        attempted: [...prevAttempted, currentUrl],
+      };
+    });
+  };
+
+  const handleLoad = () => {
+    if (currentUrl) {
+      failureCache.recordSuccess(currentUrl);
+    }
   };
 
   if (!currentUrl) {
@@ -351,6 +369,8 @@ export default function ConnectorIcon({
         width={Math.round(size * 0.76)}
         height={Math.round(size * 0.76)}
         loading="lazy"
+        decoding="async"
+        onLoad={handleLoad}
         onError={handleError}
         style={{
           objectFit: 'contain',
