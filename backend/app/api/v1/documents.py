@@ -2189,39 +2189,97 @@ async def get_document_artifacts(
     }
 
 
+async def serialize_documents_with_slim_versions(
+    db: AsyncSession,
+    documents,
+    claims_counts: dict[uuid.UUID, int],
+) -> list[DocumentResponse]:
+    """Serialize document list rows using slim version metadata (no content_uri bodies)."""
+    repo = DocumentRepository(db)
+    doc_ids = [d.id for d in documents]
+    versions_by_doc = await repo.list_slim_versions_for_documents(doc_ids)
+    results: list[DocumentResponse] = []
+    for d in documents:
+        slim_versions = [
+            DocumentVersionResponse(**v)
+            for v in versions_by_doc.get(d.id, [])
+        ]
+        results.append(
+            DocumentResponse(
+                id=d.id,
+                organization_id=d.organization_id,
+                source_id=d.source_id,
+                folder_id=d.folder_id,
+                owner_id=d.owner_id,
+                external_id=d.external_id,
+                title=d.title,
+                document_type=d.document_type,
+                content_uri=None,
+                content_hash=d.content_hash,
+                status=d.status,
+                created_at=d.created_at,
+                updated_at=d.updated_at,
+                versions=slim_versions,
+                claims_count=claims_counts.get(d.id, 0),
+            )
+        )
+    return results
+
+
 @router.get("", response_model=list[DocumentResponse])
 async def list_documents(
+    response: Response,
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
     source_id: uuid.UUID | None = Query(None, description="Optional Source ID filter"),
     limit: int = Query(500, ge=1, le=5000),
     offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, description="Opaque keyset cursor from X-Next-Cursor"),
     include_archived: bool = Query(False, description="Whether to include decommissioned/archived documents"),
     scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
     visible_ids=Depends(workspace_claim_ids),
 ):
+    from app.core.pagination import decode_keyset_cursor, encode_keyset_cursor
+
+    decoded_cursor = None
+    if cursor is not None:
+        if offset > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot combine cursor and offset pagination.",
+            )
+        try:
+            decoded_cursor = decode_keyset_cursor(cursor)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
     repo = DocumentRepository(db)
     eff_source_id = source_id if isinstance(source_id, uuid.UUID) else None
+    fetch_limit = limit + 1 if decoded_cursor is not None or cursor is None else limit
     documents = await repo.list_by_organization(
         workspace_id=scope[1],
         organization_id=organization_id,
         source_id=eff_source_id,
-        limit=limit,
+        limit=fetch_limit,
         offset=offset,
         include_archived=include_archived,
+        cursor=decoded_cursor,
+        load_version_content=False,
     )
+    has_more = len(documents) > limit
+    page_docs = list(documents[:limit])
     valid_docs = [
-        d for d in documents
+        d for d in page_docs
         if include_archived or (d.status.value if hasattr(d.status, "value") else str(d.status)).lower() not in ("deleted", "inactive", "archived")
     ]
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    if has_more and page_docs:
+        last_doc = page_docs[-1]
+        response.headers["X-Next-Cursor"] = encode_keyset_cursor(last_doc.created_at, last_doc.id)
+
     doc_ids = [d.id for d in valid_docs]
     claims_counts = await _get_claims_counts_for_documents(db, doc_ids, visible_ids)
-    results = []
-    for d in valid_docs:
-        model_obj = DocumentResponse.model_validate(d)
-        model_obj.claims_count = claims_counts.get(d.id, 0)
-        results.append(model_obj)
-    return results
+    return await serialize_documents_with_slim_versions(db, valid_docs, claims_counts)
 
 
 @router.get("/{document_id}/blast-radius", dependencies=[Depends(_require_workspace_document)])

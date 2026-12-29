@@ -340,11 +340,11 @@ def test_tr015_all_v1_routes_have_strict_auth_or_explicit_allowlist():
         "Expected documents.batch_router ingestion-status route to be discovered and strict-authenticated"
     )
     assert root_discovered == _EXPECTED_ROOT_ROUTES
-    assert len(v1_discovered) == 197, f"Expected 197 /v1 routes, got {len(v1_discovered)}"
-    assert len(strict_v1) == 162, f"Expected 162 strict /v1 routes, got {len(strict_v1)}"
+    assert len(v1_discovered) == 198, f"Expected 198 /v1 routes, got {len(v1_discovered)}"
+    assert len(strict_v1) == 163, f"Expected 163 strict /v1 routes, got {len(strict_v1)}"
     assert len(allowlisted_v1) == 35, f"Expected 35 allowlisted /v1 routes, got {len(allowlisted_v1)}"
     assert len(root_discovered) == 3, f"Expected 3 root routes, got {len(root_discovered)}"
-    assert len(v1_discovered) + len(root_discovered) == 200
+    assert len(v1_discovered) + len(root_discovered) == 201
 
 
 @pytest.mark.asyncio

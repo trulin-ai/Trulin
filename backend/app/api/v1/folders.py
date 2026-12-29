@@ -136,6 +136,7 @@ async def list_folder_documents(
         include_archived=include_archived,
         limit=limit,
         offset=offset,
+        load_version_content=False,
     )
     total = await doc_repo.count_by_folder_ids(
         organization_id=org_id,
@@ -144,14 +145,13 @@ async def list_folder_documents(
         include_archived=include_archived,
     )
 
-    from app.api.v1.documents import _get_claims_counts_for_documents
+    from app.api.v1.documents import (
+        _get_claims_counts_for_documents,
+        serialize_documents_with_slim_versions,
+    )
     doc_ids = [d.id for d in docs]
     claims_counts = await _get_claims_counts_for_documents(db, doc_ids, await workspace_claim_ids(scope, db))
-    items = []
-    for d in docs:
-        resp = DocumentResponse.model_validate(d)
-        resp.claims_count = claims_counts.get(d.id, 0)
-        items.append(resp)
+    items = await serialize_documents_with_slim_versions(db, docs, claims_counts)
 
     return {
         "folder_id": str(folder_id),

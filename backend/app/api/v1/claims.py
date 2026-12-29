@@ -1,7 +1,7 @@
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_authenticated_permission
@@ -113,24 +113,48 @@ async def get_claim(
 
 @router.get("", response_model=list[ClaimResponse])
 async def list_claims(
+    response: Response,
     organization_id: uuid.UUID = Query(..., description="Organization ID"),
     status: ClaimStatus | None = Query(None, description="Filter by claim status"),
     canonical_only: bool = Query(False, description="Filter to return only canonical operative rules, excluding summaries"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    cursor: str | None = Query(None, description="Opaque keyset cursor from X-Next-Cursor"),
     scope: tuple[uuid.UUID, str] = Depends(folder_scope),
     db: AsyncSession = Depends(get_db),
 ):
+    from fastapi import status as http_status
+    from app.core.pagination import decode_keyset_cursor, encode_keyset_cursor
+
+    decoded_cursor = None
+    if cursor is not None:
+        if offset > 0:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Cannot combine cursor and offset pagination.",
+            )
+        try:
+            decoded_cursor = decode_keyset_cursor(cursor)
+        except ValueError as exc:
+            raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
     repo = ClaimRepository(db)
     claims = await repo.list_by_organization(
         organization_id=organization_id,
         status=status,
         canonical_only=canonical_only,
         scope_filter=claim_folder_scope(scope[0], FolderService(db, scope[1]).folder_ids(scope[0])),
-        limit=limit,
+        limit=limit + 1,
         offset=offset,
+        cursor=decoded_cursor,
     )
-    return [ClaimResponse.model_validate(c) for c in claims]
+    has_more = len(claims) > limit
+    page_claims = list(claims[:limit])
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+    if has_more and page_claims:
+        last_claim = page_claims[-1]
+        response.headers["X-Next-Cursor"] = encode_keyset_cursor(last_claim.created_at, last_claim.id)
+    return [ClaimResponse.model_validate(c) for c in page_claims]
 
 
 @router.get("/lifecycle-summary", status_code=status.HTTP_200_OK)

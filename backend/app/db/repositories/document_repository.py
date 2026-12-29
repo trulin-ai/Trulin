@@ -1,9 +1,10 @@
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
@@ -49,6 +50,8 @@ class DocumentRepository(BaseRepository[Document]):
         offset: int = 0,
         include_archived: bool = False,
         workspace_id: str | None = None,
+        cursor: tuple[datetime, uuid.UUID] | None = None,
+        load_version_content: bool = True,
     ) -> Sequence[Document]:
         stmt = select(Document).where(Document.organization_id == organization_id)
         if workspace_id is not None:
@@ -62,13 +65,76 @@ class DocumentRepository(BaseRepository[Document]):
             )
         if source_id and isinstance(source_id, uuid.UUID):
             stmt = stmt.where(Document.source_id == source_id)
-        stmt = (
-            stmt.order_by(Document.created_at.desc(), Document.id).offset(offset)
-            .limit(limit)
-            .options(selectinload(Document.versions))
-        )
+        if cursor is not None:
+            cursor_ts, cursor_id = cursor
+            # Matches ORDER BY created_at DESC, id ASC exactly.
+            stmt = stmt.where(
+                or_(
+                    Document.created_at < cursor_ts,
+                    and_(Document.created_at == cursor_ts, Document.id > cursor_id),
+                )
+            )
+        stmt = stmt.order_by(Document.created_at.desc(), Document.id.asc())
+        if cursor is None and offset:
+            stmt = stmt.offset(offset)
+        stmt = stmt.limit(limit)
+        if load_version_content:
+            stmt = stmt.options(selectinload(Document.versions))
+        else:
+            # Exclude potentially large document bodies on list queries (detail endpoint loads full content).
+            stmt = stmt.options(
+                load_only(
+                    Document.id,
+                    Document.organization_id,
+                    Document.source_id,
+                    Document.folder_id,
+                    Document.owner_id,
+                    Document.external_id,
+                    Document.title,
+                    Document.document_type,
+                    Document.content_hash,
+                    Document.status,
+                    Document.created_at,
+                    Document.updated_at,
+                )
+            )
         result = await self.session.execute(stmt)
         return result.scalars().all()
+
+    async def list_slim_versions_for_documents(
+        self,
+        document_ids: Sequence[uuid.UUID],
+    ) -> dict[uuid.UUID, list[dict]]:
+        """Fetch DocumentVersion metadata for list views without reading content_uri TEXT bodies."""
+        if not document_ids:
+            return {}
+        stmt = (
+            select(
+                DocumentVersion.id,
+                DocumentVersion.document_id,
+                DocumentVersion.version_number,
+                DocumentVersion.content_hash,
+                DocumentVersion.modified_at,
+                DocumentVersion.is_current,
+                DocumentVersion.created_at,
+            )
+            .where(DocumentVersion.document_id.in_(list(document_ids)))
+            .order_by(DocumentVersion.document_id, DocumentVersion.version_number.desc(), DocumentVersion.id.asc())
+        )
+        rows = (await self.session.execute(stmt)).all()
+        grouped: dict[uuid.UUID, list[dict]] = {}
+        for row in rows:
+            grouped.setdefault(row.document_id, []).append({
+                "id": row.id,
+                "document_id": row.document_id,
+                "version_number": row.version_number,
+                "content_uri": None,
+                "content_hash": row.content_hash,
+                "modified_at": row.modified_at,
+                "is_current": row.is_current,
+                "created_at": row.created_at,
+            })
+        return grouped
 
     async def get_or_create_version_with_dedup(
         self,
@@ -312,6 +378,7 @@ class DocumentRepository(BaseRepository[Document]):
         include_archived: bool = False,
         limit: int = 50,
         offset: int = 0,
+        load_version_content: bool = True,
     ) -> Sequence[Document]:
         stmt = select(Document).where(
             Document.organization_id == organization_id,
@@ -327,8 +394,26 @@ class DocumentRepository(BaseRepository[Document]):
             stmt.order_by(Document.updated_at.desc(), Document.id)
             .offset(offset)
             .limit(limit)
-            .options(selectinload(Document.versions))
         )
+        if load_version_content:
+            stmt = stmt.options(selectinload(Document.versions))
+        else:
+            stmt = stmt.options(
+                load_only(
+                    Document.id,
+                    Document.organization_id,
+                    Document.source_id,
+                    Document.folder_id,
+                    Document.owner_id,
+                    Document.external_id,
+                    Document.title,
+                    Document.document_type,
+                    Document.content_hash,
+                    Document.status,
+                    Document.created_at,
+                    Document.updated_at,
+                )
+            )
         result = await self.session.execute(stmt)
         return result.scalars().all()
 

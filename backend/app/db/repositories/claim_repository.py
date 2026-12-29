@@ -1,7 +1,8 @@
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
@@ -106,6 +107,7 @@ class ClaimRepository(BaseRepository[Claim]):
         offset: int = 0,
         scope_filter=None,
         include_embedding: bool = False,
+        cursor: tuple[datetime, uuid.UUID] | None = None,
     ) -> Sequence[Claim]:
         stmt = select(Claim).where(Claim.organization_id == organization_id)
         if scope_filter is not None:
@@ -114,6 +116,14 @@ class ClaimRepository(BaseRepository[Claim]):
             stmt = stmt.where(Claim.status == status)
         if canonical_only:
             stmt = stmt.where(Claim.claim_type != "derived_summary")
+        if cursor is not None:
+            cursor_ts, cursor_id = cursor
+            stmt = stmt.where(
+                or_(
+                    Claim.created_at < cursor_ts,
+                    and_(Claim.created_at == cursor_ts, Claim.id > cursor_id),
+                )
+            )
         opts = [
             selectinload(Claim.evidence),
             selectinload(Claim.validity_records),
@@ -121,7 +131,10 @@ class ClaimRepository(BaseRepository[Claim]):
         ]
         if not include_embedding:
             opts.append(defer(Claim.embedding))
-        stmt = stmt.order_by(Claim.created_at.desc(), Claim.id).offset(offset).limit(limit).options(*opts)
+        stmt = stmt.order_by(Claim.created_at.desc(), Claim.id.asc())
+        if cursor is None and offset:
+            stmt = stmt.offset(offset)
+        stmt = stmt.limit(limit).options(*opts)
         result = await self.session.execute(stmt)
         return result.scalars().all()
 

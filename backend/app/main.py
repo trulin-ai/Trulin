@@ -183,21 +183,37 @@ async def health():
 
 @app.get("/ready")
 async def ready():
-    """Readiness probe: verifies database connectivity."""
+    """Readiness probe: verifies database connectivity and exposes privacy-safe pool stats."""
+    from sqlalchemy.pool import NullPool
+    from app.db.database import engine
+
     try:
         async with AsyncSessionLocal() as session:
             result = await session.execute(text("SELECT 1"))
             if result.scalar() != 1:
                 raise RuntimeError("Database check failed")
-    except Exception as exc:
+    except Exception:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database unavailable.",
         )
+
+    pool = engine.sync_engine.pool
+    if isinstance(pool, NullPool):
+        pool_stats = {"type": "NullPool"}
+    else:
+        pool_stats = {
+            "type": type(pool).__name__,
+            "pool_size": pool.size(),
+            "checked_in": pool.checkedin(),
+            "checked_out": pool.checkedout(),
+            "overflow": pool.overflow(),
+        }
     return {
         "status": "ready",
         "database": True,
         "app_env": settings.app_env,
+        "pool": pool_stats,
     }
 
 

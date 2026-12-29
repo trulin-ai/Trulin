@@ -31,14 +31,17 @@ if (settings.app_env or "").strip().lower() == "test":
         connect_args=connect_args,
     )
 else:
+    pooled_connect_args = dict(connect_args)
+    pooled_connect_args.setdefault("timeout", 10)
     engine = create_async_engine(
         settings.database_url,
         echo=False,
         pool_pre_ping=True,
         pool_size=10,
         max_overflow=20,
+        pool_timeout=10,
         pool_recycle=1800,
-        connect_args=connect_args,
+        connect_args=pooled_connect_args,
     )
 
 
