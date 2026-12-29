@@ -337,11 +337,11 @@ export default function HomeOverview({
   const blockCount = Number(stats.auditSummary?.block_count) || 0;
   const clarifyCount = Number(stats.auditSummary?.clarify_count) || 0;
   const allowRatePct =
-    stats.auditSummary?.allow_rate_pct != null
+    totalDecisions > 0 && stats.auditSummary?.allow_rate_pct != null
       ? Number(stats.auditSummary.allow_rate_pct)
       : null;
   const avgLatencyMs =
-    stats.auditSummary?.avg_latency_ms != null
+    totalDecisions > 0 && stats.auditSummary?.avg_latency_ms != null
       ? Math.round(stats.auditSummary.avg_latency_ms)
       : null;
 
@@ -350,7 +350,7 @@ export default function HomeOverview({
       ? Math.round(stats.qualityMetrics.citation_accuracy * 100)
       : null;
 
-  const overallSafetyPct = allowRatePct ?? citationAccuracyPct ?? 100;
+  const overallSafetyPct = allowRatePct ?? citationAccuracyPct ?? null;
 
   const effectiveRightMode =
     rightMode === 'auto'
@@ -554,16 +554,16 @@ export default function HomeOverview({
           },
           {
             title: 'Decision Safety',
-            value: stats.loading ? '—' : `${overallSafetyPct}%`,
+            value: stats.loading ? '—' : overallSafetyPct !== null ? `${overallSafetyPct}%` : '—',
             sub:
-              avgLatencyMs !== null
-                ? `${avgLatencyMs}ms avg latency • ${blockCount} blocked`
-                : 'Citation & guardrail accuracy',
+              totalDecisions === 0 && citationAccuracyPct === null
+                ? 'No audited decisions yet'
+                : avgLatencyMs !== null
+                  ? `${avgLatencyMs}ms avg latency • ${blockCount} blocked`
+                  : 'Citation & guardrail accuracy',
             icon: BarChart3,
             iconBg: '#D1FAE5',
             iconColor: '#059669',
-            sparkColor: '#10B981',
-            sparkId: 'spark-safety',
             onClick: () => onNavigate?.('audit'),
           },
         ].map((card) => {
@@ -616,7 +616,6 @@ export default function HomeOverview({
                   </div>
                 </div>
               </div>
-              <MiniSparkline color={card.sparkColor} id={card.sparkId} />
             </button>
           );
         })}
@@ -688,7 +687,9 @@ export default function HomeOverview({
                 Zero open conflicts, escalations, or stale claims
               </div>
               <div style={{ fontSize: '0.76rem', color: '#64748B' }}>
-                Policy contradictions, high-risk tool approvals, and drifted claims appear here.
+                {stats.documentsCount === 0
+                  ? 'Upload a document to begin conflict, approval, and drift monitoring.'
+                  : 'Policy contradictions, high-risk tool approvals, and drifted claims appear here.'}
               </div>
             </div>
           ) : (

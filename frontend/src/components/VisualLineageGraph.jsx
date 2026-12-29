@@ -2154,7 +2154,10 @@ export default function VisualLineageGraph({
       .then((res) => (res.ok ? res.json() : null))
       .then((doc) => {
         if (cancelled) return;
-        const text = doc?.versions?.[0]?.content_uri || '';
+        const currentVer = Array.isArray(doc?.versions)
+          ? doc.versions.find((v) => v?.is_current) || doc.versions[0]
+          : null;
+        const text = doc?.content_uri || currentVer?.content_uri || '';
         setDocContentCache((prev) => ({ ...prev, [rawDocId]: text }));
       })
       .catch(() => {})
@@ -2680,10 +2683,15 @@ export default function VisualLineageGraph({
           const isDoc = selectedAsset360.mode === 'document';
           const nodeData = selectedAsset360.node.data || {};
           const docId = nodeData.doc_id || String(selectedAsset360.node.id || '').replace(/^doc_/, '');
-          const contentHash = nodeData.content_hash || 'e8f7a912b404d09c31405eb62a71f008432a';
+          const contentHash = nodeData.content_hash || null;
           const versions = nodeData.versions || [];
           const latestVer = versions.length > 0 ? versions[0] : null;
-          const trustPercent = selectedAsset360.activeConflicts.length === 0 ? 98 : Math.max(72, 98 - (selectedAsset360.activeConflicts.length * 4));
+          const claimScores = (selectedAsset360.claims || [])
+            .map((c) => c?.trust_score ?? c?.overall_score ?? c?.data?.trust_score ?? c?.data?.overall_score)
+            .filter((v) => typeof v === 'number' && Number.isFinite(v));
+          const trustPercent = claimScores.length > 0
+            ? Math.round((claimScores.reduce((acc, v) => acc + (v <= 1 ? v * 100 : v), 0) / claimScores.length))
+            : null;
           const verifiedClaimsCount = (selectedAsset360.claims || []).filter(c =>
             c.status === 'verified' || c.status === 'ACTIVE' || !selectedAsset360.activeConflicts.some(conf => conf.claim_a_id === c.id || conf.claim_b_id === c.id)
           ).length;
@@ -2808,11 +2816,11 @@ export default function VisualLineageGraph({
                         },
                         {
                           label: 'Trust Integrity',
-                          value: `${trustPercent}%`,
-                          valueColor: '#16A34A',
-                          badge: trustPercent >= 70 ? 'High Trust' : trustPercent >= 40 ? 'Moderate' : 'Low',
-                          badgeColor: '#059669',
-                          badgeBg: '#ECFDF5'
+                          value: trustPercent !== null ? `${trustPercent}%` : '—',
+                          valueColor: trustPercent === null ? '#64748B' : trustPercent >= 70 ? '#16A34A' : trustPercent >= 40 ? '#D97706' : '#DC2626',
+                          badge: trustPercent === null ? 'No scores yet' : trustPercent >= 70 ? 'High Trust' : trustPercent >= 40 ? 'Moderate' : 'Low',
+                          badgeColor: trustPercent === null ? '#64748B' : trustPercent >= 70 ? '#059669' : trustPercent >= 40 ? '#B45309' : '#B91C1C',
+                          badgeBg: trustPercent === null ? '#F1F5F9' : trustPercent >= 70 ? '#ECFDF5' : trustPercent >= 40 ? '#FEF3C7' : '#FEE2E2'
                         },
                         {
                           label: 'Downstream AI Impact',
@@ -2891,9 +2899,9 @@ export default function VisualLineageGraph({
                       { label: 'Department / Scope', value: nodeData.domain || (activeWorkspace?.label || 'Enterprise Unified') },
                       {
                         label: 'SHA-256 Merkle Hash',
-                        value: contentHash,
-                        isMono: true,
-                        canCopy: true
+                        value: contentHash || 'Unavailable',
+                        isMono: Boolean(contentHash),
+                        canCopy: Boolean(contentHash)
                       }
                     ].map((row, idx, arr) => (
                       <div
@@ -4356,9 +4364,7 @@ export default function VisualLineageGraph({
                           </div>
 
                           <div style={{ borderLeft: '1px solid #334155', paddingLeft: '10px', display: 'flex', alignItems: 'center', gap: '8px', color: '#94A3B8' }}>
-                            <span>Simulated Trust: <strong style={{ color: '#4ADE80' }}>98% (+14%)</strong></span>
-                            <span>•</span>
-                            <span>AI Grounding: <strong style={{ color: '#38BDF8' }}>100% Safe</strong></span>
+                            <span>Draft preview — trust and grounding recalculate after saving</span>
                           </div>
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>

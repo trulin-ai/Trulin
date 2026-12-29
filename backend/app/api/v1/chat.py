@@ -270,8 +270,15 @@ async def _serialize_scoped_session(
             and meta.get("mode") == "conversational"
             and meta.get("answer_status") in {"CONVERSATIONAL", "CLARIFICATION_NEEDED"}
         )
+        is_scoped_abstention = (
+            msg.role == "assistant"
+            and meta.get("mode") == "document_qa"
+            and meta.get("contract_status") == "ABSTAINED"
+            and meta.get("is_abstention") is True
+            and not has_evidence_refs
+        )
         if (not msg_ws or msg_ws not in allowed_workspaces or msg_ws not in visible
-                or (msg.role == "assistant" and not has_evidence_refs and not is_scoped_conversation)):
+                or (msg.role == "assistant" and not has_evidence_refs and not is_scoped_conversation and not is_scoped_abstention)):
             serialized.append(_redact_message_dict(msg, "workspace_access_revoked"))
             continue
         if any((_parse_uuid(raw) not in visible_claims) for raw in c_refs):

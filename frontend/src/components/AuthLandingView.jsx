@@ -50,11 +50,12 @@ export default function AuthLandingView() {
 
   return (
     <div
+      className="trulin-auth-shell"
       style={{
-        height: '100vh',
+        minHeight: '100vh',
         width: '100vw',
-        maxHeight: '100vh',
-        overflow: 'hidden',
+        overflowX: 'hidden',
+        overflowY: 'auto',
         backgroundColor: '#F7F6F2',
         backgroundImage: 'linear-gradient(to right, rgba(0,0,0,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.035) 1px, transparent 1px)',
         backgroundSize: '24px 24px',
@@ -66,8 +67,42 @@ export default function AuthLandingView() {
         fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
       }}
     >
-      {/* Central Floating Portal Card - Expanded Height & Width, Zero Scrolling */}
+      <style>{`
+        .trulin-auth-card {
+          display: grid;
+          grid-template-columns: 400px 1fr;
+        }
+        .trulin-auth-hero {
+          border-right: 1px solid #F0E8DC;
+          padding: 42px 38px;
+        }
+        .trulin-auth-panel {
+          padding: 46px 44px;
+        }
+        @media (max-width: 768px) {
+          .trulin-auth-shell {
+            align-items: flex-start !important;
+            padding: 16px !important;
+          }
+          .trulin-auth-card {
+            grid-template-columns: 1fr !important;
+            max-width: 440px !important;
+          }
+          .trulin-auth-panel {
+            order: 1;
+            padding: 28px 22px !important;
+            border-bottom: 1px solid #F0E8DC;
+          }
+          .trulin-auth-hero {
+            order: 2;
+            border-right: none !important;
+            padding: 24px 22px !important;
+          }
+        }
+      `}</style>
+      {/* Central Floating Portal Card - Responsive across desktop and mobile */}
       <div
+        className="trulin-auth-card"
         style={{
           width: '100%',
           maxWidth: '920px',
@@ -75,8 +110,6 @@ export default function AuthLandingView() {
           borderRadius: '20px',
           border: '1px solid #EBE7DE',
           boxShadow: '0 20px 50px -15px rgba(0, 0, 0, 0.09), 0 0 1px 1px rgba(0,0,0,0.02)',
-          display: 'grid',
-          gridTemplateColumns: '400px 1fr',
           overflow: 'hidden'
         }}
       >
@@ -84,10 +117,9 @@ export default function AuthLandingView() {
         {/* LEFT COLUMN: BRAND HERO (Champagne Cream Gradient)        */}
         {/* ========================================================= */}
         <div
+          className="trulin-auth-hero"
           style={{
             background: 'linear-gradient(180deg, #FFF9F3 0%, #FFF4E8 100%)',
-            borderRight: '1px solid #F0E8DC',
-            padding: '42px 38px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
@@ -216,9 +248,9 @@ export default function AuthLandingView() {
         {/* RIGHT COLUMN: PROFESSIONAL GOOGLE ICON-ONLY SIGN-IN       */}
         {/* ========================================================= */}
         <div
+          className="trulin-auth-panel"
           style={{
             backgroundColor: '#FFFFFF',
-            padding: '46px 44px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',

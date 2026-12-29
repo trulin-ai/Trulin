@@ -1,3 +1,25 @@
+## Product Qualification 1 (PQ1) — Functional Completeness & Product Honesty (2026-12-29)
+
+**Status: PASS — READY FOR FOUNDER COMMIT APPROVAL (₹0 spent; ₹3,000 budget remains).** Independent acceptance: [PRODUCT_QUALIFICATION_BATCH_1_INDEPENDENT_ACCEPTANCE.md](PRODUCT_QUALIFICATION_BATCH_1_INDEPENDENT_ACCEPTANCE.md). Baseline `HEAD`: `3fb48d14cf1ed9d1db5e7e038a0083c039e6d3fe`. Full deliverables: [PRODUCT_QUALIFICATION_PLAN.md](PRODUCT_QUALIFICATION_PLAN.md), [PRODUCT_QUALIFICATION_MATRIX.md](PRODUCT_QUALIFICATION_MATRIX.md), [PRODUCT_QUALIFICATION_BATCH_1_IMPLEMENTATION.md](PRODUCT_QUALIFICATION_BATCH_1_IMPLEMENTATION.md).
+
+- Independent review accepted PQ1-D1 through PQ1-D8. Canonical backend (`1,675 passed, 10 skipped`), frontend (`59 passed`), production build (`1,911 modules`), and browser (`10/11`, with one accurately deferred PQ4 MCP workspace-token contract failure) are retained evidence inspected in this review, not newly executed tests. All 19 implementation-manifest hashes matched; protected frontend hashes, zero staging, unrelated PB3 scripts, cleanup evidence, and `git diff --check` were verified.
+- The frontend PQ1 regression file uses source-pattern assertions; retained browser evidence supplies behavioral coverage for the journeys noted in the acceptance report. The audit summary's `cryptographic_token_verified=true` reflects successful request JWT verification enforced by the endpoint's authentication dependency, not an audit-row statistic.
+- The matrix contains 22 feature rows. Its independently recounted classifications are 8 functional, 4 partially implemented, 4 implemented-but-unverified, 3 simulated/mock, 2 external qualification required, 1 not implemented, and 0 broken. The implementation summary now agrees; accepted row classifications are unchanged. Raw DOCX preview remains PQ2, MCP workspace-token contract PQ4, and Google-only UX plus registration demo seeding PQ5. PQ1 acceptance is not production readiness.
+
+- **8 defects reproduced and fixed (PQ1-D1..PQ1-D8):**
+  - `AuthLandingView.jsx` (**P1**): mobile `390×844` Sign-In button was clipped off-screen (`x: 465`); now stacks responsively with Sign-In first (`in_viewport: true`, `x: 39, w: 312`).
+  - `SmartDocumentCanvas.jsx` (**P1**): removed fabricated hardcoded `AeroVelo Logistics Global — OP-204` SOP fallback text.
+  - `chat.py` (**P1**): narrowed `is_scoped_abstention` exemption (`mode=="document_qa"`, `contract_status=="ABSTAINED"`, `is_abstention is True`, no evidence refs, valid workspace) so real abstained answers stay readable instead of displaying `"workspace or evidence access has been revoked"` while preserving `test_unreferenced_nonconversational_assistant_remains_fail_closed`.
+  - `VisualLineageGraph.jsx` (**P2**): removed fake SHA-256 default hash, fabricated `98%` trust score, and hardcoded `Simulated Trust: 98% (+14%)` / `AI Grounding: 100% Safe` draft banner; fixed `doc?.content_uri || currentVer?.content_uri` fetch precedence.
+  - `HomeOverview.jsx`, `audit.py`, `quality_monitor.py` (**P2**): eliminated fabricated empty-state `Decision Safety: 100%` / `8.5ms avg latency` / `citation_accuracy: 1.0` and static upward `<MiniSparkline>` curves (preserved `cryptographic_token_verified=True` contract in `test_audit_trail.py:20`).
+  - `WebhookSettingsModal.jsx` (**P2**): replaced unverified `< 50ms Async` latency SLA with `Async Queue`.
+- **Recorded non-PQ1 findings:** `POST /v1/mcp/tokens` intentionally requires a root `folders.id` UUID (`mcp.py:1013-1037`) while workspace switcher uses `ws_<hex>` slugs (org-scoped token verified: `TOK_CREATE=OK RAW_LEAKED=False DEL_STATUS=200`); align in PQ4. Raw DOCX MIME/disposition (`documents.py:1675-1681`) remains in PQ2.
+- **Verification & cleanup:**
+  - Live Chrome E2E (`pq1_browser_e2e_v3.mjs`, zero route mocks): **`10/11 PASS`** (`0` HTTP 5xx, `0` unexpected 4xx, `0` page errors, `0` console errors; lone failure is documented `ws_<hex>` MCP token contract mismatch).
+  - Frontend: `npm.cmd test` **`59 passed, 0 failed`**; `npm.cmd run build` **`1,911 modules` (`NPM_BUILD_EXIT=0`)**.
+  - Canonical backend (`scripts/verify_backend.ps1`, `trulin-verify-pq1f-20261229`): `MIGRATIONS_EXIT=0` (`j7e3f4a5b6c8`), `COLLECT_EXIT=0` (`1,685` nodes), **`PYTEST_EXIT=0` — `1,675 passed, 0 failed, 0 errors, 10 skipped, 6 warnings, 5 subtests passed in 145.20s`**.
+  - Cleanup (`docker_cleanup_listing.txt`): `MATCH_COUNT=0 EXIT=0`; `STAGED=0`; `TOKEN_FILES_COUNT=0`; `git diff --check` exit `0`; protected frontend hashes & 3 untracked PB3 v1 scripts unchanged. Next: **PQ2 — Document Processing & Evidence Integrity**.
+
 ## Performance Batch 4 - Independent Acceptance (2026-12-29)
 
 **Verdict: PASS — READY FOR FOUNDER COMMIT APPROVAL.** Independent final review: [PERFORMANCE_BATCH_4_INDEPENDENT_ACCEPTANCE.md](PERFORMANCE_BATCH_4_INDEPENDENT_ACCEPTANCE.md). Baseline `HEAD` matches `cdf489fe804589c6dfa96be41affa581bf12a721`.

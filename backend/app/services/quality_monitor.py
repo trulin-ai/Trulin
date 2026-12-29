@@ -157,7 +157,7 @@ class QualityMonitorService:
                 "answer_accuracy_sample": None,
                 "false_answer_rate": 0.0,
                 "false_abstention_rate": 0.0,
-                "citation_accuracy": 1.0,
+                "citation_accuracy": None,
                 "evidence_precision": None,
                 "condition_recall": None,
                 "latency_p50_ms": 0.0,
@@ -189,7 +189,7 @@ class QualityMonitorService:
             "false_abstention_rate": round(sum(1 for e in events if e.is_false_abstention) / total, 4),
             "citation_accuracy": (
                 round(sum(1 for e in cited_events if e.citation_valid) / len(cited_events), 4)
-                if cited_events else 1.0
+                if cited_events else None
             ),
             "evidence_precision": (
                 round(sum(prec_vals) / len(prec_vals), 4) if prec_vals else None

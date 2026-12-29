@@ -262,10 +262,10 @@ export default function WebhookSettingsModal({
           </div>
           <div style={{ padding: '8px 12px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid var(--border-subtle, #334155)' }}>
             <div style={{ fontSize: '0.68rem', color: 'var(--text-muted, #94A3B8)', textTransform: 'uppercase', fontWeight: 700 }}>
-              Dispatch Latency
+              Dispatch Mode
             </div>
-            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#F59E0B', marginTop: '2px' }}>
-              &lt; 50ms Async
+            <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#F59E0B', marginTop: '4px' }}>
+              Async Queue
             </div>
           </div>
           <div style={{ padding: '8px 12px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid var(--border-subtle, #334155)' }}>
