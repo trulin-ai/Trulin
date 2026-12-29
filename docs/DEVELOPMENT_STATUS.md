@@ -1,3 +1,14 @@
+## Selective Integration from `origin/fix/docker-and-outbound-nat64` (2026-12-29)
+
+**Status: LOCALLY VERIFIED (uncommitted; ready to commit/push on user approval).** Inspected remote branch `origin/fix/docker-and-outbound-nat64` (`acfb357`, branched off stale merge base `3718295`) and selectively ported only the useful, safe fixes onto `main` (`194cd09`) with two hardening improvements (stale branch `DEVELOPMENT_STATUS.md` was NOT copied).
+
+- **[.gitattributes](file:///b:/Trulin/.gitattributes) & [start.sh](file:///b:/Trulin/backend/start.sh):** Added `*.sh text eol=lf` and converted `backend/start.sh` from CRLF (`34/34`) to LF (`CRLF=0, LF=34`) so Linux Docker builds never fail on shell line endings.
+- **[outbound_security.py](file:///b:/Trulin/backend/app/core/outbound_security.py):** Added `_NAT64_WELL_KNOWN_NETWORK` (`64:ff9b::/96`) and `_unwrap_embedded_ipv4()` so Docker Desktop NAT64 public IPv4 targets pass while NAT64-wrapped loopback/private/link-local/metadata/multicast/reserved/unspecified IPs stay blocked. **Hardened beyond `acfb357`:** `validate_ip_addresses()` now unwraps both IPv4-mapped and NAT64 addresses before checking `METADATA_IPS`, blocking metadata endpoints even if a hostname/CIDR is in `connector_allow_private_hosts`.
+- **[docker-compose.yml](file:///b:/Trulin/docker-compose.yml) & [docker-compose.prod.yml](file:///b:/Trulin/docker-compose.prod.yml):** Removed `./database/init.sql` mount from both (Alembic is sole schema initializer; `init.sql` created `VARCHAR(50)` instead of native PostgreSQL enums). Added `APP_ENV=development`, `CORS_ORIGINS`, `SSO_REDIRECT_URI`, backend `healthcheck`, and `depends_on: backend: condition: service_healthy` in `docker-compose.yml`. **Improved beyond `acfb357`:** marked `env_file` entries `required: false` so fresh clones without local `.env` files still validate and run cleanly.
+- **[vite.config.js](file:///b:/Trulin/frontend/vite.config.js):** Added `/health` and `/ready` proxy rules to both `server.proxy` and `preview.proxy`.
+- **[test_live_connectors_production.py](file:///b:/Trulin/backend/tests/unit/test_live_connectors_production.py):** Added `test_nat64_allows_public_and_blocks_restricted_or_metadata`.
+- **Verification:** `docker compose config -q` dev `EXIT=0`, prod `EXIT=0`; `backend/start.sh` `CRLF=0 LF=34`; `git diff --check` `EXIT=0`; protected frontend hashes unchanged; `pytest tests/unit/test_live_connectors_production.py -k "outbound or ssrf or dns or nat64" -v` → **`16 passed, 14 deselected in 4.66s` (`EXIT=0`)**. Not run: full `docker compose up` (left existing local containers untouched) and full canonical backend suite.
+
 ## Performance Batch 3 - Final Modal-Scope Acceptance (2026-12-29)
 
 **Verdict: PASS - READY FOR FOUNDER COMMIT APPROVAL.** Full targeted review: [PERFORMANCE_BATCH_3_INDEPENDENT_ACCEPTANCE.md](PERFORMANCE_BATCH_3_INDEPENDENT_ACCEPTANCE.md). Baseline `HEAD` matched `5975c1e22cfbb82fff8298f79ef76b1be96f959b`.

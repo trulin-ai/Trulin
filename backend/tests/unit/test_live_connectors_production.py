@@ -188,6 +188,28 @@ def test_validate_outbound_url_allows_public_and_explicit_allowlist(monkeypatch)
         validate_outbound_url("http://169.254.169.254/latest/meta-data/", resolve_dns=False)
 
 
+def test_nat64_allows_public_and_blocks_restricted_or_metadata(monkeypatch):
+    # Public IPv4 wrapped in NAT64 well-known prefix 64:ff9b::/96 (Docker Desktop DNS)
+    assert validate_outbound_url("https://[64:ff9b::14cf:4955]/zen", resolve_dns=False)
+    # Restricted IPv4 addresses wrapped in NAT64 must remain blocked
+    for bad_nat64 in (
+        "http://[64:ff9b::7f00:1]/secret",       # 127.0.0.1 loopback
+        "http://[64:ff9b::0a00:1]/internal",     # 10.0.0.1 private
+        "http://[64:ff9b::c0a8:101]/admin",      # 192.168.1.1 private
+        "http://[64:ff9b::a9fe:a9fe]/meta-data", # 169.254.169.254 metadata
+        "http://[64:ff9b::a9fe:aa02]/creds",     # 169.254.170.2 ECS metadata
+    ):
+        with pytest.raises(OutboundNetworkError):
+            validate_outbound_url(bad_nat64, resolve_dns=False)
+
+    # Even if explicitly allowlisted by IP/CIDR, NAT64 and IPv4-mapped metadata stay blocked
+    monkeypatch.setattr(settings, "connector_allow_private_hosts", "64:ff9b::/96,::ffff:169.254.169.254")
+    with pytest.raises(OutboundNetworkError):
+        validate_outbound_url("http://[64:ff9b::a9fe:a9fe]/latest/meta-data/", resolve_dns=False)
+    with pytest.raises(OutboundNetworkError):
+        validate_outbound_url("http://[::ffff:169.254.169.254]/latest/meta-data/", resolve_dns=False)
+
+
 def test_validate_db_target_blocks_private_and_metadata():
     with pytest.raises(OutboundNetworkError):
         validate_db_target("127.0.0.1", 5432, resolve_dns=False)

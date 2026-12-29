@@ -69,9 +69,24 @@ def _is_host_explicitly_allowed(hostname: str) -> bool:
     return False
 
 
+_NAT64_WELL_KNOWN_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
+
+
+def _unwrap_embedded_ipv4(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | None:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if ip in _NAT64_WELL_KNOWN_NETWORK:
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
 def _is_restricted_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return _is_restricted_ip(ip.ipv4_mapped)
+    embedded_v4 = _unwrap_embedded_ipv4(ip)
+    if embedded_v4 is not None:
+        return _is_restricted_ip(embedded_v4)
     if ip in METADATA_IPS:
         return True
     return bool(
@@ -116,7 +131,8 @@ def validate_ip_addresses(
 ) -> None:
     allow_private = _is_host_explicitly_allowed(hostname)
     for ip in ips:
-        if ip in METADATA_IPS:
+        embedded_v4 = _unwrap_embedded_ipv4(ip)
+        if ip in METADATA_IPS or (embedded_v4 is not None and embedded_v4 in METADATA_IPS):
             raise OutboundNetworkError("Access to cloud metadata endpoints is prohibited.")
         if _is_restricted_ip(ip) and not allow_private:
             raise OutboundNetworkError(
