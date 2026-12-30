@@ -90,7 +90,7 @@ class TrustService:
             pass  # Preserve explicit status assigned by Universal Certification Gate
         elif not (version and version.is_current):
             claim.status = ClaimStatus.OUTDATED
-        elif breakdown.overall_score >= 0.70:
+        elif len(claim.evidence) > 0 and breakdown.overall_score >= 0.70:
             claim.status = ClaimStatus.VERIFIED
 
         await self.session.flush()
@@ -181,7 +181,7 @@ class TrustService:
                 pass  # Preserve explicit status assigned by Universal Certification Gate
             elif not (version and version.is_current):
                 claim.status = ClaimStatus.OUTDATED
-            elif breakdown.overall_score >= 0.70:
+            elif len(claim.evidence) > 0 and breakdown.overall_score >= 0.70:
                 claim.status = ClaimStatus.VERIFIED
 
         await self.session.flush()

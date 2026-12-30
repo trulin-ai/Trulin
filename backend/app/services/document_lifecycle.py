@@ -1,13 +1,17 @@
 """Shared document lifecycle locking and guarded canonical artifact publication.
 
-Global lock ordering invariant (to prevent deadlocks across API routes, worker, connectors, and purge):
-  1. Source advisory lock (when creating/attaching/deleting by source): "source:<source_id>"
+Global lock ordering invariant (to prevent deadlocks across API routes, worker, connectors, chat publication, and purge):
+  0. Organization row lock (FOR UPDATE for org/workspace/user/write mutations; FOR SHARE for chat publication)
+  1. Source advisory lock(s) in ascending UUID string order: "source:<source_id>"
+     (exclusive via lock_source for mutations; shared via lock_sources_shared for chat publication)
   2. Optional identity creation advisory lock: "doc-id:<org_id>:<source_id>:<identity_key>"
   3. Document advisory lock(s) in ascending UUID string order: "doc:<document_id>"
-  4. Row locks (FOR UPDATE + populate_existing=True):
-       data_sources -> documents -> document_versions -> ingestion_jobs -> document_storage_cleanups
+     (exclusive via lock_documents for mutations; shared via lock_documents_shared for chat publication)
+  4. Row locks (populate_existing=True):
+       users -> data_sources -> folders -> documents -> document_versions -> claims -> claim_evidence
+       -> claim_validity -> ingestion_jobs -> document_storage_cleanups
 
-Do NOT hold advisory locks across slow parsing, LLM extraction, or network I/O.
+Do NOT hold advisory or row locks across slow parsing, LLM extraction, wording refinement, or network I/O.
 """
 
 from __future__ import annotations
@@ -41,6 +45,21 @@ async def lock_source(db: AsyncSession, source_id: uuid.UUID) -> None:
     )
 
 
+async def lock_source_shared(db: AsyncSession, source_id: uuid.UUID) -> None:
+    """Acquire a shared transaction-scoped advisory lock for a data source (read/publication boundary)."""
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:src_key, 0))"),
+        {"src_key": source_lock_key(source_id)},
+    )
+
+
+async def lock_sources_shared(db: AsyncSession, source_ids: list[uuid.UUID]) -> None:
+    """Acquire shared per-source advisory locks in deterministic ascending UUID order."""
+    unique_sorted = sorted({uuid.UUID(str(s)) for s in source_ids}, key=str)
+    for src_id in unique_sorted:
+        await lock_source_shared(db, src_id)
+
+
 def document_lock_key(document_id: uuid.UUID) -> str:
     """Return the canonical advisory lock identity for a document."""
     return f"doc:{document_id}"
@@ -54,11 +73,26 @@ async def lock_document(db: AsyncSession, document_id: uuid.UUID) -> None:
     )
 
 
+async def lock_document_shared(db: AsyncSession, document_id: uuid.UUID) -> None:
+    """Acquire a shared transaction-scoped advisory lock for a document (read/publication boundary)."""
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:doc_key, 0))"),
+        {"doc_key": document_lock_key(document_id)},
+    )
+
+
 async def lock_documents(db: AsyncSession, document_ids: list[uuid.UUID]) -> None:
     """Acquire per-document advisory locks in deterministic ascending order to prevent deadlocks."""
     unique_sorted = sorted({uuid.UUID(str(d)) for d in document_ids}, key=str)
     for doc_id in unique_sorted:
         await lock_document(db, doc_id)
+
+
+async def lock_documents_shared(db: AsyncSession, document_ids: list[uuid.UUID]) -> None:
+    """Acquire shared per-document advisory locks in deterministic ascending order."""
+    unique_sorted = sorted({uuid.UUID(str(d)) for d in document_ids}, key=str)
+    for doc_id in unique_sorted:
+        await lock_document_shared(db, doc_id)
 
 
 async def lock_document_identity(

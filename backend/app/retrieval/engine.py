@@ -37,7 +37,17 @@ from app.services.claim_gate_evaluator import ClaimGateEvaluator
 
 logger = logging.getLogger(__name__)
 
-_EMBEDDING_CACHE: dict[str, list[float]] = {}
+_EMBEDDING_CACHE: dict[tuple[str, str], list[float]] = {}
+_MAX_EMBEDDING_CACHE_ENTRIES = 2048
+
+
+def _cache_put_embedding(model: str, text: str, emb: list[float]) -> None:
+    if len(_EMBEDDING_CACHE) >= _MAX_EMBEDDING_CACHE_ENTRIES:
+        try:
+            _EMBEDDING_CACHE.pop(next(iter(_EMBEDDING_CACHE)))
+        except StopIteration:
+            pass
+    _EMBEDDING_CACHE[(model, text)] = emb
 
 
 def _cosine_similarity(v1: Sequence[float], v2: Sequence[float]) -> float:
@@ -423,15 +433,16 @@ class ContextRetrievalEngine:
                 await asyncio.sleep(0.25)
         emb_q_ms = round((_time.perf_counter() - t_emb_q0) * 1000, 2)
 
-        # Hydrate hot cache from persisted DB vectors first
+        # Hydrate hot cache from persisted DB vectors first (keyed by model + text)
         missing_claim_objs = []
         cache_hits = 0
         for c in all_claims:
-            if c.claim_text in _EMBEDDING_CACHE:
+            cache_key = (current_emb_model, c.claim_text)
+            if cache_key in _EMBEDDING_CACHE:
                 cache_hits += 1
                 continue
             if c.embedding and (not c.embedding_model or c.embedding_model == current_emb_model):
-                _EMBEDDING_CACHE[c.claim_text] = c.embedding
+                _cache_put_embedding(current_emb_model, c.claim_text, c.embedding)
                 cache_hits += 1
             else:
                 missing_claim_objs.append(c)
@@ -444,7 +455,7 @@ class ContextRetrievalEngine:
                 new_embs = await self.llm.get_embeddings([c.claim_text for c in bounded_missing])
                 for c, emb in zip(bounded_missing, new_embs):
                     if emb:
-                        _EMBEDDING_CACHE[c.claim_text] = emb
+                        _cache_put_embedding(current_emb_model, c.claim_text, emb)
                         c.embedding = emb
                         c.embedding_model = current_emb_model[:120]
                         c.embedding_dim = len(emb)
@@ -484,7 +495,7 @@ class ContextRetrievalEngine:
             lex_score = _compute_lexical_score(
                 claim.claim_text, claim.subject, request_in.query, target_domain, doc_title=c_doc_title
             )
-            claim_emb = _EMBEDDING_CACHE.get(claim.claim_text, [])
+            claim_emb = _EMBEDDING_CACHE.get((current_emb_model, claim.claim_text), [])
             sem_score = _cosine_similarity(query_emb, claim_emb) if query_emb and claim_emb else 0.0
             claim_scores.append({
                 'claim': claim,
@@ -887,6 +898,8 @@ class ContextRetrievalEngine:
                     is_canonical=(claim.claim_type != "derived_summary"),
                     claim_id=str(claim.id),
                     document_id=doc_id,
+                    document_version_id=str(getattr(claim, "document_version_id", None)) if getattr(claim, "document_version_id", None) else None,
+                    version_number=int(claim.document_version.version_number) if getattr(claim, "document_version", None) and getattr(claim.document_version, "version_number", None) is not None else None,
                     evidence_lane=lane,
                     governed_package=gov_pkg,
                 )

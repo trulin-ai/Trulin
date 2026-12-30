@@ -15,6 +15,7 @@ from app.services.webhook_service import dispatch_decision_event
 from app.services.hitl_service import record_hitl_escalation_if_needed
 
 from app.api.resource_access import active_member, workspace_access, workspace_claim_ids, decision_scope
+from app.core.decision_vocabulary import is_intercepted_verdict, is_review_required_verdict
 from app.core.permissions import Permission
 
 router = APIRouter(prefix="/decisions", tags=["decisions"])
@@ -52,7 +53,7 @@ async def evaluate_decision(
     response = await evaluator.evaluate(req, session=db)
 
     # Dispatch incident alert if action was intercepted by policy gate
-    if response.verdict.upper() in ("BLOCK", "REQUIRE_REVIEW", "REVIEW"):
+    if is_intercepted_verdict(response.verdict):
         background_tasks.add_task(
             dispatch_decision_event,
             req=req,
@@ -61,7 +62,7 @@ async def evaluate_decision(
         )
 
     # Queue Human-in-the-Loop escalation for human oversight under EU AI Act Article 14
-    if response.verdict.upper() in ("REQUIRE_REVIEW", "REVIEW"):
+    if is_review_required_verdict(response.verdict):
         audit_id_str = response.audit_id
         background_tasks.add_task(
             record_hitl_escalation_if_needed,

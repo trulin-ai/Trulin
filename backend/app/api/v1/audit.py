@@ -20,6 +20,7 @@ from app.db.models.document import Document
 from app.db.models.organization import Organization
 
 from app.api.resource_access import workspace_access, workspace_claim_ids, decision_scope
+from app.core.decision_vocabulary import expand_verdict_filter, is_intercepted_verdict, is_review_required_verdict
 from app.core.permissions import Permission
 
 router = APIRouter(prefix="/audit", tags=["Audit Trail & Lineage Explorer"])
@@ -169,7 +170,7 @@ def compute_financial_liability(
 
     for r in logs:
         # Actions that were intercepted (BLOCK or REVIEW) prevented financial liability
-        if r.verdict in ("BLOCK", "REQUIRE_REVIEW", "REVIEW"):
+        if is_intercepted_verdict(r.verdict):
             blocked_count += 1
             prompt_lower = (r.decision_prompt or "").lower()
             role_lower = (r.actor_role or "").lower()
@@ -272,7 +273,7 @@ async def get_audit_summary(
 
     allow_cnt = sum(1 for r in logs if r.verdict == "ALLOW")
     block_cnt = sum(1 for r in logs if r.verdict == "BLOCK")
-    review_cnt = sum(1 for r in logs if r.verdict in ("REVIEW", "REQUIRE_REVIEW"))
+    review_cnt = sum(1 for r in logs if is_review_required_verdict(r.verdict))
     clarify_cnt = sum(1 for r in logs if r.verdict == "CLARIFY")
     high_risk_cnt = sum(1 for r in logs if r.risk_level in ("HIGH", "CRITICAL"))
     avg_latency = sum(r.execution_ms for r in logs) / total
@@ -299,7 +300,7 @@ async def get_audit_summary(
 
 @router.get("/logs", response_model=AuditLogListResponse)
 async def list_audit_logs(
-    verdict: Optional[str] = Query(None, description="Filter by verdict: ALLOW, BLOCK, REVIEW, CLARIFY"),
+    verdict: Optional[str] = Query(None, description="Filter by verdict: ALLOW, BLOCK, REQUIRE_REVIEW (legacy REVIEW), CLARIFY"),
     risk: Optional[str] = Query(None, description="Filter by risk: LOW, MEDIUM, HIGH"),
     search: Optional[str] = Query(None, description="Search prompt, actor ID, or audit ID"),
     limit: int = Query(50, ge=1, le=200),
@@ -314,7 +315,11 @@ async def list_audit_logs(
     filters = [decision_scope(scope, visible)]
 
     if verdict and verdict.lower() != "all":
-        filters.append(DecisionEvaluation.verdict == verdict.upper())
+        expanded = expand_verdict_filter(verdict)
+        if len(expanded) == 1:
+            filters.append(DecisionEvaluation.verdict == expanded[0])
+        elif expanded:
+            filters.append(DecisionEvaluation.verdict.in_(expanded))
 
     if risk and risk.lower() != "all":
         filters.append(DecisionEvaluation.risk_level == risk.upper())
@@ -790,7 +795,7 @@ async def get_compliance_dossier(
     total_decisions = len(logs)
     allow_cnt = sum(1 for r in logs if r.verdict == "ALLOW")
     block_cnt = sum(1 for r in logs if r.verdict == "BLOCK")
-    review_cnt = sum(1 for r in logs if r.verdict in ("REVIEW", "REQUIRE_REVIEW"))
+    review_cnt = sum(1 for r in logs if is_review_required_verdict(r.verdict))
     avg_latency = round(sum(r.execution_ms for r in logs) / max(total_decisions, 1), 1)
 
     total_liability, breakdown, blocked_count, _ = compute_financial_liability(logs)

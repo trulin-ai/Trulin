@@ -5,6 +5,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.decision_vocabulary import is_review_required_verdict
 from app.db.database import AsyncSessionLocal
 from app.db.models.hitl_escalation import HitlEscalation
 from app.schemas.decision import DecisionEvaluateRequest, DecisionEvaluateResponse
@@ -65,9 +66,9 @@ async def record_hitl_escalation_if_needed(
     organization_id: uuid.UUID,
     audit_id: str,
 ) -> Optional[HitlEscalation]:
-    """Creates a new HITL escalation item if the decision returned REVIEW or REQUIRE_REVIEW."""
+    """Creates a new HITL escalation item if the decision returned REQUIRE_REVIEW (or legacy REVIEW)."""
     verdict = (decision.verdict or "ALLOW").upper()
-    if verdict not in ("REVIEW", "REQUIRE_REVIEW"):
+    if not is_review_required_verdict(verdict):
         return None
 
     liability_val, category = compute_single_incident_liability(

@@ -49,7 +49,7 @@ async def run_decision_e2e_test():
         assert r_trap.status_code == 200, f"Decision evaluate failed: {r_trap.text}"
         data_trap = r_trap.json()
 
-        assert data_trap["decision"] == "REVIEW"
+        assert data_trap["decision"] == "REQUIRE_REVIEW"
         assert data_trap["validity"] == "INSUFFICIENT"
         assert data_trap["risk"] == "HIGH"
         assert data_trap["preferred_source"] == "policy-service"

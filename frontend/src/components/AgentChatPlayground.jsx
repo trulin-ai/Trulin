@@ -1,6 +1,7 @@
 import { isExpectedAbort } from '../utils/apiClient.js';
 import { resolveVerificationDisplay } from '../utils/verificationDisplay.js';
 import { resolveConflictPathways } from '../utils/conflictPathways.js';
+import { getDecisionDisplay } from '../utils/decisionDisplay.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   MessageSquare, Plus, MoreHorizontal, Search, Trash2, 
@@ -1784,8 +1785,14 @@ export default function AgentChatPlayground({
   const bottomInputRef = useRef(null);
   const fileInputRef = useRef(null);
   const plusMenuRef = useRef(null);
+  const sessionReqRef = useRef(0);
+  const detailReqRef = useRef(0);
+  const streamAbortRef = useRef(null);
+  const activeScopeKeyRef = useRef('');
   const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
   const userId = activePersona?.id || null;
+  const scopeKey = `${orgId}:${activeWorkspace?.id || 'all'}:${userId || 'anon'}`;
+  activeScopeKeyRef.current = scopeKey;
 
   // Copilot Response Mode & Mic Dictation State
   const [selectedMode, setSelectedMode] = useState('quick');
@@ -1882,6 +1889,9 @@ export default function AgentChatPlayground({
 
   // Load chat sessions for active user/persona & workspace
   const loadSessions = async (selectFirst = true) => {
+    const reqId = sessionReqRef.current + 1;
+    sessionReqRef.current = reqId;
+    const reqScope = scopeKey;
     setIsLoadingSessions(true);
     try {
       let url = userId
@@ -1891,8 +1901,10 @@ export default function AgentChatPlayground({
         url += `&workspace_id=${activeWorkspace.id}`;
       }
       const res = await fetch(url);
+      if (sessionReqRef.current !== reqId || activeScopeKeyRef.current !== reqScope) return;
       if (res.ok) {
         const data = await res.json();
+        if (sessionReqRef.current !== reqId || activeScopeKeyRef.current !== reqScope) return;
         const normalized = data.map(s => ({
           ...s,
           title: (s.title || 'Untitled Conversation').replace(/^\[.*?\]\s*/, '')
@@ -1910,21 +1922,46 @@ export default function AgentChatPlayground({
       if (isExpectedAbort(err)) return;
       console.error("Failed to load chat sessions", err);
     } finally {
-      setIsLoadingSessions(false);
+      if (sessionReqRef.current === reqId && activeScopeKeyRef.current === reqScope) {
+        setIsLoadingSessions(false);
+      }
     }
   };
 
-  // Reload sessions whenever active workspace or org changes
+  // Reload sessions whenever active workspace, org, or user changes (synchronously clear stale state first)
   useEffect(() => {
+    sessionReqRef.current += 1;
+    detailReqRef.current += 1;
+    if (streamAbortRef.current) {
+      try { streamAbortRef.current.abort(); } catch {}
+      streamAbortRef.current = null;
+    }
+    setSessions([]);
+    setActiveSessionId(null);
+    setActiveSession(null);
+    setMessages([]);
+    setPilotReviewsByMsgId({});
+    setIsSending(false);
     loadSessions(true);
+    return () => {
+      if (streamAbortRef.current) {
+        try { streamAbortRef.current.abort(); } catch {}
+        streamAbortRef.current = null;
+      }
+    };
   }, [activeWorkspace?.id, orgId, userId]);
 
   // Load a single session details & messages
   const loadSessionDetails = async (sessionId) => {
+    const reqId = detailReqRef.current + 1;
+    detailReqRef.current = reqId;
+    const reqScope = scopeKey;
     try {
       const res = await fetch(`/v1/chat/sessions/${sessionId}`);
+      if (detailReqRef.current !== reqId || activeScopeKeyRef.current !== reqScope) return;
       if (res.ok) {
         const data = await res.json();
+        if (detailReqRef.current !== reqId || activeScopeKeyRef.current !== reqScope) return;
         setActiveSessionId(data.id);
         setActiveSession(data);
         setMessages(data.messages || []);
@@ -1932,7 +1969,7 @@ export default function AgentChatPlayground({
 
         try {
           const pRes = await fetch(`/v1/chat/telemetry/pilot-feedback?session_id=${data.id}`);
-          if (pRes.ok) {
+          if (pRes.ok && detailReqRef.current === reqId && activeScopeKeyRef.current === reqScope) {
             const pData = await pRes.json();
             const map = {};
             (pData.evaluations || []).forEach(ev => {
@@ -2198,11 +2235,20 @@ export default function AgentChatPlayground({
       requested_depth: 'auto',
     });
 
+    const sendScopeKey = scopeKey;
+    const sendDetailGen = detailReqRef.current;
+    if (streamAbortRef.current) {
+      try { streamAbortRef.current.abort(); } catch {}
+    }
+    const streamController = new AbortController();
+    streamAbortRef.current = streamController;
+
     try {
       const streamRes = await fetch(`/v1/chat/sessions/${currentSid}/messages/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payloadBody,
+        signal: streamController.signal,
       });
 
       let result = null;
@@ -2215,6 +2261,10 @@ export default function AgentChatPlayground({
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (activeScopeKeyRef.current !== sendScopeKey || detailReqRef.current !== sendDetailGen) {
+            try { streamController.abort(); } catch {}
+            return;
+          }
           buffer += decoder.decode(value, { stream: true });
           const frames = buffer.split('\n\n');
           buffer = frames.pop() || '';
@@ -2239,8 +2289,13 @@ export default function AgentChatPlayground({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: payloadBody,
+          signal: streamController.signal,
         });
         if (res.ok) result = await res.json();
+      }
+
+      if (activeScopeKeyRef.current !== sendScopeKey || detailReqRef.current !== sendDetailGen) {
+        return;
       }
 
       if (result) {
@@ -2274,12 +2329,44 @@ export default function AgentChatPlayground({
           loadSessions(false);
         }
       } else {
+        setMessages(prev => prev.map(m => m.id === tempAssistantId ? {
+          ...m,
+          content: 'Unable to retrieve a verified response. Please retry.',
+          metadata_json: {
+            answer_status: 'UNVERIFIED',
+            contract_status: 'ABSTAINED',
+            is_abstention: true,
+            answer_verified: false,
+            mcp_eligible: false,
+            citations: [],
+            warnings: ['Request failed or provider unavailable.'],
+          },
+        } : m));
         if (showToast) showToast("Failed to process message with Context Gate");
       }
     } catch (err) {
+      if (isExpectedAbort(err)) return;
       console.error("Failed to send message", err);
+      if (activeScopeKeyRef.current === sendScopeKey && detailReqRef.current === sendDetailGen) {
+        setMessages(prev => prev.map(m => m.id === tempAssistantId ? {
+          ...m,
+          content: 'Unable to retrieve a verified response. Please retry.',
+          metadata_json: {
+            answer_status: 'UNVERIFIED',
+            contract_status: 'ABSTAINED',
+            is_abstention: true,
+            answer_verified: false,
+            mcp_eligible: false,
+            citations: [],
+            warnings: ['Connection error while generating answer.'],
+          },
+        } : m));
+      }
     } finally {
-      setIsSending(false);
+      if (streamAbortRef.current === streamController) {
+        streamAbortRef.current = null;
+        setIsSending(false);
+      }
     }
   };
 
@@ -2863,7 +2950,10 @@ export default function AgentChatPlayground({
                         // -----------------------------------------------------------
                         if (isActionEvaluation) {
                           const actionEval = meta.action_evaluation || {};
-                          const verdict = actionEval.verdict || decision || 'REVIEW';
+                          const rawVerdict = actionEval.verdict || decision || 'REQUIRE_REVIEW';
+                          const decisionDisp = getDecisionDisplay(rawVerdict);
+                          const verdict = decisionDisp.canonical;
+                          const verdictLabel = decisionDisp.label;
                           const riskLevel = actionEval.risk_level || meta.risk_level || 'MEDIUM';
                           const auditId = actionEval.audit_id || meta.audit_id || 'AUD-GOV-ACTION';
                           const reasons = (actionEval.reason ? [actionEval.reason] : (actionEval.missing_requirements || []));
@@ -2888,7 +2978,7 @@ export default function AgentChatPlayground({
                                     border: `1px solid ${verdict === 'ALLOW' ? '#86EFAC' : verdict === 'BLOCK' ? '#FCA5A5' : '#FDE68A'}`
                                   }}>
                                     {verdict === 'ALLOW' ? <ShieldCheck size={13} color="#15803D" /> : verdict === 'BLOCK' ? <AlertTriangle size={13} color="#B91C1C" /> : <Scale size={13} color="#B45309" />}
-                                    <span>DECISION GOVERNANCE — {verdict}</span>
+                                    <span>DECISION GOVERNANCE — {verdictLabel}</span>
                                   </span>
                                   <span style={{
                                     fontSize: '0.68rem',
@@ -2921,7 +3011,7 @@ export default function AgentChatPlayground({
                                 <div>
                                   <span style={{ color: '#64748B' }}>Policy Verdict: </span>
                                   <strong style={{ color: verdict === 'ALLOW' ? '#15803D' : verdict === 'BLOCK' ? '#DC2626' : '#D97706' }}>
-                                    {verdict}
+                                    {verdictLabel}
                                   </strong>
                                 </div>
                                 <span style={{ color: '#CBD5E1' }}>|</span>

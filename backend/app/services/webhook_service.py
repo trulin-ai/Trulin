@@ -16,6 +16,7 @@ from app.core.outbound_security import (
     _build_pinned_request_target,
     resolve_and_pin_outbound_url,
 )
+from app.core.decision_vocabulary import is_intercepted_verdict, is_review_required_verdict
 from app.db.database import AsyncSessionLocal
 from app.db.models.webhook import WebhookDispatchLog, WebhookSubscription
 from app.schemas.decision import DecisionEvaluateRequest, DecisionEvaluateResponse
@@ -246,9 +247,9 @@ async def dispatch_decision_event(
     decision: DecisionEvaluateResponse,
     organization_id: uuid.UUID,
 ) -> None:
-    """Background task executed when a decision is evaluated as BLOCK or REVIEW."""
+    """Background task executed when a decision is evaluated as BLOCK or REQUIRE_REVIEW (legacy REVIEW)."""
     verdict = decision.verdict.upper()
-    if verdict not in ("BLOCK", "REQUIRE_REVIEW", "REVIEW"):
+    if not is_intercepted_verdict(verdict):
         return
 
     # 1. Compute loss avoidance and risk category
@@ -290,7 +291,7 @@ async def dispatch_decision_event(
             # Check verdict filters
             if verdict == "BLOCK" and not wh.trigger_on_block:
                 continue
-            if verdict in ("REVIEW", "REQUIRE_REVIEW") and not wh.trigger_on_review:
+            if is_review_required_verdict(verdict) and not wh.trigger_on_review:
                 continue
 
             # Check liability threshold

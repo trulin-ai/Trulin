@@ -179,6 +179,8 @@ class ChatService:
             content=content,
             metadata_json={"author": user_name, "role": user_role, "workspace_id": workspace_id, "domain": domain},
         )
+        user_msg_dict = user_msg.to_dict()
+        saved_session_title = (session_obj.title or "").strip() if session_obj else ""
 
         effective_domain = domain or (session_obj.domain if session_obj else None) or "global"
         effective_workspace = workspace_id or (session_obj.workspace_id if session_obj else None) or "all"
@@ -256,8 +258,8 @@ class ChatService:
             await self.session.commit()
             return {
                 "session_id": str(session_id),
-                "session_title": session_obj.title if session_obj and effective_workspace != "all" else "New Conversation",
-                "user_message": user_msg.to_dict(),
+                "session_title": saved_session_title if effective_workspace != "all" else "New Conversation",
+                "user_message": user_msg_dict,
                 "assistant_message": assistant_msg.to_dict(),
             }
 
@@ -302,7 +304,12 @@ class ChatService:
                 metadata_json=assistant_meta,
             )
             await self.session.commit()
-            return assistant_msg
+            return {
+                "session_id": str(session_id),
+                "session_title": saved_session_title if effective_workspace != "all" else "New Conversation",
+                "user_message": user_msg_dict,
+                "assistant_message": assistant_msg.to_dict(),
+            }
 
         t_rw0 = time.perf_counter()
         timeout_stage: str | None = None
@@ -343,6 +350,12 @@ class ChatService:
         context_res = await retrieval_engine.query_context(context_req)
         retrieval_ms = round((time.perf_counter() - t_ret0) * 1000, 2)
 
+        # Release any implicit FK FOR KEY SHARE locks acquired by ContextRetrievalEngine
+        # (agents / agent_requests / agent_context_items) BEFORE slow LLM refinement,
+        # decision evaluation, or answer verification. Final publication acquires short
+        # locked revalidation immediately prior to assistant-message commit.
+        await self.session.commit()
+
         rel_meta = getattr(context_res, "relevance_metadata", None) or {}
         if rel_meta.get("retrieval_degraded") and rel_meta.get("embedding_source") in ("hash_fallback", "unavailable"):
             degraded_msg = (
@@ -372,8 +385,8 @@ class ChatService:
             await self.session.commit()
             return {
                 "session_id": str(session_id),
-                "session_title": session_obj.title if session_obj and effective_workspace != "all" else "New Conversation",
-                "user_message": user_msg.to_dict(),
+                "session_title": saved_session_title if effective_workspace != "all" else "New Conversation",
+                "user_message": user_msg_dict,
                 "assistant_message": assistant_msg.to_dict(),
             }
 
@@ -383,7 +396,7 @@ class ChatService:
 
         avg_trust = (
             sum(float(item.trust_score) for item in included_claims) / len(included_claims)
-            if included_claims else 0.50
+            if included_claims else 0.0
         )
 
         # 6. Formulate citations with full provenance (deduplicating identical claim statements)
@@ -399,6 +412,8 @@ class ChatService:
                 "source_index": len(citations) + 1,
                 "claim_id": item.claim_id,
                 "document_id": item.document_id,
+                "document_version_id": getattr(item, "document_version_id", None),
+                "version_number": getattr(item, "version_number", None),
                 "folder_name": getattr(item.source, "folder_name", None) or (item.governed_package.folder_name if item.governed_package else None) or "Enterprise Policies",
                 "folder_id": getattr(item.source, "folder_id", None) or (item.governed_package.folder_id if item.governed_package else None),
                 "evidence_lane": getattr(item, "evidence_lane", "canonical"),
@@ -443,6 +458,8 @@ class ChatService:
                     source=item.source.document if item.source else "Knowledge Base",
                     authority_level=int(float(item.trust_score) * 100),
                     scope=effective_domain,
+                    claim_id=str(item.claim_id) if getattr(item, "claim_id", None) else None,
+                    claim_version=str(item.document_version_id) if getattr(item, "document_version_id", None) else None,
                 )
                 for item in included_claims
             ]
@@ -464,7 +481,7 @@ class ChatService:
                     "_TimeoutEval",
                     (),
                     {
-                        "decision": "REVIEW",
+                        "decision": "REQUIRE_REVIEW",
                         "risk": "MEDIUM",
                         "audit_id": f"timeout_{uuid.uuid4().hex[:8]}",
                         "reasons": ["Decision evaluation timed out after 12s; escalated for human review."],
@@ -565,16 +582,16 @@ class ChatService:
                 confidence = 0.0
                 citations = []
             elif answer_status == "DISPUTED":
-                decision = "REVIEW"
+                decision = "REQUIRE_REVIEW"
                 confidence = round(avg_trust * 0.85, 2)
             elif structured_contract.status == "PARTIAL" or answer_status == "PARTIALLY_GROUNDED":
-                decision = "REVIEW"
+                decision = "REQUIRE_REVIEW"
                 confidence = round(min(0.75, avg_trust), 2)
             elif answer_status == "VERIFIED":
                 decision = "ANSWERED"
                 confidence = round(float(structured_contract.grounding_score or avg_trust), 2)
             else:
-                decision = "REVIEW"
+                decision = "REQUIRE_REVIEW"
                 confidence = round(avg_trust, 2)
 
             if citations and not has_conflicts:
@@ -654,12 +671,29 @@ class ChatService:
             citations = []
         else:
             try:
+                if mode == "action_evaluation" and "eval_res" in locals():
+                    ver_ctx = AnswerVerifier.build_context_from_decision(
+                        eval_res,
+                        citations=citations,
+                        workspace_id=effective_workspace,
+                        has_conflicts=has_conflicts,
+                    )
+                elif structured_contract is not None:
+                    ver_ctx = AnswerVerifier.build_context_from_contract(
+                        structured_contract,
+                        citations=citations,
+                        workspace_id=effective_workspace,
+                        has_conflicts=has_conflicts,
+                    )
+                else:
+                    ver_ctx = None
                 verification_result = AnswerVerifier.verify(
                     synthesized_answer=synthesized_answer,
                     citations=citations,
                     has_conflicts=has_conflicts,
                     mode=mode,
                     evaluated_action=content if mode == "action_evaluation" else None,
+                    verification_context=ver_ctx,
                 )
             except Exception as ver_exc:
                 logger.warning("AnswerVerifier failed closed: %s", ver_exc)
@@ -679,6 +713,34 @@ class ChatService:
             decision = "CLARIFY"
             citations = []
 
+        # 8. Atomic publication critical section:
+        # Revalidate active citations and caller authorization under shared PostgreSQL locks
+        # (strictly following the global lock hierarchy), persist the assistant message,
+        # update smart title, and commit in the SAME short transaction.
+        evidence_revoked_mid_gen = False
+        if citations and verification_result.is_verified and not is_server_abstention:
+            still_valid = await self._revalidate_active_citations(
+                organization_id=organization_id,
+                user_id=user_id,
+                workspace_id=effective_workspace,
+                citations=citations,
+            )
+            if not still_valid:
+                evidence_revoked_mid_gen = True
+                synthesized_answer = (
+                    "Underlying evidence changed or access was revoked while generating this answer. "
+                    "Please retry to evaluate current authorized sources."
+                )
+                answer_status = "ABSTAINED"
+                confidence = 0.0
+                decision = "CLARIFY"
+                citations = []
+                verification_result = AnswerVerifier.build_application_abstention(
+                    status="ABSTAINED",
+                    reason="Evidence or authorization changed during answer generation.",
+                )
+                warnings.append("Evidence or authorization changed during answer generation.")
+
         if verification_result.hallucination_warnings:
             for hw in verification_result.hallucination_warnings:
                 if hw not in warnings:
@@ -689,9 +751,9 @@ class ChatService:
             "resolved_query": resolved_query if resolved_query != content else None,
             "answer_status": answer_status,
             "decision": decision,
-            "is_abstention": bool(is_server_abstention or not verification_result.is_verified),
-            "answer_verified": bool(verification_result.is_verified and not is_server_abstention),
-            "mcp_eligible": bool(verification_result.is_verified and not is_server_abstention and len(citations) > 0),
+            "is_abstention": bool(is_server_abstention or evidence_revoked_mid_gen or not verification_result.is_verified),
+            "answer_verified": bool(verification_result.is_verified and not is_server_abstention and not evidence_revoked_mid_gen),
+            "mcp_eligible": bool(verification_result.is_verified and not is_server_abstention and not evidence_revoked_mid_gen and len(citations) > 0),
             "risk_level": risk_level,
             "retrieved_claim_ids": retrieved_claim_ids,
             "selected_sources": [c.get("source_title") for c in citations],
@@ -762,35 +824,298 @@ class ChatService:
 
         metadata_json["workspace_id"] = effective_workspace
 
-        # 8. Store assistant message in DB
-        assistant_msg = await self.repo.add_message(
-            session_id=session_id,
-            role="assistant",
-            content=synthesized_answer,
-            metadata_json=metadata_json,
-        )
+        # 9. Store assistant message & auto-assign smart title inside the SAME locked transaction
+        try:
+            assistant_msg = await self.repo.add_message(
+                session_id=session_id,
+                role="assistant",
+                content=synthesized_answer,
+                metadata_json=metadata_json,
+            )
 
-        # 9. Auto-assign smart title if current title is generic or blank
-        current_title = (session_obj.title or "").strip() if session_obj else ""
-        is_generic_title = (
-            not current_title
-            or current_title in ("New Conversation", "Untitled Conversation")
-            or current_title.endswith("New Conversation")
-            or current_title.startswith("[")
-        )
-        if effective_workspace == "all":
-            current_title = "Workspace conversation"
-        elif is_generic_title and session_obj:
-            smart_title = self.generate_smart_title(content)
-            if smart_title and smart_title != "New Conversation":
-                session_obj.title = smart_title
-                current_title = smart_title
+            current_title = saved_session_title
+            is_generic_title = (
+                not current_title
+                or current_title in ("New Conversation", "Untitled Conversation")
+                or current_title.endswith("New Conversation")
+                or current_title.startswith("[")
+            )
+            if effective_workspace == "all":
+                current_title = "Workspace conversation"
+            elif is_generic_title and session_obj is not None:
+                from app.db.models.chat import ChatSession
+                fresh_session = await self.session.get(ChatSession, session_id)
+                if fresh_session is not None:
+                    smart_title = self.generate_smart_title(content)
+                    if smart_title and smart_title != "New Conversation":
+                        fresh_session.title = smart_title
+                        current_title = smart_title
 
-        await self.session.commit()
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
 
         return {
             "session_id": str(session_id),
             "session_title": current_title,
-            "user_message": user_msg.to_dict(),
+            "user_message": user_msg_dict,
             "assistant_message": assistant_msg.to_dict(),
         }
+
+    async def _revalidate_active_citations(
+        self,
+        *,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID | None,
+        workspace_id: str,
+        citations: list[dict[str, Any]],
+    ) -> bool:
+        """Atomically lock and verify caller auth, version provenance, and evidence freshness.
+
+        Acquires shared PostgreSQL locks strictly following the global acyclic lock hierarchy:
+          Organization (FOR SHARE) -> source:<id> (shared asc) -> doc:<id> (shared asc)
+          -> users -> claims -> document_versions -> documents -> data_sources
+          -> folders -> claim_evidence -> claim_validity (all FOR SHARE + populate_existing=True).
+
+        Locks remain held until the caller commits or rolls back the assistant message insert.
+        """
+        from datetime import datetime, timezone
+        from sqlalchemy import select
+        from app.core.permissions import Permission, has_permission
+        from app.db.enums import ClaimStatus, OrganizationStatus, RecordStatus
+        from app.db.models.claim import Claim
+        from app.db.models.claim_evidence import ClaimEvidence
+        from app.db.models.claim_validity import ClaimValidity
+        from app.db.models.data_source import DataSource
+        from app.db.models.document import Document
+        from app.db.models.document_version import DocumentVersion
+        from app.db.models.folder import Folder
+        from app.db.models.user import User
+        from app.services.document_lifecycle import lock_documents_shared, lock_sources_shared
+
+        citation_by_claim: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for c in citations:
+            raw_id = c.get("claim_id")
+            if not raw_id:
+                return False
+            try:
+                cid = uuid.UUID(str(raw_id))
+            except (ValueError, TypeError):
+                return False
+            citation_by_claim.setdefault(cid, []).append(c)
+        claim_ids = sorted(citation_by_claim.keys(), key=str)
+        if not claim_ids or not user_id:
+            return False
+
+        # Step 0: Lightweight unlocked peek to determine source:<id> and doc:<id> advisory lock set.
+        peek_ver_docs = list(
+            (
+                await self.session.execute(
+                    select(Document.id, Document.source_id)
+                    .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+                    .join(Claim, Claim.document_version_id == DocumentVersion.id)
+                    .where(Claim.id.in_(claim_ids))
+                )
+            ).all()
+        )
+        peek_ev_docs = list(
+            (
+                await self.session.execute(
+                    select(Document.id, Document.source_id)
+                    .join(ClaimEvidence, ClaimEvidence.document_id == Document.id)
+                    .where(ClaimEvidence.claim_id.in_(claim_ids))
+                )
+            ).all()
+        )
+        peek_doc_ids = sorted({r[0] for r in (*peek_ver_docs, *peek_ev_docs) if r[0] is not None}, key=str)
+        peek_source_ids = sorted({r[1] for r in (*peek_ver_docs, *peek_ev_docs) if r[1] is not None}, key=str)
+        peek_doc_set = set(peek_doc_ids)
+        peek_source_set = set(peek_source_ids)
+
+        if not peek_doc_ids or not peek_source_ids:
+            return False
+
+        # Step 1: Lock Organization FOR SHARE (fresh from DB, bypasses identity map).
+        org_row = await self.session.scalar(
+            select(Organization)
+            .where(Organization.id == organization_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if org_row is None or org_row.status != OrganizationStatus.ACTIVE:
+            return False
+
+        # Steps 2–3: Shared advisory locks in deterministic ascending UUID order.
+        await lock_sources_shared(self.session, peek_source_ids)
+        await lock_documents_shared(self.session, peek_doc_ids)
+
+        # Step 4: Lock caller User FOR SHARE (never trust stale identity-map User instance).
+        caller = await self.session.scalar(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        caller_status = getattr(caller, "status", RecordStatus.ACTIVE) if caller else None
+        if (
+            caller is None
+            or caller.organization_id != organization_id
+            or not getattr(caller, "is_active", True)
+            or (hasattr(caller_status, "value") and caller_status != RecordStatus.ACTIVE)
+            or (isinstance(caller_status, str) and caller_status.lower() != "active")
+        ):
+            return False
+        if not has_permission(caller.role, Permission.SOURCES_READ):
+            return False
+
+        allowed_ws = set(visible_workspaces(org_row.governance_config, user_id))
+        if workspace_id not in ("", "all", "global"):
+            allowed_ws.intersection_update([workspace_id])
+        if not allowed_ws:
+            return False
+
+        # Step 5: Lock DataSource rows FOR SHARE.
+        locked_sources = list(
+            await self.session.scalars(
+                select(DataSource)
+                .where(DataSource.id.in_(peek_source_ids))
+                .order_by(DataSource.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        source_by_id = {s.id: s for s in locked_sources}
+        if len(source_by_id) != len(peek_source_set):
+            return False
+        for src in source_by_id.values():
+            if src.organization_id != organization_id or src.status != RecordStatus.ACTIVE:
+                return False
+
+        # Step 6: Lock Document rows FOR SHARE and verify membership in peeked lock set.
+        locked_docs = list(
+            await self.session.scalars(
+                select(Document)
+                .where(Document.id.in_(peek_doc_ids))
+                .order_by(Document.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        doc_by_id = {d.id: d for d in locked_docs}
+        if len(doc_by_id) != len(peek_doc_set):
+            return False
+        folder_ids_needed: set[uuid.UUID] = set()
+        for doc in doc_by_id.values():
+            if (
+                doc.organization_id != organization_id
+                or doc.status != RecordStatus.ACTIVE
+                or doc.source_id not in peek_source_set
+                or doc.folder_id is None
+            ):
+                return False
+            folder_ids_needed.add(doc.folder_id)
+
+        # Step 7: Lock Folder rows FOR SHARE and confirm workspace authorization.
+        locked_folders = list(
+            await self.session.scalars(
+                select(Folder)
+                .where(Folder.id.in_(sorted(folder_ids_needed, key=str)))
+                .order_by(Folder.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        folder_by_id = {f.id: f for f in locked_folders}
+        if len(folder_by_id) != len(folder_ids_needed):
+            return False
+        for folder in folder_by_id.values():
+            if folder.organization_id != organization_id or folder.workspace_id not in allowed_ws:
+                return False
+
+        # Step 8: Lock Claim rows FOR SHARE.
+        locked_claims = list(
+            await self.session.scalars(
+                select(Claim)
+                .where(Claim.id.in_(claim_ids))
+                .order_by(Claim.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        claim_by_id = {c.id: c for c in locked_claims}
+        if len(claim_by_id) != len(claim_ids):
+            return False
+        ver_ids_needed: set[uuid.UUID] = set()
+        for claim in claim_by_id.values():
+            if (
+                claim.organization_id != organization_id
+                or claim.status not in (ClaimStatus.ACTIVE, ClaimStatus.VERIFIED)
+                or claim.document_version_id is None
+            ):
+                return False
+            ver_ids_needed.add(claim.document_version_id)
+
+        # Step 9: Lock DocumentVersion rows FOR SHARE and verify currentness + D4 provenance identity.
+        locked_vers = list(
+            await self.session.scalars(
+                select(DocumentVersion)
+                .where(DocumentVersion.id.in_(sorted(ver_ids_needed, key=str)))
+                .order_by(DocumentVersion.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        ver_by_id = {v.id: v for v in locked_vers}
+        if len(ver_by_id) != len(ver_ids_needed):
+            return False
+        for claim in claim_by_id.values():
+            ver = ver_by_id.get(claim.document_version_id)
+            if ver is None or not ver.is_current or ver.document_id not in doc_by_id:
+                return False
+            for cit in citation_by_claim[claim.id]:
+                cit_ver_id = cit.get("document_version_id")
+                if cit_ver_id is not None and str(cit_ver_id) != str(ver.id):
+                    return False
+                cit_ver_num = cit.get("version_number")
+                if cit_ver_num is not None and int(cit_ver_num) != int(ver.version_number):
+                    return False
+
+        # Step 10: Lock ClaimEvidence rows FOR SHARE — require >=1 active authorized evidence row per claim.
+        locked_ev = list(
+            await self.session.scalars(
+                select(ClaimEvidence)
+                .where(ClaimEvidence.claim_id.in_(claim_ids))
+                .order_by(ClaimEvidence.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        ev_by_claim: dict[uuid.UUID, list[ClaimEvidence]] = {cid: [] for cid in claim_ids}
+        for ev in locked_ev:
+            if ev.document_id not in doc_by_id:
+                # Evidence points to a document outside the locked active authorized set (or added mid-race).
+                return False
+            ev_by_claim.setdefault(ev.claim_id, []).append(ev)
+        if any(len(ev_by_claim.get(cid, [])) == 0 for cid in claim_ids):
+            return False
+
+        # Step 11: Lock ClaimValidity rows FOR SHARE — reject expired or invalidated claims.
+        locked_val = list(
+            await self.session.scalars(
+                select(ClaimValidity)
+                .where(ClaimValidity.claim_id.in_(claim_ids))
+                .order_by(ClaimValidity.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        now = datetime.now(timezone.utc)
+        val_by_claim: dict[uuid.UUID, list[ClaimValidity]] = {}
+        for val in locked_val:
+            val_by_claim.setdefault(val.claim_id, []).append(val)
+        for cid, vals in val_by_claim.items():
+            if not any(v.is_current and (v.valid_until is None or v.valid_until > now) for v in vals):
+                return False
+
+        return True

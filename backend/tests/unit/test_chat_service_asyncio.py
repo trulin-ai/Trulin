@@ -27,6 +27,7 @@ async def test_chat_service_decision_evaluator_wait_for_path():
     sess_id = uuid.uuid4()
 
     svc.repo = MagicMock()
+    svc._revalidate_active_citations = AsyncMock(return_value=True)
     svc.repo.get_session = AsyncMock(return_value=None)
     svc.repo.add_message = AsyncMock(
         side_effect=lambda **kwargs: SimpleNamespace(

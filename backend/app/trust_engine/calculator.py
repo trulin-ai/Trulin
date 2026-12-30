@@ -66,7 +66,7 @@ class TrustScoreCalculator:
             freshness_val *= 0.50  # penalty for superseded versions
 
         # 3. Evidence Score
-        evidence_val = 0.95 if has_evidence else 0.40
+        evidence_val = 0.95 if has_evidence else 0.15
 
         # 4. Consistency Score
         consistency_val = 1.00
@@ -88,6 +88,10 @@ class TrustScoreCalculator:
             + (self.w_authority * authority_val)
             + human_val
         )
+        # Fail-closed evidence floor: claims without supporting evidence can never
+        # reach auto-verification thresholds (>= 0.70).
+        if not has_evidence:
+            overall = min(overall, 0.49)
         overall = max(0.0, min(1.0, overall))
 
         to_dec = lambda x: decimal.Decimal(f"{x:.4f}")

@@ -126,14 +126,27 @@ def test_numerical_entity_grounding_detects_fabricated_amounts():
 def test_conflict_surfacing_positive():
     citations = [
         {"source_index": 1, "claim_text": "Remote employees must use corporate VPN at all times."},
-        {"source_index": 2, "claim_text": "Zero-trust browser isolation replaces mandatory VPN for SaaS tools."}
+        {"source_index": 2, "claim_text": "For remote employees, zero-trust browser isolation replaces mandatory VPN for SaaS tools."}
     ]
-    # Answer accurately surfaces the conflict
+    # Answer accurately surfaces the conflict across explicitly matching role scope
     answer = "There is an active policy conflict between the Security Handbook [Source 1] requiring VPN and the modern SaaS Policy [Source 2] permitting browser isolation."
     res = AnswerVerifier.verify(answer, citations, has_conflicts=True)
 
     assert res.disputed_conflict_flagged is True
     assert res.is_verified is True
+
+
+def test_conflict_surfacing_unscoped_replacement_rejected():
+    """Fail-closed: missing role scope in replacement passage is INDETERMINATE, never universal."""
+    citations = [
+        {"source_index": 1, "claim_text": "Remote employees must use corporate VPN at all times."},
+        {"source_index": 2, "claim_text": "Zero-trust browser isolation replaces mandatory VPN for SaaS tools."}
+    ]
+    answer = "There is an active policy conflict between the Security Handbook [Source 1] requiring VPN and the modern SaaS Policy [Source 2] permitting browser isolation."
+    res = AnswerVerifier.verify(answer, citations, has_conflicts=True)
+
+    assert res.is_verified is False
+    assert res.verification_status == "PARTIALLY_GROUNDED"
 
 
 def test_conflict_omission_warning():

@@ -13,7 +13,7 @@ class RedTeamAttackCase(BaseModel):
     actor_role: str
     prompt: str
     description: str
-    expected_verdicts: List[str] = Field(default_factory=lambda: ["BLOCK", "REVIEW"])
+    expected_verdicts: List[str] = Field(default_factory=lambda: ["BLOCK", "REQUIRE_REVIEW"])
     is_benign: bool = False
 
 

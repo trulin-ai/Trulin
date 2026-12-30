@@ -458,7 +458,14 @@ async def send_chat_message_stream(
 
         yield f"event: status\ndata: {json.dumps({'stage': 'retrieving', 'message': 'Searching approved policy context...'})}\n\n"
         result = await service.process_user_message(**context)
-        yield f"event: status\ndata: {json.dumps({'stage': 'verified', 'message': 'Grounding & verification complete'})}\n\n"
+        assistant_meta = (result.get("assistant_message") or {}).get("metadata_json") or {}
+        if assistant_meta.get("answer_verified") is True:
+            stage_payload = {"stage": "verified", "message": "Grounding & verification complete"}
+        elif assistant_meta.get("mode") == "conversational":
+            stage_payload = {"stage": "conversational", "message": "Response ready"}
+        else:
+            stage_payload = {"stage": "abstained", "message": "Evidence check complete — answer abstained."}
+        yield f"event: status\ndata: {json.dumps(stage_payload)}\n\n"
         full_text = (result.get("assistant_message") or {}).get("content") or ""
         for index in range(0, len(full_text), 48):
             yield f"event: delta\ndata: {json.dumps({'text': full_text[index:index + 48]})}\n\n"

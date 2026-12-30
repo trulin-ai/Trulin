@@ -91,7 +91,7 @@ async def test_chat_session_lifecycle_and_message_processing(chat_identity):
         action_data = action_res.json()
         action_assistant = action_data["assistant_message"]
         assert action_assistant["metadata_json"]["mode"] == "action_evaluation"
-        assert action_assistant["metadata_json"]["decision"] in ["ALLOW", "BLOCK", "REVIEW", "CLARIFY"]
+        assert action_assistant["metadata_json"]["decision"] in ["ALLOW", "BLOCK", "REQUIRE_REVIEW", "CLARIFY"]
         assert action_assistant["metadata_json"]["audit_id"] is not None
 
         # 5. Fetch complete session with messages

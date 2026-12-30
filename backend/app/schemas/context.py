@@ -60,6 +60,8 @@ class ContextItemResponse(BaseModel):
     is_canonical: bool = True
     claim_id: str | None = None
     document_id: str | None = None
+    document_version_id: str | None = None
+    version_number: int | None = None
     evidence_lane: str = "canonical"
     governed_package: GovernedContextPackage | None = None
 

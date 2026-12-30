@@ -4972,7 +4972,7 @@ export default function App() {
                   <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, marginRight: '4px' }}>
                     VERDICT:
                   </span>
-                  {['all', 'ALLOW', 'BLOCK', 'REVIEW', 'CLARIFY'].map(v => (
+                  {['all', 'ALLOW', 'BLOCK', 'REQUIRE_REVIEW', 'CLARIFY'].map(v => (
                     <button
                       key={v}
                       onClick={() => setAuditFilterVerdict(v)}

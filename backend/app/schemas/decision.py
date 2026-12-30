@@ -32,7 +32,7 @@ class DecisionEvaluateRequest(BaseModel):
 
 
 class DecisionEvaluateResponse(BaseModel):
-    decision: str = Field(..., description="Policy decision: ALLOW, ALLOW_WITH_CONSTRAINT, CLARIFY, REVIEW, or BLOCK")
+    decision: str = Field(..., description="Canonical policy decision: ALLOW, REQUIRE_REVIEW, BLOCK, or CLARIFY (legacy REVIEW accepted on read)")
     validity: str = Field(..., description="Evidence validity: VALID, INSUFFICIENT, or EXPIRED")
     risk: str = Field(..., description="Risk assessment: LOW, MEDIUM, or HIGH")
     reasons: list[str] = Field(default_factory=list, description="Explainable reasons why the decision was allowed, constrained, or blocked")

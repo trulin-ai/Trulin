@@ -29,6 +29,7 @@ const formatConflictTypeBadge = (type) => {
 
 export default function ContextCuratorStudio({
   activeOrg,
+  activeWorkspace = null,
   showToast,
   conflicts = [],
   onResolveConflict,
@@ -816,6 +817,7 @@ export default function ContextCuratorStudio({
       {curatorSubView === 'approvals' && (
         <CandidateApprovalsStudio
           activeOrg={activeOrg}
+          activeWorkspace={activeWorkspace}
           token={token}
           user={user}
           showToast={showToast}

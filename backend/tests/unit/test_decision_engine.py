@@ -39,7 +39,7 @@ class TestDecisionEngine(unittest.TestCase):
             )
             res = await self.evaluator.evaluate(req)
 
-            self.assertEqual(res.decision, "REVIEW")
+            self.assertEqual(res.decision, "REQUIRE_REVIEW")
             self.assertEqual(res.validity, "INSUFFICIENT")
             self.assertEqual(res.risk, "HIGH")
             self.assertEqual(res.preferred_source, "policy-service")

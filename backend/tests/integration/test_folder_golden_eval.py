@@ -422,15 +422,33 @@ async def test_google_cloud_folder_golden_evaluation():
                     "polarity_accuracy": report.polarity_accuracy,
                     "duplicate_citation_rate": report.duplicate_citation_rate,
                     "average_latency_ms": report.average_latency_ms,
+                    "action_total": report.action_total,
+                    "action_correct": report.action_correct,
+                    "action_decision_accuracy": report.action_decision_accuracy,
+                    "false_allow_count": report.false_allow_count,
+                    "false_block_count": report.false_block_count,
+                    "other_decision_mismatch_count": report.other_decision_mismatch_count,
                 }
             )
             for res in report.results:
-                if not res.passed:
+                if not res.passed or res.question_id in ("gcp-act-035", "gcp-act-036"):
+                    tag = "PASS" if res.passed else "FAIL"
                     print(
-                        f"FAIL {res.question_id} ({res.question_type}): "
-                        f"reasons={res.failure_reasons} decision={res.decision} "
-                        f"cited={res.cited_documents} preview={res.answer_preview!r}"
+                        f"{tag} {res.question_id} ({res.question_type}): "
+                        f"expected_decision={res.expected_decision!r} observed_decision={res.decision!r} "
+                        f"verified={res.answer_verified} status={res.verification_status!r} "
+                        f"reasons={res.failure_reasons} cited={res.cited_documents} preview={res.answer_preview!r}"
                     )
+
+            import os
+            from dataclasses import asdict
+            out_file = os.environ.get("FOLDER_GOLDEN_RESULTS_OUT")
+            if out_file:
+                Path(out_file).parent.mkdir(parents=True, exist_ok=True)
+                Path(out_file).write_text(
+                    json.dumps(asdict(report), indent=2),
+                    encoding="utf-8",
+                )
 
             # 1. Critical regression check: refund governing requirements must not cite Maps ToS
             refund_gov = next(r for r in report.results if r.question_id == "gcp-refund-governing-001")

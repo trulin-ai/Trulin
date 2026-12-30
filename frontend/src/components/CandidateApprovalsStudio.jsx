@@ -1,4 +1,11 @@
 import { fetchPages } from '../utils/apiClient.js';
+import {
+  REVIEW_PAGE_SIZE,
+  buildReviewQueueUrl,
+  sliceReviewPage,
+  buildReviewScopeKey,
+  createRequestGuard,
+} from '../utils/reviewPagination.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ShieldCheck,
@@ -35,6 +42,7 @@ import {
 
 export default function CandidateApprovalsStudio({
   activeOrg,
+  activeWorkspace = null,
   token,
   user,
   showToast,
@@ -42,6 +50,10 @@ export default function CandidateApprovalsStudio({
   onNavigateToDocument
 }) {
   const [candidates, setCandidates] = useState([]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [retryPageIndex, setRetryPageIndex] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [queueError, setQueueError] = useState(null);
   const [summary, setSummary] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [folders, setFolders] = useState([]);
@@ -50,6 +62,8 @@ export default function CandidateApprovalsStudio({
   const [docPickerSearch, setDocPickerSearch] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState(() => new Set());
   const docPickerRef = useRef(null);
+  const queueGuardRef = useRef(null);
+  if (!queueGuardRef.current) queueGuardRef.current = createRequestGuard();
   const [selectedClaimId, setSelectedClaimId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -77,53 +91,118 @@ export default function CandidateApprovalsStudio({
   });
 
   const orgId = activeOrg?.id || '11111111-1111-1111-1111-111111111111';
+  const workspaceId = activeWorkspace?.id || (typeof window !== 'undefined' ? window.trulinWorkspaceId : '') || '';
+  const scopeKey = useMemo(
+    () => buildReviewScopeKey({ orgId, workspaceId, documentId: selectedDocFilter, token }),
+    [orgId, workspaceId, selectedDocFilter, token]
+  );
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
 
-  // 1. Fetch Review Queue & Summary
-  const fetchData = useCallback(async () => {
+  // 1a. Fetch a single bounded server-side page of the review queue (TR-008)
+  const fetchQueuePage = useCallback(async (targetPageIndex = 0, { advanceOnSuccess = false } = {}) => {
+    const reqScope = scopeKeyRef.current;
+    const { token: reqToken, signal } = queueGuardRef.current.begin();
     setLoading(true);
+    setQueueError(null);
     try {
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      let queueUrl = `/v1/review/queue?organization_id=${orgId}&limit=1000`;
-      if (selectedDocFilter && selectedDocFilter !== 'all') {
-        queueUrl += `&document_id=${selectedDocFilter}`;
+      const offset = Math.max(0, targetPageIndex) * REVIEW_PAGE_SIZE;
+      const queueUrl = buildReviewQueueUrl({
+        orgId,
+        documentId: selectedDocFilter,
+        offset,
+        pageSize: REVIEW_PAGE_SIZE,
+      });
+      const res = await fetch(queueUrl, { headers, signal });
+      if (!queueGuardRef.current.isCurrent(reqToken) || scopeKeyRef.current !== reqScope) return;
+      if (!res.ok) {
+        throw new Error(`Review queue request failed (${res.status})`);
       }
-
-      const [queueData, sumRes, docsData, foldersRes] = await Promise.all([
-        fetchPages(queueUrl, { headers }),
-        fetch(`/v1/review/summary?organization_id=${orgId}`, { headers }),
-        fetchPages(`/v1/documents?organization_id=${orgId}&limit=500`, { headers }),
-        fetch(`/v1/folders?organization_id=${orgId}&tree=false`, { headers }).catch(() => null)
-      ]);
-
-      setCandidates(queueData);
-      if (queueData.length > 0 && !selectedClaimId) {
-        setSelectedClaimId(queueData[0].id);
+      const rawRows = await res.json();
+      if (!queueGuardRef.current.isCurrent(reqToken) || scopeKeyRef.current !== reqScope) return;
+      const { items, hasMore: more } = sliceReviewPage(rawRows, REVIEW_PAGE_SIZE);
+      if (items.length === 0 && targetPageIndex > 0) {
+        // Clamp back to previous page if records were removed concurrently
+        setHasMore(false);
+        return fetchQueuePage(targetPageIndex - 1, { advanceOnSuccess: true });
       }
-
-      if (sumRes.ok) {
-        const sumData = await sumRes.json();
-        setSummary(sumData);
+      setCandidates(items);
+      setHasMore(more);
+      setRetryPageIndex(null);
+      if (advanceOnSuccess || targetPageIndex === 0) {
+        setPageIndex(targetPageIndex);
       }
-
-      setDocuments(docsData);
-
-      if (foldersRes && foldersRes.ok) {
-        const foldersData = await foldersRes.json();
-        setFolders(Array.isArray(foldersData) ? foldersData : []);
-      }
+      setSelectedClaimId((prev) => (prev && items.some((c) => c.id === prev) ? prev : (items[0]?.id || null)));
     } catch (err) {
-      console.error('Failed to fetch candidate review queue:', err);
+      if (err?.name === 'AbortError') return;
+      if (!queueGuardRef.current.isCurrent(reqToken) || scopeKeyRef.current !== reqScope) return;
+      console.error('Failed to fetch candidate review queue page:', err);
+      setRetryPageIndex(targetPageIndex);
+      setQueueError(err?.message || 'Error loading review queue page');
       showToast?.('Error loading review queue', 'error');
     } finally {
-      setLoading(false);
+      if (queueGuardRef.current.isCurrent(reqToken) && scopeKeyRef.current === reqScope) {
+        setLoading(false);
+      }
     }
   }, [orgId, token, selectedDocFilter, showToast]);
 
+  // 1b. Fetch summary, documents & folders for current scope
+  const fetchMeta = useCallback(async () => {
+    const reqScope = scopeKeyRef.current;
+    try {
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const [sumRes, docsData, foldersRes] = await Promise.all([
+        fetch(`/v1/review/summary?organization_id=${orgId}`, { headers }),
+        fetchPages(`/v1/documents?organization_id=${orgId}&limit=500`, { headers }),
+        fetch(`/v1/folders?organization_id=${orgId}&tree=false`, { headers }).catch(() => null),
+      ]);
+      if (scopeKeyRef.current !== reqScope) return;
+      if (sumRes.ok) {
+        const sumData = await sumRes.json();
+        if (scopeKeyRef.current === reqScope) setSummary(sumData);
+      }
+      if (scopeKeyRef.current === reqScope) setDocuments(docsData);
+      if (foldersRes && foldersRes.ok) {
+        const foldersData = await foldersRes.json();
+        if (scopeKeyRef.current === reqScope) setFolders(Array.isArray(foldersData) ? foldersData : []);
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.error('Failed to fetch review metadata:', err);
+      }
+    }
+  }, [orgId, token]);
+
+  const fetchData = useCallback(async () => {
+    await Promise.all([fetchQueuePage(pageIndex, { advanceOnSuccess: true }), fetchMeta()]);
+  }, [fetchQueuePage, fetchMeta, pageIndex]);
+
+  // Synchronously reset pagination & clear protected state whenever org, workspace, filter, or session changes
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    queueGuardRef.current.abort();
+    setCandidates([]);
+    setSelectedClaimId(null);
+    setSummary(null);
+    setDocuments([]);
+    setFolders([]);
+    setPageIndex(0);
+    setRetryPageIndex(null);
+    setHasMore(false);
+    setQueueError(null);
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    fetchQueuePage(0, { advanceOnSuccess: true });
+    fetchMeta();
+    return () => {
+      queueGuardRef.current.abort();
+    };
+  }, [scopeKey, token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync initialDocId if changed
   useEffect(() => {
@@ -292,11 +371,12 @@ export default function CandidateApprovalsStudio({
           setSelectedClaimId(null);
         }
 
-        // Refresh summary metrics
+        // Refresh summary metrics and current page from server
         fetch(`/v1/review/summary?organization_id=${orgId}`, { headers })
           .then(r => r.ok && r.json())
           .then(s => s && setSummary(s))
           .catch(() => {});
+        fetchQueuePage(pageIndex, { advanceOnSuccess: true });
       } else {
         const err = await res.json();
         showToast?.(err.detail || 'Failed to process claim review', 'error');
@@ -1000,12 +1080,50 @@ export default function CandidateApprovalsStudio({
 
           {/* Claims Scroll List */}
           <div style={{ flex: 1, overflowY: 'auto', padding: '8px' }}>
+            {queueError && !loading && (
+              <div
+                role="alert"
+                data-testid="review-queue-error"
+                style={{
+                  margin: '4px 4px 8px 4px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #FECACA',
+                  background: '#FEF2F2',
+                  color: '#991B1B',
+                  fontSize: '0.75rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                }}
+              >
+                <span>{queueError}</span>
+                <button
+                  type="button"
+                  onClick={() => fetchQueuePage(retryPageIndex ?? pageIndex, { advanceOnSuccess: true })}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid #FCA5A5',
+                    background: '#FFFFFF',
+                    color: '#991B1B',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             {loading ? (
               <div style={{ textAlign: 'center', padding: '40px 10px', color: '#94A3B8', fontSize: '0.78rem' }}>
                 <RefreshCw size={18} className="spin" style={{ margin: '0 auto 8px auto', display: 'block', color: '#2563EB' }} />
                 <span>Loading candidate review queue...</span>
               </div>
-            ) : filteredCandidates.length === 0 ? (
+            ) : filteredCandidates.length === 0 && !queueError ? (
               <div style={{ textAlign: 'center', padding: '50px 16px', color: '#64748B' }}>
                 <CheckCircle2 size={32} style={{ color: '#16A34A', margin: '0 auto 10px auto', display: 'block' }} />
                 <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#0F172A', marginBottom: '4px' }}>
@@ -1127,6 +1245,65 @@ export default function CandidateApprovalsStudio({
               </div>
             )}
           </div>
+
+          {/* Bounded Server-Side Pagination Footer (TR-008) */}
+          <nav
+            aria-label="Review queue pagination"
+            data-testid="review-queue-pagination"
+            style={{
+              padding: '8px 12px',
+              borderTop: '1px solid #E2E8F0',
+              background: '#FAF8F5',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              fontSize: '0.72rem',
+              color: '#475569',
+            }}
+          >
+            <button
+              type="button"
+              disabled={loading || pageIndex === 0}
+              onClick={() => fetchQueuePage(Math.max(0, pageIndex - 1), { advanceOnSuccess: true })}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '6px',
+                border: '1px solid #CBD5E1',
+                background: loading || pageIndex === 0 ? '#F1F5F9' : '#FFFFFF',
+                color: loading || pageIndex === 0 ? '#94A3B8' : '#0F172A',
+                fontWeight: 600,
+                cursor: loading || pageIndex === 0 ? 'not-allowed' : 'pointer',
+              }}
+            >
+              Previous
+            </button>
+            <span data-testid="review-queue-page-status" style={{ fontWeight: 600, textAlign: 'center' }}>
+              Page {pageIndex + 1}
+              {candidates.length > 0
+                ? ` · ${pageIndex * REVIEW_PAGE_SIZE + 1}–${pageIndex * REVIEW_PAGE_SIZE + candidates.length}`
+                : ' · 0'}
+              {typeof summary?.total_queued_for_review === 'number' && selectedDocFilter === 'all'
+                ? ` of ${summary.total_queued_for_review}`
+                : ''}
+            </span>
+            <button
+              type="button"
+              disabled={loading || !hasMore}
+              onClick={() => fetchQueuePage(pageIndex + 1, { advanceOnSuccess: true })}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '6px',
+                border: '1px solid #CBD5E1',
+                background: loading || !hasMore ? '#F1F5F9' : '#FFFFFF',
+                color: loading || !hasMore ? '#94A3B8' : '#0F172A',
+                fontWeight: 600,
+                cursor: loading || !hasMore ? 'not-allowed' : 'pointer',
+              }}
+            >
+              Next
+            </button>
+          </nav>
         </div>
 
         {/* ── RIGHT PANE: DEEP-DIVE REVIEW & TRIAGE ACTION PANEL (60% WIDTH) ── */}

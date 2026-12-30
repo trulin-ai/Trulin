@@ -611,7 +611,7 @@ export default function WebhookSettingsModal({
                           </span>
                           <span>•</span>
                           <span>
-                            Verdicts: {wh.trigger_on_block && 'BLOCK'}{wh.trigger_on_block && wh.trigger_on_review && ', '}{wh.trigger_on_review && 'REVIEW'}
+                            Verdicts: {wh.trigger_on_block && 'BLOCK'}{wh.trigger_on_block && wh.trigger_on_review && ', '}{wh.trigger_on_review && 'REQUIRE_REVIEW'}
                           </span>
                           <span>•</span>
                           {wh.last_triggered_at ? (

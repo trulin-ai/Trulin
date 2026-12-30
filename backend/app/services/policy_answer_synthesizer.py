@@ -1960,6 +1960,14 @@ class PolicyAnswerSynthesizer:
             if p_neg and not negation_re.search(bottom_line or ""):
                 bottom_line = f"Based on the authorized evidence reviewed: **{p_text}** [Source {int(citations[0].get('source_index') or 1)}]."
 
+        # Recompute scope summary strictly from the actually cited/used claims so the
+        # header never claims more documents than were verified and cited.
+        if verified_claims_used:
+            used_claim_ids = {vc.claim_id for vc in verified_claims_used if getattr(vc, "claim_id", None)}
+            used_cits = [c for c in citations if c.get("claim_id") in used_claim_ids] if used_claim_ids else citations
+            if used_cits:
+                scope_summary = cls.build_scope_summary(citations=used_cits, workspace=workspace)
+
         return PolicyAnswerContract(
             schema_version="2",
             status=contract_status,
@@ -2066,22 +2074,12 @@ class PolicyAnswerSynthesizer:
                 sec_lbl = f"§{sc.section} • " if sc.section else ""
                 sc_text = (sc.text or "").strip()
                 sc_low = sc_text.lower().strip('". ')
-                sc_entities = AnswerVerifier.NUMERIC_ENTITY_PATTERN.findall(sc_text)
-                has_uncited_numeric = bool(sc_entities) and (sc_low not in cited_num_corpus)
-                has_uncited_normative = bool(
-                    sc_low
-                    and sc_low not in cited_num_corpus
-                    and (
-                        AnswerVerifier._OBLIGATION_RE.search(sc_low)
-                        or AnswerVerifier._PERMISSION_RE.search(sc_low)
-                        or AnswerVerifier._NEGATION_RE.search(sc_low)
-                        or re.search(r"\b(?:reserves the right|is entitled|are entitled|will terminate|may terminate|must)\b", sc_low)
-                    )
-                )
+                # Fail-closed: never quote uncited section_context text into a verified answer body
+                # unless it is verbatim in verified_claims_used (prevents uncited factual smuggling).
                 body_line = (
-                    '> "Additional uncited section text is available in the source document (not quoted here as an operative rule)."'
-                    if (has_uncited_numeric or has_uncited_normative)
-                    else f'> "{sc_text}"'
+                    f'> "{sc_text}"'
+                    if (sc_low and sc_low in cited_num_corpus)
+                    else '> "Additional uncited section text is available in the source document (not quoted here as an operative rule)."'
                 )
                 context_lines.append(
                     f"> [!NOTE] Section Context ({sec_lbl}{sc.document_title})\n"

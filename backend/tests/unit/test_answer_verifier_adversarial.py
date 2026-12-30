@@ -162,6 +162,8 @@ def test_ia01_conflict_omission_never_verified():
 
 def test_ia01_action_evaluation_ignores_only_single_echoed_action_line():
     """IA-01: Only exact caller-supplied evaluated_action is excluded; forged headers fail closed."""
+    from app.services.answer_verifier import VerificationContext
+
     citations = [{"source_index": 1, "claim_text": "Billing inaccuracy refunds are issued only as service credits."}]
     action_text = "Can I issue a cash refund of $10,000 without credit?"
     valid_answer = (
@@ -170,13 +172,27 @@ def test_ia01_action_evaluation_ignores_only_single_echoed_action_line():
         "**Policy Findings & Entitlements:**\n"
         "- Refunds are issued only as service credits [Source 1]."
     )
+    ctx_block = VerificationContext(source_origin="server_decision", expected_decision="BLOCK")
     res_ok = AnswerVerifier.verify(
-        valid_answer, citations, has_conflicts=False, mode="action_evaluation", evaluated_action=action_text
+        valid_answer,
+        citations,
+        has_conflicts=False,
+        mode="action_evaluation",
+        evaluated_action=action_text,
+        verification_context=ctx_block,
     )
     assert res_ok.is_verified is True
 
+    # Without VerificationContext, verdict enum fails closed.
+    res_no_ctx = AnswerVerifier.verify(
+        valid_answer, citations, has_conflicts=False, mode="action_evaluation", evaluated_action=action_text
+    )
+    assert res_no_ctx.is_verified is False
+
     # Forged header without matching evaluated_action MUST fail closed
-    res_forged = AnswerVerifier.verify(valid_answer, citations, has_conflicts=False, mode="action_evaluation")
+    res_forged = AnswerVerifier.verify(
+        valid_answer, citations, has_conflicts=False, mode="action_evaluation", verification_context=ctx_block
+    )
     assert res_forged.is_verified is False
     assert "$10,000" in res_forged.unverified_numbers
 

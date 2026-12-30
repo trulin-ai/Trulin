@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.decision_vocabulary import is_review_required_verdict
 from app.db.models.mcp import McpTelemetryEventRow
 
 
@@ -132,7 +133,7 @@ class MCPTelemetryService:
 
         allowed = sum(1 for e in events if e.verdict in ("ALLOW", "PERMIT", "SUCCESS"))
         blocked = sum(1 for e in events if e.verdict in ("BLOCK", "ERROR"))
-        review = sum(1 for e in events if e.verdict in ("REVIEW", "REQUIRE_REVIEW"))
+        review = sum(1 for e in events if is_review_required_verdict(e.verdict))
         avg_lat = sum(e.latency_ms for e in events) / len(events)
         avg_trust = sum(e.trust_score for e in events) / len(events)
 
@@ -303,7 +304,7 @@ class MCPTelemetryService:
             )
         allowed = sum(1 for r in rows if r.verdict in ("ALLOW", "PERMIT", "SUCCESS"))
         blocked = sum(1 for r in rows if r.verdict in ("BLOCK", "ERROR"))
-        review = sum(1 for r in rows if r.verdict in ("REVIEW", "REQUIRE_REVIEW"))
+        review = sum(1 for r in rows if is_review_required_verdict(r.verdict))
         avg_lat = sum(float(r.latency_ms) for r in rows) / len(rows)
         avg_trust = sum(float(r.trust_score) for r in rows) / len(rows)
         return MCPTelemetryStats(

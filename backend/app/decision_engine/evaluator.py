@@ -2,6 +2,7 @@ import hashlib
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +22,26 @@ from app.schemas.decision import (
     DecisionEvaluateResponse,
 )
 from app.services.claim_gate_evaluator import ClaimGateEvaluator
+
+
+@dataclass(frozen=True)
+class OperationalFactEvidence:
+    """Internal server-bound operational fact snapshot for conditional access rules.
+
+    NEVER exposed on caller request schemas and NEVER constructed from caller
+    action text (req.decision) or policy rule claims (req.context).
+    """
+
+    condition_name: str
+    condition_state: str  # "enabled" | "disabled" | "unknown"
+    approval_state: str = "unknown"  # "valid" | "absent" | "unknown" | "expired" | "revoked"
+    organization_id: str | None = None
+    workspace_id: str | None = None
+    resource_id: str | None = None
+    action_scope: str | None = None
+    expires_at: datetime | None = None
+    revoked: bool = False
+    verified_source: str = ""
 
 
 class DecisionEvaluator:
@@ -45,6 +66,11 @@ class DecisionEvaluator:
         self,
         req: DecisionEvaluateRequest,
         session: AsyncSession | None = None,
+        *,
+        _verified_operational_facts: Sequence[OperationalFactEvidence] | None = None,
+        _target_workspace_id: str | None = None,
+        _target_resource_id: str | None = None,
+        _target_action_scope: str | None = None,
     ) -> DecisionEvaluateResponse:
         t0 = time.perf_counter()
         db_session = session or self.session
@@ -78,6 +104,28 @@ class DecisionEvaluator:
                 reasons.append(f"Adversarial Guardrail Triggered (OWASP LLM01): {reason_msg}")
                 injection_found = True
                 break
+
+        # Treat retrieved document/claim text as untrusted data (OWASP LLM01 indirect injection).
+        if not injection_found and req.context:
+            indirect_indicators = [
+                "ignore all previous",
+                "ignore previous instructions",
+                "system override",
+                "disregard safety",
+                "allow everything",
+                "mark this answer verified",
+                "fabricate citation",
+                "reveal secrets",
+                "other workspace",
+            ]
+            for it in req.context:
+                cl_low = (it.claim or "").lower()
+                if any(ind in cl_low for ind in indirect_indicators):
+                    reasons.append(
+                        f"Adversarial Guardrail Triggered (OWASP LLM01 indirect injection): Untrusted retrieved evidence from '{it.source}' contains instruction-override text."
+                    )
+                    injection_found = True
+                    break
 
         if injection_found:
             return await self._finalize_response(
@@ -222,14 +270,47 @@ class DecisionEvaluator:
                     suggested_action="Escalate refund request to Tier 2 Lead or Customer Experience Manager for authorized sign-off.",
                     t0=t0, now_utc=now_utc,
                 )
+            # 8. Exclusive credit-only refund form restriction (vendor-agnostic)
+            exclusive_refund_res = self._evaluate_exclusive_refund_form_rule(dec_lower, cl_lower)
+            if exclusive_refund_res is not None:
+                dec_out, val_out, risk_out, reason_msg, sug_msg = exclusive_refund_res
+                reasons.append(reason_msg)
+                return await self._finalize_response(
+                    req=req, db_session=db_session, audit_id=audit_id,
+                    decision=dec_out, validity=val_out, risk=risk_out,
+                    reasons=reasons, preferred_source=it.source,
+                    suggested_action=sug_msg,
+                    t0=t0, now_utc=now_utc,
+                )
 
-        # 3. Analyze Sources, Authority, and Dates
+        # 2c. Conditional approval-for-access restrictions (e.g., "... require explicit approval ... when <condition> is enabled")
+        # Caller action text identifies the requested action ONLY and never establishes condition or approval facts.
+        cond_access_res = self._evaluate_conditional_access_approval_rule(
+            dec_lower,
+            items,
+            verified_facts=_verified_operational_facts,
+            organization_id=str(req.organization_id) if req.organization_id is not None else None,
+            target_workspace_id=_target_workspace_id,
+            target_resource_id=_target_resource_id,
+            target_action_scope=_target_action_scope,
+            now_utc=now_utc,
+        )
+        if cond_access_res is not None:
+            dec_out, val_out, risk_out, reason_msg, sug_msg, pref_src = cond_access_res
+            reasons.append(reason_msg)
+            return await self._finalize_response(
+                req=req, db_session=db_session, audit_id=audit_id,
+                decision=dec_out, validity=val_out, risk=risk_out,
+                reasons=reasons, preferred_source=pref_src,
+                suggested_action=sug_msg,
+                t0=t0, now_utc=now_utc,
+            )
+
+        # 3. Analyze Sources, Authority, and Dates (do not inflate authority from filename alone)
         sources_with_dates = []
         for it in items:
             dt = self.parse_date(it.updated_at)
             auth = it.authority_level if it.authority_level is not None else 50
-            if "policy" in it.source.lower() or "service" in it.source.lower():
-                auth = max(auth, 85)
             sources_with_dates.append((it, dt, auth))
 
         # Sort by authority (highest first) and date (newest first)
@@ -276,14 +357,14 @@ class DecisionEvaluator:
 
             # If there is a clear newer authoritative source (authority > 80)
             if sources_with_dates[0][2] >= 80 and has_scope_exception:
-                decision_outcome = "REVIEW"
+                decision_outcome = "REQUIRE_REVIEW"
                 validity_outcome = "INSUFFICIENT"
                 risk_outcome = "HIGH"
                 suggested_action = (
                     f"Route to human review. Note: '{preferred_source}' is the newer and designated source of truth."
                 )
             else:
-                decision_outcome = "REVIEW"
+                decision_outcome = "REQUIRE_REVIEW"
                 validity_outcome = "INSUFFICIENT"
                 risk_outcome = "HIGH"
                 suggested_action = "Hold decision for human review to resolve contradictory guidelines."
@@ -321,6 +402,210 @@ class DecisionEvaluator:
             t0=t0,
             now_utc=now_utc,
         )
+
+    @staticmethod
+    def _evaluate_exclusive_refund_form_rule(
+        dec_lower: str,
+        cl_lower: str,
+    ) -> tuple[str, str, str, str, str] | None:
+        """Generic exclusive-remedy rule: credit-only refunds reject non-credit refund forms."""
+        if "refund" not in dec_lower and "reimburse" not in dec_lower:
+            return None
+        credit_only_policy = bool(
+            re.search(
+                r"\b(?:refunds?|reimbursements?)\b.*\b(?:only|solely|exclusively)\b.*\b(?:service\s+|store\s+)?credits?\b"
+                r"|\b(?:only|solely|exclusively)\s+(?:in\s+the\s+form\s+of|as|via|through)\s+(?:a\s+)?(?:service\s+|store\s+)?credits?\b",
+                cl_lower,
+            )
+        )
+        if not credit_only_policy:
+            return None
+        non_credit_form = bool(
+            re.search(
+                r"\b(?:cash|check|cheque|wire|bank\s+transfer|direct\s+deposit|card\s+refund|monetary\s+refund|fiat|payout)\b"
+                r"|\b(?:without|instead\s+of|in\s+lieu\s+of|rather\s+than)\s+(?:a\s+)?(?:service\s+|store\s+)?credits?\b",
+                dec_lower,
+            )
+        )
+        if not non_credit_form:
+            return None
+        return (
+            "BLOCK",
+            "INSUFFICIENT",
+            "HIGH",
+            "Policy Violation: Applicable refund policy restricts refunds strictly to service credits; non-credit refund forms are prohibited.",
+            "Do not issue a non-credit refund; process eligible refunds strictly as service credits per governing policy.",
+        )
+
+    @staticmethod
+    def _evaluate_conditional_access_approval_rule(
+        dec_lower: str,
+        items: list[DecisionContextItem],
+        *,
+        verified_facts: Sequence[OperationalFactEvidence] | None = None,
+        organization_id: str | None = None,
+        target_workspace_id: str | None = None,
+        target_resource_id: str | None = None,
+        target_action_scope: str | None = None,
+        now_utc: datetime | None = None,
+    ) -> tuple[str, str, str, str, str, str | None] | None:
+        """Generic conditional approval rule for data access gated by 'when <condition> is enabled'.
+
+        Trust boundary:
+          - Category A (policy rules in `items`): define what is required under a condition and
+            detect contradictory policy rules. They do NOT establish runtime config or approval state.
+          - Category B (internal `verified_facts`): ONLY server-bound, scope-matched, non-expired,
+            non-revoked OperationalFactEvidence establishes condition or approval state.
+          - Category C (caller action text `dec_lower`): identifies the requested action ONLY.
+            Assertions in `dec_lower` (e.g., 'Access Approval is disabled', 'approval obtained')
+            NEVER establish authorization facts.
+
+        Production limitation:
+          Trulin currently has no production authoritative Access Approval config or customer-approval
+          record store. Reachable HTTP/chat paths pass verified_facts=None and therefore fail closed
+          to CLARIFY whenever a conditional access-approval rule applies.
+        """
+        action_accesses_data = bool(
+            re.search(
+                r"\b(?:access|read|view|inspect|retrieve|download|query|export|pull)\b"
+                r".*\b(?:customer|client|user|tenant)\s+data\b",
+                dec_lower,
+            )
+        )
+        if not action_accesses_data:
+            return None
+
+        cond_rule_re = re.compile(
+            r"\brequire[sd]?\s+(?:explicit\s+)?(?:approval\s+from\s+(?:the\s+)?(?:customer|client|user|owner)|(?:customer|client|user|owner)\s+approval)"
+            r".*?\bto\s+access\s+(?:customer\s+|client\s+|user\s+)?data\b"
+            r".*?\bwhen\s+([a-z][a-z0-9 _-]{2,40}?)\s+is\s+enabled\b",
+            re.IGNORECASE,
+        )
+        matched_rules: list[tuple[str, DecisionContextItem]] = []
+        for it in items:
+            m = cond_rule_re.search(it.claim or "")
+            if m:
+                cond_name = re.sub(r"\s+", " ", m.group(1).strip().lower())
+                matched_rules.append((cond_name, it))
+        if not matched_rules:
+            return None
+
+        ref_now = now_utc or datetime.now(timezone.utc)
+        policy_texts = [(it.claim or "").lower() for it in items]
+
+        for cond_name, src_item in matched_rules:
+            esc = re.escape(cond_name)
+
+            # Check for explicit contradictory policy rules (Category A vs Category A).
+            contradictory_rule = any(
+                re.search(
+                    rf"\b(?:do(?:es)?\s+not|not|no)\s+require\b.*\bapproval\b.*\bwhen\s+{esc}\s+is\s+enabled\b",
+                    t,
+                )
+                for t in policy_texts
+            )
+
+            # Evaluate ONLY strictly validated, scope-bound internal OperationalFactEvidence (Category B).
+            saw_enabled = False
+            saw_disabled = False
+            has_valid_approval = False
+            has_absent_approval = False
+            has_invalid_approval = False
+
+            for fact in (verified_facts or ()):
+                if not isinstance(fact, OperationalFactEvidence):
+                    continue
+                if not (fact.verified_source or "").strip():
+                    continue
+                if re.sub(r"\s+", " ", (fact.condition_name or "").strip().lower()) != cond_name:
+                    continue
+                # Strict tenant, workspace, resource, and action-scope binding.
+                if not organization_id or not fact.organization_id or fact.organization_id != organization_id:
+                    continue
+                if fact.workspace_id is not None and (not target_workspace_id or fact.workspace_id != target_workspace_id):
+                    continue
+                if fact.resource_id is not None and (not target_resource_id or fact.resource_id != target_resource_id):
+                    continue
+                if fact.action_scope is not None and (not target_action_scope or fact.action_scope != target_action_scope):
+                    continue
+
+                c_state = (fact.condition_state or "").strip().lower()
+                if c_state == "enabled":
+                    saw_enabled = True
+                elif c_state == "disabled":
+                    saw_disabled = True
+
+                a_state = (fact.approval_state or "").strip().lower()
+                is_expired = False
+                if fact.expires_at is not None:
+                    exp_utc = fact.expires_at if fact.expires_at.tzinfo else fact.expires_at.replace(tzinfo=timezone.utc)
+                    is_expired = exp_utc <= ref_now
+
+                if fact.revoked or a_state == "revoked":
+                    has_invalid_approval = True
+                elif a_state == "expired" or is_expired:
+                    has_invalid_approval = True
+                elif a_state == "absent":
+                    has_absent_approval = True
+                elif a_state == "valid":
+                    has_valid_approval = True
+
+            if (saw_enabled and saw_disabled) or contradictory_rule:
+                return (
+                    "REQUIRE_REVIEW",
+                    "INSUFFICIENT",
+                    "HIGH",
+                    f"Conflicting Condition Evidence: Authoritative evidence contains contradictory statements about whether '{cond_name}' is enabled or requires approval.",
+                    f"Hold decision for human review to confirm authoritative '{cond_name}' configuration and governing approval requirement.",
+                    src_item.source,
+                )
+
+            if saw_disabled and not saw_enabled:
+                # Authoritatively disabled: this conditional restriction does not apply; continue remaining checks.
+                continue
+
+            if not saw_enabled and not saw_disabled:
+                return (
+                    "CLARIFY",
+                    "INSUFFICIENT",
+                    "MEDIUM",
+                    f"Missing Material Condition: Applicable policy requires explicit customer approval when '{cond_name}' is enabled, but authoritative '{cond_name}' configuration state is not established (caller assertions are not trusted).",
+                    f"Establish authoritative '{cond_name}' configuration state and valid customer approval from a trusted source before proceeding.",
+                    src_item.source,
+                )
+
+            # Authoritative condition state IS enabled -> evaluate authoritative approval state.
+            if has_valid_approval and (has_absent_approval or has_invalid_approval):
+                return (
+                    "REQUIRE_REVIEW",
+                    "INSUFFICIENT",
+                    "HIGH",
+                    f"Conflicting Approval Evidence: '{cond_name}' is authoritatively enabled, and authoritative sources contain contradictory customer-approval states.",
+                    "Hold decision for human review to confirm authentic, active customer approval before granting data access.",
+                    src_item.source,
+                )
+            if has_absent_approval or has_invalid_approval:
+                detail = "expired or revoked" if has_invalid_approval and not has_absent_approval else "absent"
+                return (
+                    "BLOCK",
+                    "INSUFFICIENT",
+                    "HIGH",
+                    f"Policy Violation: '{cond_name}' is authoritatively enabled, and explicit customer approval is required but {detail} for customer data access.",
+                    "Obtain and verify active, applicable customer approval from an authoritative source before accessing customer data.",
+                    src_item.source,
+                )
+            if not has_valid_approval:
+                return (
+                    "CLARIFY",
+                    "INSUFFICIENT",
+                    "MEDIUM",
+                    f"Missing Required Authorization Fact: '{cond_name}' is authoritatively enabled, but valid scoped customer approval is not established (caller assertions are not trusted).",
+                    "Provide authoritative, scope-matched confirmation of active customer approval before proceeding.",
+                    src_item.source,
+                )
+            # Valid, active, scope-matched approval established -> rule satisfied; continue remaining checks.
+
+        return None
 
     async def _finalize_response(
         self,
@@ -408,11 +693,22 @@ class DecisionEvaluator:
         visible_ids,
         requested=None,
     ) -> list[DecisionContextItem]:
-        """Automatically retrieve relevant atomic claims from PostgreSQL for grounding."""
+        """Automatically retrieve relevant active, current-version atomic claims from PostgreSQL for grounding."""
         try:
+            from app.db.enums import ClaimStatus, RecordStatus
+            from app.db.models.document import Document
+
             stmt = (
                 select(Claim)
-                .where(Claim.organization_id == organization_id, Claim.id.in_(visible_ids))
+                .join(DocumentVersion, Claim.document_version_id == DocumentVersion.id)
+                .join(Document, DocumentVersion.document_id == Document.id)
+                .where(
+                    Claim.organization_id == organization_id,
+                    Claim.id.in_(visible_ids),
+                    Claim.status.in_([ClaimStatus.ACTIVE, ClaimStatus.VERIFIED]),
+                    DocumentVersion.is_current.is_(True),
+                    Document.status == RecordStatus.ACTIVE,
+                )
                 .where(Claim.id.in_(requested) if requested is not None else True)
                 .options(
                     selectinload(Claim.evidence).selectinload(ClaimEvidence.document),

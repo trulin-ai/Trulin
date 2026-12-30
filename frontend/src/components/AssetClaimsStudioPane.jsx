@@ -117,6 +117,7 @@ export function getClaimClassification(cl, allConflictedClaimIds = new Set()) {
   const isReview = certTier === 'REVIEW_REQUIRED'
     || status === 'candidate'
     || status === 'review'
+    || decisionStr === 'REQUIRE_REVIEW'
     || decisionStr === 'REVIEW';
   if (isReview && !allGatesPassed) {
     return {

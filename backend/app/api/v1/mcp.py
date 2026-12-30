@@ -434,7 +434,7 @@ async def invoke_mcp_tool_rest(
         res = await execute_mcp_tool(req.tool, req.arguments, db, principal=effective_principal)
         latency = round((time.perf_counter() - start_time) * 1000, 2)
 
-        verdict = res.get("decision") or res.get("verdict") or ("ALLOW" if res.get("status") == "success" or res.get("is_safe", True) else "REVIEW")
+        verdict = res.get("decision") or res.get("verdict") or ("ALLOW" if res.get("status") == "success" or res.get("is_safe", True) else "REQUIRE_REVIEW")
         score = float(res.get("trust_score", 0.90))
 
         await mcp_telemetry_service.record_event_db(
@@ -707,7 +707,7 @@ async def handle_mcp_jsonrpc(
         try:
             tool_res = await execute_mcp_tool(tool_name, args, db, principal=principal)
             latency = round((time.perf_counter() - start_t) * 1000, 2)
-            verdict = tool_res.get("decision") or tool_res.get("verdict") or ("ALLOW" if tool_res.get("status") == "success" or tool_res.get("is_safe", True) else "REVIEW")
+            verdict = tool_res.get("decision") or tool_res.get("verdict") or ("ALLOW" if tool_res.get("status") == "success" or tool_res.get("is_safe", True) else "REQUIRE_REVIEW")
             score = float(tool_res.get("trust_score", 0.90))
 
             await mcp_telemetry_service.record_event_db(
