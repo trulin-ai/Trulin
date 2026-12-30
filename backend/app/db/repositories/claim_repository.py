@@ -167,22 +167,32 @@ class ClaimRepository(BaseRepository[Claim]):
         res = await self.session.execute(query)
         claim_ids = [row[0] for row in res.all()]
 
-        if not claim_ids:
-            return 0
-
         now = datetime.now(timezone.utc)
 
-        # 2. Update claims to SUPERSEDED
-        await self.session.execute(
-            update(Claim)
-            .where(Claim.id.in_(claim_ids))
-            .values(status=ClaimStatus.SUPERSEDED, updated_at=now)
-        )
+        if claim_ids:
+            # 2. Update active/verified/candidate claims to SUPERSEDED
+            await self.session.execute(
+                update(Claim)
+                .where(Claim.id.in_(claim_ids))
+                .values(status=ClaimStatus.SUPERSEDED, updated_at=now)
+            )
 
-        # 3. Update validity records
+        # 3. Deactivate ClaimValidity rows across ALL claims from older versions
+        # (including REJECTED/OUTDATED/CONFLICTED so no superseded version keeps is_current=True).
+        all_old_claims_q = (
+            select(Claim.id)
+            .join(DocumentVersion, Claim.document_version_id == DocumentVersion.id)
+            .where(DocumentVersion.document_id == document_id)
+        )
+        if new_version_id:
+            all_old_claims_q = all_old_claims_q.where(Claim.document_version_id != new_version_id)
+
         await self.session.execute(
             update(ClaimValidity)
-            .where(ClaimValidity.claim_id.in_(claim_ids))
+            .where(
+                ClaimValidity.claim_id.in_(all_old_claims_q),
+                ClaimValidity.is_current.is_(True),
+            )
             .values(is_current=False, valid_until=now)
         )
 

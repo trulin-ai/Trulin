@@ -22,6 +22,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { formatWorkingCopySaveFeedback } from '../utils/workingCopyState.js';
 import SpreadsheetViewer from './document_viewers/SpreadsheetViewer';
 import SlideDeckViewer from './document_viewers/SlideDeckViewer';
 import ImageOcrViewer from './document_viewers/ImageOcrViewer';
@@ -299,6 +300,7 @@ export default function DocumentReader({
   onClose = null,
   structuredDoc = null,
   onSaveStructured = null,
+  initialViewMode = null,
 }) {
   const [activePage, setActivePage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
@@ -310,7 +312,7 @@ export default function DocumentReader({
   const [sidebarWidth, setSidebarWidth] = useState(132);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
-  const [viewMode, setViewMode] = useState(fileHref ? 'original' : 'structured'); // 'original' | 'structured' | 'faithful' | 'overlay' | 'edit'
+  const [viewMode, setViewMode] = useState(initialViewMode || (fileHref ? 'original' : 'structured')); // 'original' | 'structured' | 'faithful' | 'overlay' | 'edit'
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState(null);
   const [originalPdfPages, setOriginalPdfPages] = useState([]);
@@ -635,8 +637,8 @@ export default function DocumentReader({
             structure: editBlocks,
           };
       const res = await onSaveStructured(basePayload);
-      setSaveFeedback(res?.saved_version ? `Saved v${res.saved_version}` : 'Saved');
-      setTimeout(() => setSaveFeedback(''), 2400);
+      setSaveFeedback(formatWorkingCopySaveFeedback(res));
+      setTimeout(() => setSaveFeedback(''), 3200);
     } catch {
       setSaveFeedback('Save failed');
     } finally {
@@ -947,7 +949,7 @@ export default function DocumentReader({
                 <Redo2 size={13} /> Redo
               </button>
               {saveFeedback && (
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#15803D' }}>{saveFeedback}</span>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: saveFeedback === 'Save failed' ? '#DC2626' : '#15803D' }}>{saveFeedback}</span>
               )}
               <button
                 type="button"
@@ -987,7 +989,7 @@ export default function DocumentReader({
                 }}
               >
                 <Save size={13} />
-                <span>{savingEdit ? 'Saving...' : 'Save New Version'}</span>
+                <span>{savingEdit ? 'Saving...' : 'Save Working Copy'}</span>
               </button>
             </div>
           </div>
@@ -1273,6 +1275,30 @@ export default function DocumentReader({
                 >
                   <Search size={14} />
                 </button>
+
+                {!showHeader && onSaveStructured && (
+                  <button
+                    type="button"
+                    data-testid="document-edit-trigger"
+                    className="trulin-dv-pill-icon-btn"
+                    title="Edit working copy"
+                    aria-label="Edit"
+                    onClick={() => setViewMode('edit')}
+                    style={{
+                      width: 'auto',
+                      padding: '0 8px',
+                      gap: '4px',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      color: '#C2410C',
+                      border: '1px solid #FDBA74',
+                      background: '#FFF7ED',
+                    }}
+                  >
+                    <Edit3 size={12} />
+                    <span>Edit</span>
+                  </button>
+                )}
 
                 <div ref={exportRef} style={{ position: 'relative' }}>
                   <button

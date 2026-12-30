@@ -105,7 +105,8 @@ async def test_auto_resolve_conflicts_end_to_end():
         await db_session.refresh(claim_v1)
         await db_session.refresh(claim_v2)
         assert claim_v2.status == ClaimStatus.VERIFIED
-        assert claim_v1.status == ClaimStatus.OUTDATED
+        # TEMPORAL_VERSION_PRECEDENCE marks the superseded version's claim SUPERSEDED; TrustService now preserves it.
+        assert claim_v1.status == ClaimStatus.SUPERSEDED
 
         # Verify HumanReview audit record created
         rev_stmt = select(HumanReview).where(HumanReview.target_id == conflict.id)

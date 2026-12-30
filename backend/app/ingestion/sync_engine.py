@@ -427,9 +427,13 @@ class SyncEngine:
                 updated_meta = dict(asset.asset_metadata or {})
                 updated_meta["last_snapshot_id"] = snapshot_id
                 asset.asset_metadata = updated_meta
-            # When an existing deleted asset reappears, reactivate its linked document too.
+            # When an existing deleted asset reappears, reactivate its linked document under doc:<id> lock.
             if doc.status == RecordStatus.INACTIVE:
-                doc.status = RecordStatus.ACTIVE
+                from app.services.document_lifecycle import lock_document, locked_get
+                await lock_document(self.session, doc.id)
+                fresh_doc = await locked_get(self.session, Document, doc.id)
+                if fresh_doc is not None and fresh_doc.status == RecordStatus.INACTIVE:
+                    fresh_doc.status = RecordStatus.ACTIVE
             asset.updated_at = now
         return ext_asset_id
 
@@ -448,6 +452,14 @@ class SyncEngine:
                 )
             )
         ).all()
+        from app.services.document_lifecycle import lock_documents, locked_get
+        target_doc_ids = [
+            a.document_id for a in existing_assets
+            if a.external_asset_id not in seen_asset_ids and a.document_id is not None
+        ]
+        if target_doc_ids:
+            await lock_documents(self.session, target_doc_ids)
+
         deleted_count = 0
         now = _utcnow()
         for asset in existing_assets:
@@ -456,7 +468,7 @@ class SyncEngine:
             asset.status = "deleted"
             asset.updated_at = now
             if asset.document_id is not None:
-                doc = await self.session.get(Document, asset.document_id)
+                doc = await locked_get(self.session, Document, asset.document_id)
                 if doc is not None and doc.organization_id == source.organization_id and doc.source_id == source.id:
                     doc.status = RecordStatus.INACTIVE
                     versions = (

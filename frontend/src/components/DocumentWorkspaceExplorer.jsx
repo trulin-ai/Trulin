@@ -1,4 +1,10 @@
 import { isExpectedAbort } from '../utils/apiClient.js';
+import {
+  normalizeWorkingCopyList,
+  readStoredWorkingCopyHint,
+  resolveAvailableWorkingCopy,
+  writeStoredWorkingCopyHint,
+} from '../utils/workingCopyState.js';
 import { buildFolderTreeFromFlat } from '../utils/folderTree.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import DocumentReader from './DocumentReader';
@@ -239,6 +245,11 @@ export default function DocumentWorkspaceExplorer({
   const [selectedDocDetails, setSelectedDocDetails] = useState(null);
   const [selectedDocArtifacts, setSelectedDocArtifacts] = useState(null);
   const [selectedDocStructured, setSelectedDocStructured] = useState(null);
+  const [activeWorkingCopyId, setActiveWorkingCopyId] = useState(null);
+  const [availableWorkingCopies, setAvailableWorkingCopies] = useState([]);
+  const [workingCopyNotice, setWorkingCopyNotice] = useState('');
+  const [loadingWorkingCopy, setLoadingWorkingCopy] = useState(false);
+  const workingCopyReqRef = useRef(0);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
   const [activeFacilityTab, setActiveFacilityTab] = useState('preview'); // 'preview' | 'claims'
@@ -686,6 +697,12 @@ export default function DocumentWorkspaceExplorer({
 
   // 2. Fetch details & artifacts for selected document (Live Preview)
   useEffect(() => {
+    // Reset working-copy state synchronously whenever document, workspace, or org changes.
+    workingCopyReqRef.current += 1;
+    setActiveWorkingCopyId(null);
+    setAvailableWorkingCopies([]);
+    setWorkingCopyNotice('');
+
     if (!selectedDocId) {
       setSelectedDocDetails(null);
       setSelectedDocArtifacts(null);
@@ -695,6 +712,8 @@ export default function DocumentWorkspaceExplorer({
     }
 
     let isMounted = true;
+    const reqId = workingCopyReqRef.current;
+    const currentScope = { orgId, workspaceId: activeWorkspace?.id, docId: selectedDocId };
     async function loadDocPreview() {
       setLoadingPreview(true);
       try {
@@ -709,7 +728,7 @@ export default function DocumentWorkspaceExplorer({
           fetch(`/v1/documents/${selectedDocId}/structured`, { headers }).catch(() => null),
         ]);
 
-        if (isMounted) {
+        if (isMounted && workingCopyReqRef.current === reqId) {
           if (docRes.ok) {
             const docData = await docRes.json();
             setSelectedDocDetails(docData);
@@ -717,8 +736,19 @@ export default function DocumentWorkspaceExplorer({
           if (structRes && structRes.ok) {
             const structData = await structRes.json();
             setSelectedDocStructured(structData);
+            const serverCopies = normalizeWorkingCopyList(structData.available_working_copies);
+            setAvailableWorkingCopies(serverCopies);
+            const hintId = readStoredWorkingCopyHint(currentScope);
+            const { missingHintId } = resolveAvailableWorkingCopy(hintId, serverCopies);
+            if (missingHintId) {
+              writeStoredWorkingCopyHint(currentScope, null);
+              setWorkingCopyNotice(`Previously saved working copy #${missingHintId} is no longer available.`);
+            } else {
+              setWorkingCopyNotice('');
+            }
           } else {
             setSelectedDocStructured(null);
+            setAvailableWorkingCopies([]);
           }
           if (artRes.ok) {
             const artData = await artRes.json();
@@ -748,7 +778,7 @@ export default function DocumentWorkspaceExplorer({
     return () => {
       isMounted = false;
     };
-  }, [selectedDocId, orgId, token]);
+  }, [selectedDocId, orgId, activeWorkspace?.id, token]);
 
   // Handle candidate claim review triage action (approve, reject, edit)
   const handleClaimReviewAction = useCallback(async (claimId, action, customData = null) => {
@@ -1950,6 +1980,12 @@ export default function DocumentWorkspaceExplorer({
 
           const rawReaderContent = (() => {
             if (!selectedDocDetails) return '';
+            if (activeWorkingCopyId != null && Array.isArray(selectedDocStructured?.structure) && selectedDocStructured.structure.length > 0) {
+              return selectedDocStructured.structure
+                .map((b) => (b?.text || b?.content || '').trim())
+                .filter(Boolean)
+                .join('\n\n');
+            }
             if (selectedDocDetails.content_uri && selectedDocDetails.content_uri.trim().length > 0) {
               return selectedDocDetails.content_uri;
             }
@@ -1968,16 +2004,131 @@ export default function DocumentWorkspaceExplorer({
             return '';
           })();
 
+          const currentScope = { orgId, workspaceId: activeWorkspace?.id, docId: selectedDocDetails.id };
+          const latestWcId = availableWorkingCopies.length > 0 ? availableWorkingCopies[availableWorkingCopies.length - 1] : null;
+          const loadStructuredTarget = async (copyId = null) => {
+            const reqId = workingCopyReqRef.current + 1;
+            workingCopyReqRef.current = reqId;
+            setLoadingWorkingCopy(true);
+            setWorkingCopyNotice('');
+            try {
+              const headers = { 'X-Organization-Id': orgId };
+              if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
+              if (token) headers['Authorization'] = `Bearer ${token}`;
+              const qs = copyId != null ? `?working_copy=${encodeURIComponent(copyId)}` : '';
+              const res = await fetch(`/v1/documents/${selectedDocDetails.id}/structured${qs}`, { headers });
+              if (workingCopyReqRef.current !== reqId) return;
+              if (!res.ok) {
+                if (copyId != null && res.status === 404) {
+                  writeStoredWorkingCopyHint(currentScope, null);
+                  setActiveWorkingCopyId(null);
+                  setWorkingCopyNotice(`Working copy #${copyId} is no longer available. Showing verified evidence.`);
+                  return;
+                }
+                setWorkingCopyNotice('Unable to load structured document view.');
+                return;
+              }
+              const data = await res.json();
+              if (workingCopyReqRef.current !== reqId) return;
+              setSelectedDocStructured(data);
+              const serverCopies = normalizeWorkingCopyList(data.available_working_copies ?? availableWorkingCopies);
+              setAvailableWorkingCopies(serverCopies);
+              if (copyId != null && data.artifact_kind === 'working_copy') {
+                setActiveWorkingCopyId(data.working_copy_id ?? copyId);
+                writeStoredWorkingCopyHint(currentScope, data.working_copy_id ?? copyId);
+              } else {
+                setActiveWorkingCopyId(null);
+              }
+            } catch {
+              if (workingCopyReqRef.current === reqId) {
+                setWorkingCopyNotice('Network error loading structured document.');
+              }
+            } finally {
+              if (workingCopyReqRef.current === reqId) {
+                setLoadingWorkingCopy(false);
+              }
+            }
+          };
+
           return (
             <>
+              {(activeWorkingCopyId != null || latestWcId != null || workingCopyNotice) && (
+                <div
+                  data-testid="working-copy-banner"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    padding: '8px 16px',
+                    fontSize: '0.78rem',
+                    borderBottom: '1px solid #E2E8F0',
+                    background: activeWorkingCopyId != null ? '#FFFBEB' : '#F8FAFC',
+                    color: activeWorkingCopyId != null ? '#92400E' : '#334155',
+                    flexShrink: 0,
+                  }}
+                >
+                  <span>
+                    {activeWorkingCopyId != null
+                      ? `Editable working copy #${activeWorkingCopyId} — NOT verified evidence.`
+                      : latestWcId != null
+                        ? `Verified evidence (v${selectedDocDetails.versions?.[0]?.version_number || 1}) · Saved working copy #${latestWcId} available.`
+                        : ''}
+                    {workingCopyNotice ? ` ${workingCopyNotice}` : ''}
+                  </span>
+                  <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                    {activeWorkingCopyId == null && latestWcId != null && (
+                      <button
+                        type="button"
+                        data-testid="resume-working-copy-btn"
+                        disabled={loadingWorkingCopy}
+                        onClick={() => loadStructuredTarget(latestWcId)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid #D97706',
+                          background: '#FEF3C7',
+                          color: '#92400E',
+                          fontWeight: 600,
+                          fontSize: '0.74rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Resume working copy #{latestWcId}
+                      </button>
+                    )}
+                    {activeWorkingCopyId != null && (
+                      <button
+                        type="button"
+                        data-testid="view-verified-btn"
+                        disabled={loadingWorkingCopy}
+                        onClick={() => loadStructuredTarget(null)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid #0F766E',
+                          background: '#CCFBF1',
+                          color: '#115E59',
+                          fontWeight: 600,
+                          fontSize: '0.74rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        View verified
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <DocumentReader
-                key={selectedDocDetails.id}
+                key={`${selectedDocDetails.id}:${activeWorkingCopyId ?? 'verified'}`}
                 title={selectedDocDetails.title}
                 content={rawReaderContent}
                 loading={loadingPreview}
                 fileHref={`/v1/documents/${selectedDocDetails.id}/file`}
                 claims={claimsList}
                 structuredDoc={selectedDocStructured}
+                initialViewMode={activeWorkingCopyId != null ? 'structured' : undefined}
                 onSaveStructured={async (payload) => {
                   const headers = { 'Content-Type': 'application/json', 'X-Organization-Id': orgId };
                   if (activeWorkspace?.id) headers['X-Workspace-Id'] = activeWorkspace.id;
@@ -1987,9 +2138,29 @@ export default function DocumentWorkspaceExplorer({
                     headers,
                     body: JSON.stringify(payload),
                   });
-                  if (!res.ok) throw new Error('Failed to save structured copy');
+                  if (!res.ok) {
+                    const errMsg = `Failed to save working copy (${res.status})`;
+                    showToast?.(errMsg, 'error');
+                    setWorkingCopyNotice(errMsg);
+                    throw new Error(errMsg);
+                  }
                   const data = await res.json();
-                  setSelectedDocStructured(payload);
+                  const wcId = data.working_copy_id ?? data.saved_version;
+                  const nextCopies = normalizeWorkingCopyList(
+                    data.available_working_copies ?? [...availableWorkingCopies, wcId]
+                  );
+                  setAvailableWorkingCopies(nextCopies);
+                  setActiveWorkingCopyId(wcId);
+                  setWorkingCopyNotice('');
+                  writeStoredWorkingCopyHint(currentScope, wcId);
+                  setSelectedDocStructured({
+                    ...payload,
+                    artifact_kind: 'working_copy',
+                    working_copy_id: wcId,
+                    is_verified_evidence: false,
+                    available_working_copies: nextCopies,
+                    latest_working_copy_id: nextCopies[nextCopies.length - 1] ?? wcId,
+                  });
                   return data;
                 }}
                 showHeader={false}

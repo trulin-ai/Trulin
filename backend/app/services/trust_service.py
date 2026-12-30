@@ -81,8 +81,10 @@ class TrustService:
         )
         self.session.add(trust_score)
 
-        # Update claim status if conflicted or low score, preserving human decisions
-        if has_conflicts:
+        # Update claim status if conflicted or low score, preserving human decisions and superseded history
+        if claim.status == ClaimStatus.SUPERSEDED:
+            pass  # Never reactivate or overwrite superseded historical claims
+        elif has_conflicts:
             claim.status = ClaimStatus.CONFLICTED
         elif claim.status in [ClaimStatus.OUTDATED, ClaimStatus.REJECTED, ClaimStatus.CANDIDATE]:
             pass  # Preserve explicit status assigned by Universal Certification Gate
@@ -171,7 +173,9 @@ class TrustService:
             self.session.add(trust_score)
             scores.append(trust_score)
 
-            if has_conflicts:
+            if claim.status == ClaimStatus.SUPERSEDED:
+                pass  # Never reactivate or overwrite superseded historical claims
+            elif has_conflicts:
                 claim.status = ClaimStatus.CONFLICTED
             elif claim.status in [ClaimStatus.OUTDATED, ClaimStatus.REJECTED, ClaimStatus.CANDIDATE]:
                 pass  # Preserve explicit status assigned by Universal Certification Gate

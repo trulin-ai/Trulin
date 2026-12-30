@@ -77,11 +77,25 @@ class EnterpriseClaimStore:
         document = None
         doc_version = None
 
-        # If document_version_id is explicitly supplied, look it up first
+        from app.services.document_lifecycle import lock_document, lock_source, locked_get
+        from app.db.models.data_source import DataSource
+
+        # Global lock order step 1: acquire source:<id> before doc:<id> when attaching/creating documents.
+        if envelope.source_id is not None:
+            await lock_source(session, envelope.source_id)
+            src_row = await locked_get(session, DataSource, envelope.source_id)
+            if src_row is None or src_row.organization_id != envelope.organization_id or src_row.status != RecordStatus.ACTIVE:
+                raise ValueError("Target data source is missing, inactive, or undergoing deletion.")
+
+        # If document_version_id is explicitly supplied, look it up first and coordinate via doc:<id>.
         if document_version_id:
-            doc_version = await session.get(DocumentVersion, document_version_id)
-            if doc_version:
-                document = await session.get(Document, doc_version.document_id)
+            peek_ver = await session.get(DocumentVersion, document_version_id)
+            if peek_ver:
+                await lock_document(session, peek_ver.document_id)
+                document = await locked_get(session, Document, peek_ver.document_id)
+                doc_version = await locked_get(session, DocumentVersion, document_version_id)
+                if doc_version is not None and (document is None or doc_version.document_id != document.id):
+                    doc_version = None
 
         # 1. Ensure Canonical Document and DocumentVersion exist if not resolved
         if not document:
@@ -91,7 +105,10 @@ class EnterpriseClaimStore:
                 Document.external_id == envelope.asset_id,
             )
             doc_res = await session.execute(doc_stmt)
-            document = doc_res.scalar_one_or_none()
+            found_doc = doc_res.scalar_one_or_none()
+            if found_doc is not None:
+                await lock_document(session, found_doc.id)
+                document = await locked_get(session, Document, found_doc.id)
 
         if not document:
             title = envelope.asset_id.split("/")[-1].split("#")[0] or "Untitled Document"

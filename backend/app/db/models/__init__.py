@@ -12,6 +12,7 @@ from app.db.models.connector_sync_run import ConnectorAsset, ConnectorSyncEvent,
 from app.db.models.chat import ChatSession, ChatMessage
 from app.db.models.decision_evaluation import DecisionEvaluation
 from app.db.models.document import Document
+from app.db.models.document_storage_cleanup import DocumentStorageCleanup
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
 from app.db.models.ingestion_job import IngestionJob
@@ -35,6 +36,7 @@ __all__ = [
     "ConnectorSyncEvent",
     "ConnectorAsset",
     "Document",
+    "DocumentStorageCleanup",
     "DocumentVersion",
     "Folder",
     "IngestionJob",

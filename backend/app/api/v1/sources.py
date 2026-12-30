@@ -1740,7 +1740,12 @@ async def delete_or_decommission_source(
             detail="Permanent purge is restricted exclusively to Organization Administrators / CEO personas."
         )
 
-    src = await db.get(DataSource, source_id)
+    # Acquire source:<id> advisory lock FIRST before loading source and authoritative document inventory.
+    # Prevents concurrent document creation/attachment from sneaking in and being cascaded without cleanup intent.
+    from app.services.document_lifecycle import lock_documents, lock_source, locked_get
+
+    await lock_source(db, source_id)
+    src = await locked_get(db, DataSource, source_id)
     if not src or src.organization_id != scope[0]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector source not found.")
 
@@ -1748,7 +1753,12 @@ async def delete_or_decommission_source(
     source_name = src.name
     org_id = src.organization_id
 
-    res_docs = await db.execute(select(Document).where(Document.source_id == source_id).options(selectinload(Document.versions)))
+    res_docs = await db.execute(
+        select(Document)
+        .where(Document.source_id == source_id)
+        .options(selectinload(Document.versions))
+        .execution_options(populate_existing=True)
+    )
     docs = res_docs.scalars().all()
     folders = set(await db.scalars(FolderService(db, scope[1]).folder_ids(scope[0])))
     if not docs:
@@ -1758,6 +1768,10 @@ async def delete_or_decommission_source(
         raise HTTPException(404, "Source not found.")
     for doc in docs:
         await require_isolated_document(db, doc.id, visible_ids)
+    # Lock all authoritative documents in ascending UUID order before mutating/cancelling/purging.
+    doc_ids = [d.id for d in docs]
+    if doc_ids:
+        await lock_documents(db, doc_ids)
     version_ids = [v.id for d in docs for v in (d.versions or [])]
 
     claims = []
@@ -1776,9 +1790,15 @@ async def delete_or_decommission_source(
         conflicts = res_cfl.scalars().all()
 
     if mode_clean == "archive":
+        from app.services.document_lifecycle import lock_documents, locked_get
+        doc_ids = [d.id for d in docs]
+        if doc_ids:
+            await lock_documents(db, doc_ids)
         src.status = RecordStatus.INACTIVE
-        for d in docs:
-            d.status = RecordStatus.INACTIVE
+        for doc_id in doc_ids:
+            fresh_d = await locked_get(db, Document, doc_id)
+            if fresh_d is not None:
+                fresh_d.status = RecordStatus.INACTIVE
         for c in claims:
             c.status = ClaimStatus.SUPERSEDED
         for cfl in conflicts:
@@ -1813,6 +1833,45 @@ async def delete_or_decommission_source(
         }
 
     else:
+        from sqlalchemy import delete as sa_delete
+        from datetime import datetime, timezone
+        from app.db.enums import IngestionJobStatus
+        from app.db.models.ingestion_job import IngestionJob
+        from app.services.document_integrity import create_cleanup_intent, process_pending_cleanup_intent
+        from app.services.document_lifecycle import lock_documents
+        from app.workers.ingestion_worker import ACTIVE_INFLIGHT_STATUSES, STORAGE_UPLOADS_DIR
+        from app.ingestion.document_engine.storage import CANONICAL_ARTIFACTS_DIR
+
+        doc_ids = [d.id for d in docs]
+        if doc_ids:
+            await lock_documents(db, doc_ids)
+            active_job_statuses = (IngestionJobStatus.QUEUED.value, *ACTIVE_INFLIGHT_STATUSES)
+            now_utc = datetime.now(timezone.utc)
+            jobs_res = await db.execute(
+                select(IngestionJob)
+                .where(
+                    IngestionJob.document_id.in_(doc_ids),
+                    IngestionJob.status.in_(active_job_statuses),
+                )
+                .with_for_update()
+            )
+            for job_row in jobs_res.scalars().all():
+                job_row.status = IngestionJobStatus.CANCELLED.value
+                job_row.stage = IngestionJobStatus.CANCELLED.value
+                job_row.error = "Cancelled due to permanent data source purge."
+                job_row.completed_at = now_utc
+                job_row.updated_at = now_utc
+
+        cleanup_intent_ids = []
+        for did in sorted(doc_ids, key=str):
+            intent = await create_cleanup_intent(
+                db,
+                document_id=did,
+                organization_id=org_id,
+                storage_scopes=("uploads", "canonical"),
+            )
+            cleanup_intent_ids.append(intent.id)
+
         await activity_service.log_activity(
             organization_id=org_id,
             user_id=user_id,
@@ -1828,14 +1887,25 @@ async def delete_or_decommission_source(
                 "documents_purged": len(docs),
                 "claims_purged": len(claims),
                 "conflicts_purged": len(conflicts),
+                "cleanup_intent_ids": [str(cid) for cid in cleanup_intent_ids],
             },
         )
-        from sqlalchemy import delete as sa_delete
         # Composite FK on connector_sync_runs uses ON DELETE RESTRICT to block accidental cascades.
         # Explicit admin permanent purge removes operational run rows after recording the audit entry.
         await db.execute(sa_delete(ConnectorSyncRun).where(ConnectorSyncRun.source_id == source_id))
         await db.delete(src)
         await db.commit()
+
+        cleanup_errors: list[str] = []
+        for cid in cleanup_intent_ids:
+            cres = await process_pending_cleanup_intent(
+                db,
+                cid,
+                uploads_dir=STORAGE_UPLOADS_DIR,
+                canonical_dir=CANONICAL_ARTIFACTS_DIR,
+            )
+            if cres.get("cleanup_errors"):
+                cleanup_errors.extend(cres["cleanup_errors"])
         return {
             "status": "deleted",
             "message": f"Connector '{source_name}' permanently purged from database.",
@@ -1844,6 +1914,9 @@ async def delete_or_decommission_source(
             "documents_affected": len(docs),
             "claims_affected": len(claims),
             "conflicts_resolved": len(conflicts),
+            "cleanup_intent_ids": [str(cid) for cid in cleanup_intent_ids],
+            "cleanup_status": "pending_cleanup" if cleanup_errors else "complete",
+            "cleanup_errors": cleanup_errors,
         }
 
 

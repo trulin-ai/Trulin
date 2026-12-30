@@ -62,10 +62,14 @@ async def test_repository_deduplication_by_content_hash():
         is_current=True,
     )
 
-    # Mock execute result
+    # Mock execute result and scalar reads used by locked_get(DataSource), locked_get(Document), current_document_version
+    from app.db.models.data_source import DataSource
+    from app.db.enums import RecordStatus
+    active_source = DataSource(id=source_id, organization_id=org_id, status=RecordStatus.ACTIVE)
     mock_result = MagicMock()
     mock_result.scalar_one_or_none.return_value = existing_doc
     session.execute.return_value = mock_result
+    session.scalar = AsyncMock(side_effect=[active_source, existing_doc, existing_ver])
 
     # Mock get_current_version
     repo.get_current_version = AsyncMock(return_value=existing_ver)
@@ -117,10 +121,14 @@ async def test_repository_deduplication_updates_folder_if_changed():
         is_current=True,
     )
 
+    from app.db.models.data_source import DataSource
+    from app.db.enums import RecordStatus
+    active_source = DataSource(id=source_id, organization_id=org_id, status=RecordStatus.ACTIVE)
     mock_result = MagicMock()
     mock_result.scalar_one_or_none.return_value = existing_doc
     mock_result.all.return_value = [(old_folder_id, "same"), (new_folder_id, "same")]
     session.execute.return_value = mock_result
+    session.scalar = AsyncMock(side_effect=[active_source, existing_doc, existing_ver])
     repo.get_current_version = AsyncMock(return_value=existing_ver)
 
     doc, ver, is_changed = await repo.get_or_create_version_with_dedup(

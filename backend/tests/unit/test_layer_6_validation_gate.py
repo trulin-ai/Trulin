@@ -303,11 +303,19 @@ async def test_enterprise_claim_store_persistence():
     gate_eval = ClaimLifecycleDecisionEngine.evaluate_candidate(c, envelope)
     assert gate_eval.lifecycle_decision == ClaimLifecycleDecision.APPROVE
 
+    from app.db.enums import RecordStatus
+    from app.db.models.data_source import DataSource
+
     mock_session = AsyncMock()
     mock_session.add = MagicMock()
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = None
     mock_session.execute.return_value = mock_res
+    mock_session.scalar.return_value = DataSource(
+        id=envelope.source_id,
+        organization_id=envelope.organization_id,
+        status=RecordStatus.ACTIVE,
+    )
 
     persisted_ids = await EnterpriseClaimStore.persist_evaluations(
         evaluations=[gate_eval],

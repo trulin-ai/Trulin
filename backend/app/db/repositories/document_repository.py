@@ -149,85 +149,123 @@ class DocumentRepository(BaseRepository[Document]):
         folder_id: uuid.UUID | None = None,
     ) -> tuple[Document, DocumentVersion, bool]:
         """
-        Idempotent document ingestion with SHA-256 deduplication.
+        Idempotent document ingestion with SHA-256 deduplication and shared doc:<id> coordination.
         Returns:
             (document, version, is_changed: bool)
             - is_changed is True if this is a newly created document or a modified version.
             - is_changed is False if the document already exists with identical content_hash.
         """
-        document = None
-        # 1. Exact match by (organization_id, source_id, external_id)
+        from app.services.document_lifecycle import (
+            current_document_version,
+            lock_document,
+            lock_document_identity,
+            lock_source,
+            locked_get,
+        )
+        from app.db.models.data_source import DataSource
+        from fastapi import HTTPException
+
+        # Global lock order step 1: serialize against source deletion/archive BEFORE doc-id / doc locks.
+        await lock_source(self.session, source_id)
+        source_row = await locked_get(self.session, DataSource, source_id)
+        if source_row is None or source_row.organization_id != organization_id:
+            raise HTTPException(status_code=404, detail="Data source not found.")
+        if source_row.status != RecordStatus.ACTIVE:
+            raise HTTPException(status_code=409, detail="Data source is inactive or undergoing deletion.")
+
+        # Global lock order step 2: serialize concurrent creation/lookup for the same logical identity key.
         if external_id:
-            document = await self.get_by_external_id(
-                organization_id=organization_id,
-                source_id=source_id,
-                external_id=external_id,
+            await lock_document_identity(self.session, organization_id, source_id, f"ext:{external_id}")
+        elif folder_id and title:
+            await lock_document_identity(
+                self.session,
+                organization_id,
+                source_id,
+                f"folder:{folder_id}:title:{title.strip().lower()}",
             )
 
-        # 2. Match within same source and target folder by normalized title or content_hash
-        # ONLY when external_id is absent. Provider-supplied external_id is authoritative identity
-        # so distinct upstream assets with identical text/title never collapse into one document.
-        if not external_id and not document and folder_id:
-            if title:
-                stmt = (
-                    select(Document)
-                    .where(
-                        Document.organization_id == organization_id,
-                        Document.source_id == source_id,
-                        Document.folder_id == folder_id,
-                        func.lower(func.trim(Document.title)) == title.strip().lower(),
-                    )
-                    .order_by(Document.created_at.asc())
-                    .limit(1)
+        async def _find_candidate() -> Document | None:
+            found = None
+            # 1. Exact match by (organization_id, source_id, external_id)
+            if external_id:
+                found = await self.get_by_external_id(
+                    organization_id=organization_id,
+                    source_id=source_id,
+                    external_id=external_id,
                 )
-                res = await self.session.execute(stmt)
-                document = res.scalar_one_or_none()
 
-            if not document and content_hash:
+            # 2. Match within same source and target folder by normalized title or content_hash
+            # ONLY when external_id is absent. Provider-supplied external_id is authoritative identity
+            # so distinct upstream assets with identical text/title never collapse into one document.
+            if not external_id and not found and folder_id:
+                if title:
+                    stmt = (
+                        select(Document)
+                        .where(
+                            Document.organization_id == organization_id,
+                            Document.source_id == source_id,
+                            Document.folder_id == folder_id,
+                            func.lower(func.trim(Document.title)) == title.strip().lower(),
+                        )
+                        .order_by(Document.created_at.asc())
+                        .limit(1)
+                    )
+                    res = await self.session.execute(stmt)
+                    found = res.scalar_one_or_none()
+
+                if not found and content_hash:
+                    stmt = (
+                        select(Document)
+                        .where(
+                            Document.organization_id == organization_id,
+                            Document.source_id == source_id,
+                            Document.folder_id == folder_id,
+                            Document.content_hash == content_hash,
+                        )
+                        .order_by(Document.created_at.asc())
+                        .limit(1)
+                    )
+                    res = await self.session.execute(stmt)
+                    found = res.scalar_one_or_none()
+
+            # 3. Same-source match by title and content_hash (only when no external_id)
+            if not external_id and not found and title and content_hash:
                 stmt = (
                     select(Document)
                     .where(
                         Document.organization_id == organization_id,
                         Document.source_id == source_id,
-                        Document.folder_id == folder_id,
+                        func.lower(func.trim(Document.title)) == title.strip().lower(),
                         Document.content_hash == content_hash,
                     )
                     .order_by(Document.created_at.asc())
                     .limit(1)
                 )
                 res = await self.session.execute(stmt)
-                document = res.scalar_one_or_none()
+                found = res.scalar_one_or_none()
 
-        # 3. Same-source match by title and content_hash (only when no external_id)
-        if not external_id and not document and title and content_hash:
-            stmt = (
-                select(Document)
-                .where(
-                    Document.organization_id == organization_id,
-                    Document.source_id == source_id,
-                    func.lower(func.trim(Document.title)) == title.strip().lower(),
-                    Document.content_hash == content_hash,
+            # 4. Same-source match by content_hash alone (only when no external_id)
+            if not external_id and not found and content_hash:
+                stmt = (
+                    select(Document)
+                    .where(
+                        Document.organization_id == organization_id,
+                        Document.source_id == source_id,
+                        Document.content_hash == content_hash,
+                    )
+                    .order_by(Document.created_at.asc())
+                    .limit(1)
                 )
-                .order_by(Document.created_at.asc())
-                .limit(1)
-            )
-            res = await self.session.execute(stmt)
-            document = res.scalar_one_or_none()
+                res = await self.session.execute(stmt)
+                found = res.scalar_one_or_none()
+            return found
 
-        # 4. Same-source match by content_hash alone (only when no external_id)
-        if not external_id and not document and content_hash:
-            stmt = (
-                select(Document)
-                .where(
-                    Document.organization_id == organization_id,
-                    Document.source_id == source_id,
-                    Document.content_hash == content_hash,
-                )
-                .order_by(Document.created_at.asc())
-                .limit(1)
-            )
-            res = await self.session.execute(stmt)
-            document = res.scalar_one_or_none()
+        document = await _find_candidate()
+        if document is not None:
+            # Acquire shared doc:<id> advisory lock and reload fresh state (never trust pre-lock ORM snapshot).
+            candidate_id = document.id
+            await lock_document(self.session, candidate_id)
+            document = await locked_get(self.session, Document, candidate_id)
 
         if document and document.folder_id != folder_id:
             from app.db.models.folder import Folder
@@ -243,8 +281,11 @@ class DocumentRepository(BaseRepository[Document]):
                 raise HTTPException(409, "Document association conflicts with the selected scope.")
 
         if not document:
-            # Brand new document
+            # Brand new document — lock its UUID as well before creating v1 so subsequent mutations serialize.
+            new_doc_id = uuid.uuid4()
+            await lock_document(self.session, new_doc_id)
             document = Document(
+                id=new_doc_id,
                 organization_id=organization_id,
                 source_id=source_id,
                 folder_id=folder_id,
@@ -287,19 +328,20 @@ class DocumentRepository(BaseRepository[Document]):
                 document.title = title
                 await self.session.flush()
 
-        # Existing document: Check current active version
-        current_version = await self.get_current_version(document.id)
+        # Lock existing version rows under doc:<id> before checking dedup or superseding.
+        current_version = await current_document_version(self.session, document.id, for_update=True)
         if current_version and current_version.content_hash and content_hash:
             if current_version.content_hash.strip().lower() == content_hash.strip().lower():
                 # Document is identical -> Deduplication match (UNCHANGED)
                 return document, current_version, False
 
-        # Content is new or modified -> Create new incremented version
+        # Content is new or modified -> Create new incremented version under lock
         stmt = (
             select(DocumentVersion.version_number)
             .where(DocumentVersion.document_id == document.id)
             .order_by(DocumentVersion.version_number.desc())
             .limit(1)
+            .with_for_update()
         )
         res = await self.session.execute(stmt)
         latest_version = res.scalar_one_or_none() or 0

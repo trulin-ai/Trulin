@@ -52,7 +52,25 @@ async def _own_job(connection, job_id):
     )
 
 
-async def _authorized(db, job, doc, *, publishing=False):
+from app.services.document_lifecycle import lock_document as _lock_document
+from app.services.document_lifecycle import lock_source as _lock_source
+from app.services.document_lifecycle import locked_get as _locked_get
+
+
+class _DocumentPurgedOrSuperseded(Exception):
+    """Internal control-flow signal when a document is deleted or version superseded mid-flight."""
+
+
+async def _authorized(
+    db,
+    job,
+    doc,
+    *,
+    publishing=False,
+    locked_org=None,
+    locked_source=None,
+    locked_version=None,
+):
     from app.core.permissions import Permission, has_permission
     from app.core.workspace_scope import visible_workspaces
     from app.db.enums import OrganizationStatus
@@ -68,11 +86,11 @@ async def _authorized(db, job, doc, *, publishing=False):
         stmt = select(model).where(model.id == key).execution_options(populate_existing=True)
         return await db.scalar(stmt.with_for_update() if publishing else stmt)
 
-    org = await current(Organization, job.organization_id)
+    org = locked_org if locked_org is not None else await current(Organization, job.organization_id)
+    source = locked_source if locked_source is not None else await current(DataSource, doc.source_id)
     user = await current(User, job.created_by_user_id)
     folder = await current(Folder, job.workspace_id)
-    source = await current(DataSource, doc.source_id)
-    version = await current(DocumentVersion, job.document_version_id)
+    version = locked_version if locked_version is not None else await current(DocumentVersion, job.document_version_id)
     return bool(
         org and org.status == OrganizationStatus.ACTIVE
         and user and user.organization_id == org.id and user.status == RecordStatus.ACTIVE
@@ -167,11 +185,28 @@ class IngestionWorker:
                 logger.info("Recovered %d interrupted ingestion job(s) to QUEUED.", len(jobs))
             return len(jobs)
 
+    async def recover_pending_cleanups(self) -> int:
+        """Process a bounded batch of durable post-purge storage cleanup intents."""
+        from app.services.document_integrity import recover_pending_document_cleanups
+        summary = await recover_pending_document_cleanups(self.session_factory, limit=50)
+        if summary["discovered"]:
+            logger.info(
+                "Recovered document storage cleanups: discovered=%d completed=%d pending=%d",
+                summary["discovered"],
+                summary["completed"],
+                summary["pending_cleanup"],
+            )
+        return int(summary["completed"])
+
     async def _run_loop(self) -> None:
         try:
             await self.recover_interrupted_jobs()
         except Exception as exc:
             logger.warning("Failed to recover interrupted ingestion jobs on startup: %s", exc)
+        try:
+            await self.recover_pending_cleanups()
+        except Exception as exc:
+            logger.warning("Failed to recover pending document storage cleanups on startup: %s", exc)
 
         self._semaphore = asyncio.Semaphore(self.max_concurrent_jobs)
         poll_interval = float(getattr(settings, "ingestion_worker_poll_interval_seconds", 1.0))
@@ -180,6 +215,7 @@ class IngestionWorker:
             try:
                 if time.monotonic() - last_recovery > 60:
                     await self.recover_interrupted_jobs()
+                    await self.recover_pending_cleanups()
                     last_recovery = time.monotonic()
                 # Reap completed tasks
                 done_tasks = {t for t in self._active_tasks if t.done()}
@@ -259,10 +295,14 @@ class IngestionWorker:
             ):
                 return
 
+            doc_id_ref = job.document_id
+            version_id_ref = job.document_version_id
+            job_content_hash = job.content_hash
+
             if job.started_at is None:
                 job.started_at = _utcnow()
 
-            doc = await db.get(Document, job.document_id)
+            doc = await db.get(Document, doc_id_ref)
             if doc is None:
                 job.status = IngestionJobStatus.FAILED.value
                 job.stage = IngestionJobStatus.FAILED.value
@@ -294,17 +334,42 @@ class IngestionWorker:
                     return
 
             try:
+                version_rec = await db.get(DocumentVersion, version_id_ref) if version_id_ref else None
+                if version_rec is None or version_rec.document_id != doc.id:
+                    raise PermissionError("Job document version is missing or mismatched.")
+                if not version_rec.is_current or doc.content_hash != job_content_hash:
+                    await _lock_document(db, doc_id_ref)
+                    job = await _locked_get(db, IngestionJob, job_id)
+                    if job is not None and job.status in ACTIVE_INFLIGHT_STATUSES:
+                        job.status = IngestionJobStatus.CANCELLED.value
+                        job.stage = IngestionJobStatus.CANCELLED.value
+                        job.error = "Superseded by a newer document version."
+                        job.completed_at = _utcnow()
+                        job.updated_at = _utcnow()
+                        await db.commit()
+                    else:
+                        await db.rollback()
+                    return
+
                 if not await _authorized(db, job, doc):
                     raise PermissionError("Job authority or version is no longer valid.")
                 raw_bytes = _load_persisted_bytes(job.document_id, job.content_hash)
                 if _is_protected_pdf(job.filename, raw_bytes):
+                    await _lock_document(db, doc_id_ref)
+                    job = await _locked_get(db, IngestionJob, job_id)
+                    doc = await _locked_get(db, Document, doc_id_ref)
+                    version_rec = await _locked_get(db, DocumentVersion, version_id_ref)
+                    if job is None or doc is None or job.status not in ACTIVE_INFLIGHT_STATUSES:
+                        await db.rollback()
+                        return
                     job.status = IngestionJobStatus.QUARANTINED.value
                     job.stage = IngestionJobStatus.QUARANTINED.value
                     job.progress_percent = 100
                     job.error = "Document is password-protected or encrypted and has been quarantined."
                     job.completed_at = _utcnow()
                     job.updated_at = _utcnow()
-                    doc.status = RecordStatus.FAILED
+                    if version_rec is not None and version_rec.is_current and doc.content_hash == job_content_hash:
+                        doc.status = RecordStatus.FAILED
                     await db.commit()
                     return
 
@@ -314,39 +379,63 @@ class IngestionWorker:
                 from app.services.conflict_service import ConflictService
                 from app.services.trust_service import TrustService
 
-                # Stage: PARSING
+                # Stage: PARSING — strictly version-isolated; never read or write shared Document.content_uri here.
                 job.status = IngestionJobStatus.PARSING.value
                 job.stage = IngestionJobStatus.PARSING.value
                 job.progress_percent = max(job.progress_percent, 10)
                 job.updated_at = _utcnow()
                 await db.commit()
 
-                parsed_content = doc.content_uri
+                version_rec = await db.get(DocumentVersion, version_id_ref)
+                if version_rec is None or version_rec.document_id != doc_id_ref:
+                    raise _DocumentPurgedOrSuperseded("Document version removed before parsing.")
+                parsed_content = version_rec.content_uri
                 if not parsed_content or parsed_content.startswith("[Queued for background ingestion:"):
                     parsed_content = UniversalFileParser.parse_file(
                         filename=job.filename,
                         raw_bytes=raw_bytes,
                         doc_title=doc.title,
                     )
-                    doc.content_uri = parsed_content
-                    await db.commit()
 
-                # Persist CanonicalDocument JSON v2.0 alongside content_uri (non-blocking)
-                try:
-                    from app.ingestion.document_engine import default_processor_registry
-                    import app.ingestion.document_engine.processors  # noqa: F401
-                    from app.ingestion.document_engine.storage import default_canonical_store
+                # Persist parsed text ONLY to the job's immutable DocumentVersion under document lock.
+                await _lock_document(db, doc_id_ref)
+                locked_doc = await _locked_get(db, Document, doc_id_ref)
+                locked_ver = await _locked_get(db, DocumentVersion, version_id_ref)
+                locked_job = await _locked_get(db, IngestionJob, job_id)
+                if (
+                    locked_doc is None
+                    or locked_ver is None
+                    or locked_job is None
+                    or locked_job.status not in ACTIVE_INFLIGHT_STATUSES
+                ):
+                    await db.rollback()
+                    return
+                if (
+                    not locked_ver.content_uri
+                    or locked_ver.content_uri.startswith("[Queued for background ingestion:")
+                ):
+                    locked_ver.content_uri = parsed_content
+                else:
+                    parsed_content = locked_ver.content_uri
+                doc = locked_doc
+                version_rec = locked_ver
+                job = locked_job
+                canon_version = int(version_rec.version_number)
+                await db.commit()
 
-                    if default_processor_registry.get_processor(job.filename, raw_bytes) is not None:
-                        canon_doc = default_processor_registry.process(
-                            raw_bytes=raw_bytes,
-                            filename=job.filename,
-                            title=doc.title,
-                            document_id=str(doc.id),
-                        )
-                        default_canonical_store.save(canon_doc, str(doc.id), version=1)
-                except Exception as canon_err:
-                    logger.debug("CanonicalDocument persistence skipped for %s: %s", doc.id, canon_err)
+                # Build CanonicalDocument in memory only; persist strictly at final locked publication.
+                canon_doc = None
+                from app.ingestion.document_engine import default_processor_registry
+                import app.ingestion.document_engine.processors  # noqa: F401
+
+                if default_processor_registry.get_processor(job.filename, raw_bytes) is not None:
+                    canon_doc = default_processor_registry.process(
+                        raw_bytes=raw_bytes,
+                        filename=job.filename,
+                        title=doc.title,
+                        document_id=str(doc.id),
+                    )
+                    canon_doc.metadata.content_hash = job_content_hash
 
                 resolved_intent = SourceIntent.GOVERNANCE_POLICY
                 if job.source_intent:
@@ -497,13 +586,100 @@ class IngestionWorker:
                 if not unified_res.evidence_result.units or not unified_res.evaluations:
                     raise ValueError("Incomplete evidence or validation.")
                 await owner.execute(text("SELECT 1"))
-                await db.refresh(job, with_for_update=True)
-                await db.refresh(doc, with_for_update=True)
-                if job.status not in ACTIVE_INFLIGHT_STATUSES:
+                # Final atomic critical section — strictly acyclic global lock order matching
+                # workspace_membership / DELETE /v1/sources / DocumentRepository:
+                #   Organization (FOR UPDATE) -> source:<id> -> DataSource (FOR UPDATE)
+                #   -> doc:<id> -> Document -> DocumentVersion -> IngestionJob.
+                from app.db.models.data_source import DataSource
+                from app.db.models.organization import Organization
+
+                locked_org = None
+                locked_source = None
+                doc = None
+                version_rec = None
+                job = None
+                for _attempt in range(2):
+                    peek_org_id = await db.scalar(
+                        select(IngestionJob.organization_id).where(IngestionJob.id == job_id)
+                    )
+                    peek_source_id = await db.scalar(
+                        select(Document.source_id).where(Document.id == doc_id_ref)
+                    )
+                    if peek_org_id is None or peek_source_id is None:
+                        await db.rollback()
+                        return
+                    locked_org = await _locked_get(db, Organization, peek_org_id)
+                    await _lock_source(db, peek_source_id)
+                    locked_source = await _locked_get(db, DataSource, peek_source_id)
+                    await _lock_document(db, doc_id_ref)
+                    doc = await _locked_get(db, Document, doc_id_ref)
+                    version_rec = await _locked_get(db, DocumentVersion, version_id_ref)
+                    job = await _locked_get(db, IngestionJob, job_id)
+                    if doc is None or job is None or version_rec is None:
+                        await db.rollback()
+                        return
+                    if doc.source_id == peek_source_id and job.organization_id == peek_org_id:
+                        break
+                    # Source or org changed between peek and lock acquisition; retry with new order.
+                    await db.rollback()
+                else:
+                    await db.rollback()
+                    raise RuntimeError("Document source identity changed repeatedly during publication.")
+
+                if (
+                    version_rec.document_id != doc.id
+                    or job.status not in ACTIVE_INFLIGHT_STATUSES
+                ):
                     await db.rollback()
                     return
-                if not await _authorized(db, job, doc, publishing=True):
+
+                from app.ingestion.document_engine.storage import default_canonical_store
+
+                # If superseded by a newer version while in flight, keep version artifact ONLY (never touch latest/doc).
+                if not version_rec.is_current or doc.content_hash != job_content_hash:
+                    if canon_doc is not None:
+                        default_canonical_store.save(
+                            canon_doc,
+                            str(doc.id),
+                            version=canon_version,
+                            update_latest=False,
+                        )
+                    job.status = IngestionJobStatus.CANCELLED.value
+                    job.stage = IngestionJobStatus.CANCELLED.value
+                    job.error = "Superseded by a newer document version."
+                    job.completed_at = _utcnow()
+                    job.updated_at = _utcnow()
+                    await db.commit()
+                    logger.info(
+                        "Ingestion job %s CANCELLED as superseded (doc=%s, version=%s).",
+                        job.id,
+                        doc.id,
+                        canon_version,
+                    )
+                    return
+
+                if not await _authorized(
+                    db,
+                    job,
+                    doc,
+                    publishing=True,
+                    locked_org=locked_org,
+                    locked_source=locked_source,
+                    locked_version=version_rec,
+                ):
                     raise PermissionError("Job authority or version changed.")
+
+                # Persist versioned + latest canonical artifacts strictly under final lock.
+                # Write failures propagate so the job is NOT falsely marked READY.
+                if canon_doc is not None:
+                    default_canonical_store.save(
+                        canon_doc,
+                        str(doc.id),
+                        version=canon_version,
+                        update_latest=True,
+                    )
+
+                doc.content_uri = parsed_content
                 doc.status = RecordStatus.ACTIVE
                 stage_timings_ms[job.stage] = round((time.perf_counter() - stage_started) * 1000.0, 2)
 
@@ -536,11 +712,32 @@ class IngestionWorker:
                     job.claims_quarantined,
                     stage_timings_ms,
                 )
+            except _DocumentPurgedOrSuperseded:
+                await db.rollback()
+                return
             except Exception as exc:
                 await db.rollback()
-                job = await db.get(IngestionJob, job_id)
-                if job is None or job.status not in ACTIVE_INFLIGHT_STATUSES:
+                await _lock_document(db, doc_id_ref)
+                job = await _locked_get(db, IngestionJob, job_id)
+                doc_rec = await _locked_get(db, Document, doc_id_ref)
+                if job is None or doc_rec is None or job.status not in ACTIVE_INFLIGHT_STATUSES:
+                    await db.rollback()
                     return
+                ver_rec = await _locked_get(db, DocumentVersion, version_id_ref) if version_id_ref else None
+                is_superseded = (
+                    ver_rec is None
+                    or not ver_rec.is_current
+                    or doc_rec.content_hash != job_content_hash
+                )
+                if is_superseded:
+                    job.status = IngestionJobStatus.CANCELLED.value
+                    job.stage = IngestionJobStatus.CANCELLED.value
+                    job.error = "Superseded by a newer document version."
+                    job.completed_at = _utcnow()
+                    job.updated_at = _utcnow()
+                    await db.commit()
+                    return
+
                 job.retry_count += 1
                 err_msg = type(exc).__name__
                 if str(exc).startswith(("Trust scoring timed out", "Conflict detection timed out")):
@@ -557,9 +754,11 @@ class IngestionWorker:
                     job.error = err_msg
                     job.completed_at = _utcnow()
                     job.updated_at = _utcnow()
-                    doc_rec = await db.get(Document, job.document_id)
-                    if (doc_rec is not None and doc_rec.status == RecordStatus.PROCESSING
-                            and doc_rec.content_hash == job.content_hash and not isinstance(exc, PermissionError)):
+                    if (
+                        doc_rec.status == RecordStatus.PROCESSING
+                        and doc_rec.content_hash == job_content_hash
+                        and not isinstance(exc, PermissionError)
+                    ):
                         doc_rec.status = RecordStatus.FAILED
                     logger.error("Ingestion job %s dead-lettered as FAILED after %d retries: %s", job.id, job.retry_count, err_msg)
                 await db.commit()

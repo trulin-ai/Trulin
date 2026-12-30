@@ -68,6 +68,7 @@ class _InMemoryStore:
     def __init__(self):
         self.jobs: dict[uuid.UUID, IngestionJob] = {}
         self.docs: dict[uuid.UUID, Document] = {}
+        self.versions: dict[uuid.UUID, DocumentVersion] = {}
         self.users: dict[uuid.UUID, SimpleNamespace] = {}
 
 
@@ -109,6 +110,8 @@ class _FakeAsyncSession:
             return self.store.jobs.get(key)
         if model is Document:
             return self.store.docs.get(key)
+        if model is DocumentVersion:
+            return self.store.versions.get(key)
         return None
 
     async def scalar(self, stmt, params=None):
@@ -391,7 +394,11 @@ async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path, monk
     from unittest.mock import AsyncMock
     monkeypatch.setattr("app.workers.ingestion_worker._own_job", AsyncMock(return_value=True))
     monkeypatch.setattr("app.workers.ingestion_worker._authorized", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.workers.ingestion_worker._lock_document", AsyncMock(return_value=None))
     store = _InMemoryStore()
+    async def _fake_locked_get(db, model, key):
+        return await db.get(model, key)
+    monkeypatch.setattr("app.workers.ingestion_worker._locked_get", _fake_locked_get)
     worker = IngestionWorker(session_factory=_FakeSessionFactory(store))
 
     # 1. Interrupted job recovers to QUEUED
@@ -421,12 +428,22 @@ async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path, monk
         external_id="file://locked.pdf",
         title="Locked",
         content_uri="[Queued]",
+        content_hash="h2",
         document_type="policy",
         status=RecordStatus.PROCESSING,
+    )
+    ver_q = DocumentVersion(
+        id=uuid.uuid4(),
+        document_id=doc_q.id,
+        version_number=1,
+        content_uri="[Queued]",
+        content_hash="h2",
+        is_current=True,
     )
     job_q = IngestionJob(
         id=uuid.uuid4(),
         document_id=doc_q.id,
+        document_version_id=ver_q.id,
         organization_id=ORG_A,
         content_hash="h2",
         filename="locked.pdf",
@@ -439,6 +456,7 @@ async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path, monk
         created_at=datetime.now(timezone.utc),
     )
     store.docs[doc_q.id] = doc_q
+    store.versions[ver_q.id] = ver_q
     store.jobs[job_q.id] = job_q
 
     with patch("app.workers.ingestion_worker._load_persisted_bytes", return_value=b"%PDF-1.4\n/Encrypt"), \
@@ -454,12 +472,22 @@ async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path, monk
         external_id="file://flaky.pdf",
         title="Flaky",
         content_uri="[Queued]",
+        content_hash="h3",
         document_type="policy",
         status=RecordStatus.PROCESSING,
+    )
+    ver_f = DocumentVersion(
+        id=uuid.uuid4(),
+        document_id=doc_f.id,
+        version_number=1,
+        content_uri="[Queued]",
+        content_hash="h3",
+        is_current=True,
     )
     job_f = IngestionJob(
         id=uuid.uuid4(),
         document_id=doc_f.id,
+        document_version_id=ver_f.id,
         organization_id=ORG_A,
         content_hash="h3",
         filename="flaky.pdf",
@@ -472,6 +500,7 @@ async def test_worker_recovery_retries_dead_letter_and_quarantine(tmp_path, monk
         created_at=datetime.now(timezone.utc),
     )
     store.docs[doc_f.id] = doc_f
+    store.versions[ver_f.id] = ver_f
     store.jobs[job_f.id] = job_f
 
     with patch("app.workers.ingestion_worker._load_persisted_bytes", side_effect=TimeoutError("Storage timeout")):

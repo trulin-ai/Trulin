@@ -6,12 +6,13 @@ import re
 import textwrap
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
@@ -1527,7 +1528,8 @@ async def get_document(
 @router.get("/{document_id}/structured", dependencies=[Depends(_require_workspace_document)])
 async def get_document_structured(
     document_id: uuid.UUID,
-    version: int | None = Query(None, description="Optional canonical version number"),
+    version: int | None = Query(None, description="Optional verified canonical version number"),
+    working_copy: int | None = Query(None, ge=1, description="Optional editable working-copy identifier"),
     db: AsyncSession = Depends(get_db),
 ):
     """Returns CanonicalDocument v2.0 JSON for format-aware preview, outline, tables, and editing."""
@@ -1535,53 +1537,152 @@ async def get_document_structured(
     import app.ingestion.document_engine.processors  # noqa: F401
     from app.ingestion.document_engine.storage import default_canonical_store
 
+    if version is not None and working_copy is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Specify either 'version' (verified artifact) or 'working_copy' (editable copy), not both.",
+        )
+
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
+    available_working_copies = default_canonical_store.list_working_copies(str(document_id))
+    latest_working_copy_id = available_working_copies[-1] if available_working_copies else None
+
+    def _annotate_verified(data: dict, ver_num: int | None = None, *, is_verified: bool = True) -> dict:
+        data["artifact_kind"] = "verified" if is_verified else "generated_fallback"
+        data["is_verified_evidence"] = is_verified
+        if ver_num is not None:
+            data["verified_version_number"] = int(ver_num)
+        data["available_working_copies"] = available_working_copies
+        data["latest_working_copy_id"] = latest_working_copy_id
+        return data
+
+    if working_copy is not None:
+        wc_doc = default_canonical_store.load_working_copy(str(document_id), copy_id=working_copy)
+        if not wc_doc or str(wc_doc.document_id) != str(document_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Working copy {working_copy} not found")
+        payload = wc_doc.model_dump()
+        payload["artifact_kind"] = "working_copy"
+        payload["working_copy_id"] = working_copy
+        payload["is_verified_evidence"] = False
+        payload["available_working_copies"] = available_working_copies
+        payload["latest_working_copy_id"] = latest_working_copy_id
+        return payload
+
     if version is not None:
+        db_ver = next((v for v in (document.versions or []) if int(v.version_number) == int(version)), None)
+        if db_ver is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Verified document version {version} not found",
+            )
         loaded = default_canonical_store.load(str(document_id), version=version)
         if not loaded or str(loaded.document_id) != str(document_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Canonical version {version} not found")
-        return loaded.model_dump()
+        if db_ver.content_hash and loaded.metadata.content_hash and loaded.metadata.content_hash != db_ver.content_hash:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Canonical artifact hash does not match database version hash; refusing ambiguous evidence.",
+            )
+        return _annotate_verified(loaded.model_dump(), int(db_ver.version_number), is_verified=True)
+
+    current_ver = None
+    if document.versions:
+        current_candidates = [v for v in document.versions if getattr(v, "is_current", False)]
+        current_ver = (
+            sorted(current_candidates, key=lambda v: v.version_number, reverse=True)[0]
+            if current_candidates
+            else sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
+        )
+    expected_version_num = int(current_ver.version_number) if current_ver is not None else 1
+    expected_version_id = current_ver.id if current_ver is not None else None
+    expected_hash = (current_ver.content_hash if current_ver is not None else None) or document.content_hash
+
+    if current_ver is not None:
+        ver_cached = default_canonical_store.load(str(document_id), version=expected_version_num)
+        if ver_cached is not None and str(ver_cached.document_id) == str(document_id):
+            if not expected_hash or not ver_cached.metadata.content_hash or ver_cached.metadata.content_hash == expected_hash:
+                return _annotate_verified(ver_cached.model_dump(), expected_version_num, is_verified=True)
 
     cached = default_canonical_store.load(str(document_id))
     if cached is not None:
         if str(cached.document_id) != str(document_id):
             raise HTTPException(404, "Document not found.")
-        return cached.model_dump()
+        if not expected_hash or not cached.metadata.content_hash or cached.metadata.content_hash == expected_hash:
+            return _annotate_verified(cached.model_dump(), expected_version_num, is_verified=True)
 
-    # On-demand generation from stored original binary or Markdown content_uri fallback
-    doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
-    pdf_fallback = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+    # On-demand generation from content-addressed current upload or Markdown content_uri fallback
+    # Expensive parsing runs outside the advisory lock; publication re-acquires doc:<id> and rechecks state.
     raw_bytes: bytes | None = None
     filename = f"{document.title or 'document'}.md"
+    if expected_hash:
+        try:
+            raw_bytes = LocalUploads(STORAGE_UPLOADS_DIR).load(document_id, expected_hash)
+            if raw_bytes.startswith(b"%PDF-"):
+                filename = f"{document.title or 'document'}.pdf"
+            elif _is_valid_docx_bytes(raw_bytes):
+                filename = f"{document.title or 'document'}.docx"
+        except (OSError, ValueError):
+            raw_bytes = None
 
-    if doc_dir.exists():
-        for child in doc_dir.iterdir():
-            if child.is_file():
-                raw_bytes = child.read_bytes()
-                filename = child.name
-                break
-    if raw_bytes is None and pdf_fallback.exists():
-        raw_bytes = pdf_fallback.read_bytes()
-        filename = f"{document.title or 'document'}.pdf"
+    if raw_bytes is None:
+        doc_dir = STORAGE_UPLOADS_DIR / str(document_id)
+        pdf_fallback = STORAGE_UPLOADS_DIR / f"{document_id}.pdf"
+        if doc_dir.exists():
+            for child in doc_dir.iterdir():
+                if child.is_file():
+                    raw_bytes = child.read_bytes()
+                    filename = child.name
+                    break
+        if raw_bytes is None and pdf_fallback.exists():
+            raw_bytes = pdf_fallback.read_bytes()
+            filename = f"{document.title or 'document'}.pdf"
 
     if raw_bytes is not None and default_processor_registry.get_processor(filename, raw_bytes) is not None:
+        from app.services.document_lifecycle import publish_canonical_artifact_guarded
+
         canon = default_processor_registry.process(
             raw_bytes=raw_bytes,
             filename=filename,
             title=document.title,
             document_id=str(document_id),
         )
-        default_canonical_store.save(canon, str(document_id), version=1)
-        return canon.model_dump()
+        pub = await publish_canonical_artifact_guarded(
+            db,
+            document_id=document_id,
+            canonical_doc=canon,
+            expected_version_number=expected_version_num,
+            expected_version_id=expected_version_id,
+            expected_content_hash=expected_hash,
+            promote_if_current=True,
+            allow_historical_if_superseded=False,
+            store=default_canonical_store,
+        )
+        if not pub["published"]:
+            if pub["reason"] == "document_deleted":
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+            # Superseded while generating: NEVER overwrite latest or return stale v1 as current.
+            cur_ver_num = pub.get("current_version_number")
+            cur_hash = pub.get("current_content_hash")
+            if cur_ver_num is not None:
+                cur_cached = default_canonical_store.load(str(document_id), version=int(cur_ver_num))
+                if cur_cached is not None and str(cur_cached.document_id) == str(document_id):
+                    if not cur_hash or not cur_cached.metadata.content_hash or cur_cached.metadata.content_hash == cur_hash:
+                        return _annotate_verified(cur_cached.model_dump(), int(cur_ver_num), is_verified=True)
+            latest_cached = default_canonical_store.load(str(document_id))
+            if latest_cached is not None and str(latest_cached.document_id) == str(document_id):
+                if not cur_hash or not latest_cached.metadata.content_hash or latest_cached.metadata.content_hash == cur_hash:
+                    return _annotate_verified(latest_cached.model_dump(), cur_ver_num, is_verified=True)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Document version changed during canonical generation. Retry to load the current version.",
+            )
+        return _annotate_verified(canon.model_dump(), expected_version_num, is_verified=True)
 
-    full_content = document.content_uri or ""
-    if not full_content and document.versions:
-        latest_ver = sorted(document.versions, key=lambda v: v.version_number, reverse=True)[0]
-        full_content = latest_ver.content_uri or ""
+    full_content = (current_ver.content_uri if current_ver is not None else None) or document.content_uri or ""
 
     canon = default_processor_registry.process(
         raw_bytes=full_content.encode("utf-8"),
@@ -1589,7 +1690,7 @@ async def get_document_structured(
         title=document.title,
         document_id=str(document_id),
     )
-    return canon.model_dump()
+    return _annotate_verified(canon.model_dump(), expected_version_num, is_verified=False)
 
 
 @router.put("/{document_id}/structured", dependencies=[Depends(_require_workspace_document)])
@@ -1598,14 +1699,10 @@ async def save_document_structured(
     payload: dict,
     db: AsyncSession = Depends(get_db),
 ):
-    """Saves an edited working copy of CanonicalDocument as a new version without mutating the original upload."""
+    """Saves an edited working copy strictly in the isolated working_copies namespace (never touches verified artifacts or latest)."""
     from app.ingestion.document_engine.schema import CanonicalDocument
     from app.ingestion.document_engine.storage import default_canonical_store
-
-    repo = DocumentRepository(db)
-    document = await repo.get_by_id_with_versions(document_id)
-    if not document:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    from app.services.document_lifecycle import lock_document, locked_get
 
     try:
         canon = CanonicalDocument.model_validate(payload)
@@ -1614,14 +1711,24 @@ async def save_document_structured(
 
     if canon.document_id and str(canon.document_id) != str(document_id):
         raise HTTPException(403, "Document scope mismatch.")
-    existing_versions = default_canonical_store.list_versions(str(document_id))
-    next_version = (max(existing_versions) + 1) if existing_versions else 1
-    default_canonical_store.save(canon, str(document_id), version=next_version)
+
+    await lock_document(db, document_id)
+    document = await locked_get(db, Document, document_id)
+    if not document:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    existing_copies = default_canonical_store.list_working_copies(str(document_id))
+    next_copy = (max(existing_copies) + 1) if existing_copies else 1
+    default_canonical_store.save_working_copy(canon, str(document_id), copy_id=next_copy)
     return {
         "success": True,
         "document_id": str(document_id),
-        "saved_version": next_version,
+        "saved_version": next_copy,
+        "working_copy_id": next_copy,
+        "artifact_kind": "working_copy",
+        "is_verified_evidence": False,
         "available_versions": default_canonical_store.list_versions(str(document_id)),
+        "available_working_copies": default_canonical_store.list_working_copies(str(document_id)),
     }
 
 
@@ -1654,14 +1761,191 @@ async def export_structured_document(
     )
 
 
+_DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_DOCX_MAX_ENTRIES = 2000
+_DOCX_MAX_ENTRY_BYTES = 25 * 1024 * 1024
+_DOCX_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+_DOCX_FORBIDDEN_EXTS = (
+    ".vba", ".vbs", ".js", ".mjs", ".html", ".htm", ".xhtml",
+    ".svg", ".hta", ".exe", ".dll", ".bat", ".ps1", ".cmd",
+)
+_DOCX_FORBIDDEN_CONTENT_TYPE_TOKENS = (
+    "macroenabled", "vbaproject", "text/html", "application/xhtml",
+    "javascript", "svg+xml", "oleobject", "activex", "ms-excel.sheet.binary",
+    "altchunk",
+)
+_DOCX_FORBIDDEN_REL_TOKENS = (
+    "afchunk", "oleobject", "activex", "vbaproject",
+    "attachedtemplate", "subdocument", "externaldata", "/frame", "/control",
+)
+_DOCX_FORBIDDEN_XML_TAGS = frozenset({
+    "altchunk", "object", "embed", "script", "iframe", "applet",
+    "activexcontrol", "control", "frameset", "frame", "subdoc",
+    "movie", "video", "audio",
+})
+_DOCX_ALLOWED_EXTERNAL_SCHEMES = frozenset({"http", "https", "mailto"})
+
+
+def _contains_xml_dtd_or_entity(raw: bytes) -> bool:
+    """Detect DTD / ENTITY declarations across UTF-8 and UTF-16 XML encodings."""
+    collapsed = raw.replace(b"\x00", b"").lower()
+    return b"<!doctype" in collapsed or b"<!entity" in collapsed
+
+
+def _is_valid_docx_bytes(data: bytes) -> bool:
+    """Strictly validate an OOXML Word (.docx) package before permitting inline preview."""
+    from urllib.parse import urlsplit
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    if not data or not data.startswith(b"PK\x03\x04"):
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            infos = zf.infolist()
+            if not infos or len(infos) > _DOCX_MAX_ENTRIES:
+                return False
+
+            seen_lower: set[str] = set()
+            canonical_names: set[str] = set()
+            total_actual_bytes = 0
+            xml_payloads: list[tuple[str, bytes]] = []
+
+            for info in infos:
+                # Reject encrypted ZIP entries
+                if info.flag_bits & 0x1:
+                    return False
+
+                norm_name = info.filename.replace("\\", "/")
+                if (
+                    norm_name.startswith("/")
+                    or ":" in norm_name
+                    or ".." in norm_name.split("/")
+                ):
+                    return False
+
+                lower_name = norm_name.lower()
+                if lower_name in seen_lower:
+                    return False
+                seen_lower.add(lower_name)
+                canonical_names.add(norm_name)
+
+                # Skip directory placeholders
+                if norm_name.endswith("/"):
+                    continue
+
+                segments = lower_name.split("/")
+                if (
+                    lower_name.endswith("vbaproject.bin")
+                    or any(lower_name.endswith(ext) for ext in _DOCX_FORBIDDEN_EXTS)
+                    or any(seg in ("activex", "embeddings", "macros") for seg in segments)
+                ):
+                    return False
+
+                # Stream-read actual decompressed bytes to defeat spoofed central-directory sizes & verify CRC-32.
+                entry_bytes = 0
+                chunks: list[bytes] = []
+                is_xml_like = lower_name.endswith(".xml") or lower_name.endswith(".rels")
+                with zf.open(info, "r") as member:
+                    while True:
+                        buf = member.read(65536)
+                        if not buf:
+                            break
+                        entry_bytes += len(buf)
+                        total_actual_bytes += len(buf)
+                        if entry_bytes > _DOCX_MAX_ENTRY_BYTES or total_actual_bytes > _DOCX_MAX_UNCOMPRESSED_BYTES:
+                            return False
+                        if is_xml_like:
+                            chunks.append(buf)
+
+                if is_xml_like:
+                    xml_payloads.append((norm_name, b"".join(chunks)))
+
+            if "[Content_Types].xml" not in canonical_names or "word/document.xml" not in canonical_names:
+                return False
+
+            for norm_name, payload in xml_payloads:
+                if _contains_xml_dtd_or_entity(payload):
+                    return False
+                try:
+                    root = ET.fromstring(payload)
+                except ET.ParseError:
+                    return False
+
+                lower_name = norm_name.lower()
+                if lower_name == "[content_types].xml":
+                    for elem in root.iter():
+                        ctype = (elem.attrib.get("ContentType") or "").lower()
+                        if any(tok in ctype for tok in _DOCX_FORBIDDEN_CONTENT_TYPE_TOKENS):
+                            return False
+                elif lower_name.endswith(".rels"):
+                    for elem in root.iter():
+                        tag = elem.tag.rsplit("}", 1)[-1].lower()
+                        if tag != "relationship":
+                            continue
+                        rel_type = (elem.attrib.get("Type") or "").lower()
+                        if any(tok in rel_type for tok in _DOCX_FORBIDDEN_REL_TOKENS):
+                            return False
+                        target_mode = (elem.attrib.get("TargetMode") or "").lower()
+                        if target_mode == "external":
+                            if not rel_type.endswith("/hyperlink"):
+                                return False
+                            target = (elem.attrib.get("Target") or "").strip()
+                            if not target or target.startswith("//"):
+                                return False
+                            parsed = urlsplit(target)
+                            if parsed.scheme.lower() not in _DOCX_ALLOWED_EXTERNAL_SCHEMES:
+                                return False
+                elif lower_name.startswith("word/") and lower_name.endswith(".xml"):
+                    for elem in root.iter():
+                        local = elem.tag.rsplit("}", 1)[-1].lower()
+                        if local in _DOCX_FORBIDDEN_XML_TAGS:
+                            return False
+            return True
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError):
+        return False
+
+
+def _safe_header_filename(raw_title: str | None, ext: str) -> str:
+    """Sanitize Content-Disposition filename to prevent header injection and traversal."""
+    cleaned = re.sub(r"[^A-Za-z0-9._ -]+", "_", (raw_title or "document")).strip(" ._")
+    cleaned = re.sub(r"\s+", "_", cleaned)[:100]
+    if not cleaned:
+        cleaned = "document"
+    ext_norm = ext if ext.startswith(".") else f".{ext}"
+    if cleaned.lower().endswith(ext_norm.lower()):
+        return cleaned
+    return f"{cleaned}{ext_norm}"
+
+
+def _remove_document_storage_dir(base_dir: Path, document_id: uuid.UUID, *, label: str = "storage") -> str | None:
+    """Safely remove a document-scoped storage directory after DB purge commit. Returns error string on failure."""
+    import shutil
+
+    try:
+        base_resolved = base_dir.resolve()
+        target = (base_dir / str(uuid.UUID(str(document_id)))).resolve()
+        if target == base_resolved or not target.is_relative_to(base_resolved):
+            return f"{label}: path escapes configured storage root"
+        if not target.exists():
+            return None
+        if not target.is_dir():
+            return f"{label}: expected directory but found non-directory path"
+        shutil.rmtree(target)
+        return None
+    except Exception as exc:
+        err = f"{label}: {type(exc).__name__}: {exc}"
+        logger.error("Failed to remove document %s directory for %s: %s", label, document_id, exc)
+        return err
+
+
 @router.get("/{document_id}/file", dependencies=[Depends(_require_workspace_document)])
 async def get_document_original_file(
     document_id: uuid.UUID,
+    download: bool = Query(False, description="When true, force attachment download."),
     db: AsyncSession = Depends(get_db),
 ):
-    """Serves the original uploaded file directly from disk."""
-    import mimetypes
-
+    """Serves the original uploaded file directly from content-addressed disk storage."""
     repo = DocumentRepository(db)
     document = await repo.get_by_id_with_versions(document_id)
     if not document:
@@ -1673,10 +1957,35 @@ async def get_document_original_file(
         except (OSError, ValueError):
             raise HTTPException(409, "Original upload unavailable or integrity check failed.")
         is_pdf = data.startswith(b"%PDF-")
+        is_docx = (not is_pdf) and _is_valid_docx_bytes(data)
+        disp_kind = "attachment" if download else "inline"
+        if is_pdf:
+            safe_name = _safe_header_filename(document.title, ".pdf")
+            return Response(
+                content=data,
+                media_type="application/pdf",
+                headers={
+                    "Content-Disposition": f'{disp_kind}; filename="{safe_name}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        if is_docx:
+            safe_name = _safe_header_filename(document.title, ".docx")
+            return Response(
+                content=data,
+                media_type=_DOCX_MEDIA_TYPE,
+                headers={
+                    "Content-Disposition": f'{disp_kind}; filename="{safe_name}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
         return Response(
-            content=data, media_type="application/pdf" if is_pdf else "application/octet-stream",
-            headers={"Content-Disposition": 'inline; filename="document.pdf"' if is_pdf else "attachment",
-                     "X-Content-Type-Options": "nosniff"},
+            content=data,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": "attachment",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     # 2. Fallback if no original binary was persisted on disk
@@ -1690,12 +1999,15 @@ async def get_document_original_file(
         external_id=document.external_id,
         content=full_content,
     )
-    clean_title = (document.title or "document").replace('"', "")
-    safe_filename = f"{clean_title}.pdf"
+    safe_filename = _safe_header_filename(document.title, ".pdf")
+    disp_kind = "attachment" if download else "inline"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{safe_filename}"'},
+        headers={
+            "Content-Disposition": f'{disp_kind}; filename="{safe_filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -2360,7 +2672,18 @@ async def delete_or_decommission_document(
             detail="Permanent purge is restricted exclusively to Organization Administrators / CEO personas."
         )
 
-    doc_stmt = select(Document).where(Document.id == document_id).options(selectinload(Document.versions))
+    # Coordinate BOTH archive and permanent purge with worker, version replacement, and canonical writers.
+    from app.services.document_lifecycle import lock_document
+
+    await lock_document(db, document_id)
+
+    doc_stmt = (
+        select(Document)
+        .where(Document.id == document_id)
+        .options(selectinload(Document.versions))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     res_doc = await db.execute(doc_stmt)
     document = res_doc.scalar_one_or_none()
 
@@ -2422,7 +2745,37 @@ async def delete_or_decommission_document(
         }
 
     else:
-        # 2. Hard Purge
+        # 2. Hard Purge — cancel active jobs & write durable cleanup intent in the SAME DB transaction.
+        from app.services.document_integrity import create_cleanup_intent, process_pending_cleanup_intent
+        from app.workers.ingestion_worker import ACTIVE_INFLIGHT_STATUSES
+
+        active_job_statuses = (IngestionJobStatus.QUEUED.value, *ACTIVE_INFLIGHT_STATUSES)
+        now_utc = datetime.now(timezone.utc)
+        jobs_res = await db.execute(
+            select(IngestionJob)
+            .where(
+                IngestionJob.document_id == document_id,
+                IngestionJob.status.in_(active_job_statuses),
+            )
+            .with_for_update()
+        )
+        cancelled_jobs = 0
+        for job_row in jobs_res.scalars().all():
+            job_row.status = IngestionJobStatus.CANCELLED.value
+            job_row.stage = IngestionJobStatus.CANCELLED.value
+            job_row.error = "Cancelled due to permanent document purge."
+            job_row.completed_at = now_utc
+            job_row.updated_at = now_utc
+            cancelled_jobs += 1
+
+        cleanup_intent = await create_cleanup_intent(
+            db,
+            document_id=document_id,
+            organization_id=org_id,
+            storage_scopes=("uploads", "canonical"),
+        )
+        cleanup_intent_id = cleanup_intent.id
+
         await activity_service.log_activity(
             organization_id=org_id,
             user_id=user_id,
@@ -2437,24 +2790,63 @@ async def delete_or_decommission_document(
                 "mode": "permanent",
                 "claims_purged": len(claims),
                 "conflicts_purged": len(conflicts),
+                "jobs_cancelled": cancelled_jobs,
+                "cleanup_intent_id": str(cleanup_intent_id),
             },
         )
-        # Clean up physical storage file if present
-        if document.content_uri and os.path.exists(document.content_uri):
-            try:
-                os.remove(document.content_uri)
-            except Exception:
-                pass
-
         await db.delete(document)
         await db.commit()
+
+        # Best-effort immediate physical cleanup via the durable intent processor.
+        # If this process crashes before running or completing cleanup, the pending intent remains in DB.
+        from app.ingestion.document_engine.storage import CANONICAL_ARTIFACTS_DIR
+
+        cleanup_result = await process_pending_cleanup_intent(
+            db,
+            cleanup_intent_id,
+            uploads_dir=STORAGE_UPLOADS_DIR,
+            canonical_dir=CANONICAL_ARTIFACTS_DIR,
+            force=True,
+        )
+        cleanup_status = cleanup_result["cleanup_status"]
+        cleanup_errors = list(cleanup_result.get("cleanup_errors") or [])
+
+        if cleanup_status != "complete":
+            await activity_service.log_activity(
+                organization_id=org_id,
+                user_id=user_id,
+                user_name=user_name,
+                user_role=user_role,
+                action_type="DOCUMENT_PURGE_CLEANUP_PENDING",
+                target_type="document",
+                target_id=str(document_id),
+                target_title=doc_title,
+                domain="Policy & Compliance",
+                details={
+                    "mode": "permanent",
+                    "cleanup_intent_id": str(cleanup_intent_id),
+                    "cleanup_status": cleanup_status,
+                    "cleanup_errors": cleanup_errors,
+                },
+            )
+            await db.commit()
+
+        msg = (
+            f"Document '{doc_title}' permanently purged from database."
+            if cleanup_status == "complete"
+            else f"Document '{doc_title}' permanently purged from database; physical storage cleanup is pending retry."
+        )
         return {
             "status": "deleted",
-            "message": f"Document '{doc_title}' permanently purged from database.",
+            "message": msg,
             "document_id": str(document_id),
             "mode": "permanent",
             "claims_affected": len(claims),
             "conflicts_resolved": len(conflicts),
+            "jobs_cancelled": cancelled_jobs,
+            "cleanup_intent_id": str(cleanup_intent_id),
+            "cleanup_status": cleanup_status,
+            "cleanup_errors": cleanup_errors,
         }
 
 

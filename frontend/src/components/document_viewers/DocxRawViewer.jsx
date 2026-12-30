@@ -7,6 +7,95 @@ const PAGE_PAD_Y = 56;
 const PAGE_PAD_X = 64;
 const MAX_BODY_HEIGHT = A4_PAGE_HEIGHT - PAGE_PAD_Y * 2;
 
+const DANGEROUS_ELEMENTS = new Set([
+  'iframe', 'frame', 'frameset', 'script', 'noscript', 'object', 'embed',
+  'applet', 'form', 'input', 'button', 'textarea', 'select', 'meta',
+  'link', 'base', 'audio', 'video', 'source', 'track', 'portal',
+]);
+
+const SAFE_LINK_SCHEME_RE = /^(?:https?:|mailto:|#)/i;
+const SAFE_INLINE_IMAGE_RE = /^(?:data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+|blob:|#)/i;
+const UNSAFE_CSS_VALUE_RE = /expression\s*\(|javascript\s*:|vbscript\s*:|data\s*:\s*text\/html|url\s*\(\s*['"]?\s*(?:https?:|\/\/|file:|javascript:|vbscript:|data\s*:\s*image\/svg\+xml)/gi;
+
+function _sanitizeCssText(cssText) {
+  if (!cssText) return '';
+  return cssText
+    .replace(/@import\b[^;]*;?/gi, '')
+    .replace(/url\s*\(\s*['"]?\s*(?:https?:|\/\/|file:|javascript:|vbscript:|data\s*:\s*image\/svg\+xml|data\s*:\s*text\/html)[^)]*\)/gi, 'none')
+    .replace(/expression\s*\([^)]*\)/gi, 'none')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/vbscript\s*:/gi, '');
+}
+
+/**
+ * Defense-in-depth DOM sanitizer for docx-preview output.
+ * Strips active elements, event handlers, embedded frames, scripts, and external resource fetches.
+ */
+export function sanitizeDocxContainer(rootEl) {
+  if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+
+  // 1. Remove active/dangerous elements outright.
+  const allEls = Array.from(rootEl.querySelectorAll('*'));
+  for (const el of allEls) {
+    if (!el.parentNode) continue;
+    const tag = (el.tagName || '').toLowerCase();
+    if (DANGEROUS_ELEMENTS.has(tag)) {
+      el.remove();
+      continue;
+    }
+
+    // 2. Sanitize embedded <style> blocks against @import, expression(), and external url() fetches.
+    if (tag === 'style') {
+      const cleaned = _sanitizeCssText(el.textContent || '');
+      if (cleaned !== (el.textContent || '')) {
+        el.textContent = cleaned;
+      }
+      continue;
+    }
+
+    // 3. Inspect and sanitize attributes.
+    const attrs = Array.from(el.attributes || []);
+    for (const attr of attrs) {
+      const name = attr.name.toLowerCase();
+      const val = (attr.value || '').trim();
+
+      if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction' || name === 'xlink:actuate') {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+
+      if (name === 'style') {
+        UNSAFE_CSS_VALUE_RE.lastIndex = 0;
+        if (UNSAFE_CSS_VALUE_RE.test(val) || /@import\b/i.test(val)) {
+          el.setAttribute(attr.name, _sanitizeCssText(val));
+        }
+        continue;
+      }
+
+      if (name === 'href' || name === 'xlink:href') {
+        if (tag === 'a') {
+          if (!SAFE_LINK_SCHEME_RE.test(val)) {
+            el.removeAttribute(attr.name);
+          } else {
+            el.setAttribute('rel', 'noopener noreferrer');
+            el.setAttribute('target', '_blank');
+          }
+        } else if (!SAFE_INLINE_IMAGE_RE.test(val)) {
+          el.removeAttribute(attr.name);
+        }
+        continue;
+      }
+
+      if (name === 'src' || name === 'poster' || name === 'background' || name === 'action') {
+        if ((tag === 'img' || tag === 'image') && name === 'src' && SAFE_INLINE_IMAGE_RE.test(val)) {
+          continue;
+        }
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+}
+
 export function DocxThumbnail({ pageEl, width = 84 }) {
   const hostRef = useRef(null);
 
@@ -15,6 +104,9 @@ export function DocxThumbnail({ pageEl, width = 84 }) {
     if (!host || !pageEl) return;
     host.innerHTML = '';
     const clone = pageEl.cloneNode(true);
+    sanitizeDocxContainer(clone);
+    clone.setAttribute('data-docx-thumbnail', 'true');
+    clone.removeAttribute('data-docx-main-page');
     const scale = width / A4_PAGE_WIDTH;
     clone.style.margin = '0';
     clone.style.boxShadow = 'none';
@@ -71,6 +163,7 @@ function paginateDocxSections(wrapper) {
   const createPageSection = (template) => {
     const sec = document.createElement('section');
     sec.className = template.className || 'trulin-docx-page';
+    sec.setAttribute('data-docx-main-page', 'true');
     sec.style.width = `${A4_PAGE_WIDTH}px`;
     sec.style.minHeight = `${A4_PAGE_HEIGHT}px`;
     sec.style.height = `${A4_PAGE_HEIGHT}px`;
@@ -168,9 +261,11 @@ export default function DocxRawViewer({
       ignoreFonts: false,
       breakPages: true,
       useBase64URL: true,
+      renderAltChunks: false,
     })
       .then(() => {
         if (cancelled || !containerRef.current) return;
+        sanitizeDocxContainer(containerRef.current);
         const pageEls = paginateDocxSections(containerRef.current);
         effectivePageRefs.current = pageEls;
         setPageCount(pageEls.length);
@@ -221,6 +316,8 @@ export default function DocxRawViewer({
   return (
     <div
       ref={scrollRef}
+      data-docx-viewer-role="main"
+      data-docx-page-count={pageCount}
       style={{
         flex: 1,
         minHeight: 0,
