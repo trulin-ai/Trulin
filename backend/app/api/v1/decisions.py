@@ -12,7 +12,7 @@ from app.schemas.decision import (
     DecisionStreamItemResponse,
 )
 from app.services.webhook_service import dispatch_decision_event
-from app.services.hitl_service import record_hitl_escalation_if_needed
+from app.services.hitl_service import HitlPersistenceError, record_hitl_escalation_if_needed
 
 from app.api.resource_access import active_member, workspace_access, workspace_claim_ids, decision_scope
 from app.core.decision_vocabulary import is_intercepted_verdict, is_review_required_verdict
@@ -52,6 +52,27 @@ async def evaluate_decision(
 
     response = await evaluator.evaluate(req, session=db)
 
+    # D04: Persist Human-in-the-Loop escalation synchronously & fail closed if DB persistence fails.
+    if is_review_required_verdict(response.verdict):
+        try:
+            await record_hitl_escalation_if_needed(
+                req=req,
+                decision=response,
+                organization_id=req.organization_id,
+                audit_id=response.audit_id,
+                db=db,
+                workspace_id=scope[1],
+                requested_by_user_id=actor.id,
+                tool_name=req.tool_name,
+                target_resource=req.target_resource,
+                arguments=req.arguments,
+            )
+        except HitlPersistenceError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Governance escalation persistence unavailable; action cannot be queued for approval.",
+            ) from None
+
     # Dispatch incident alert if action was intercepted by policy gate
     if is_intercepted_verdict(response.verdict):
         background_tasks.add_task(
@@ -59,17 +80,6 @@ async def evaluate_decision(
             req=req,
             decision=response,
             organization_id=req.organization_id,
-        )
-
-    # Queue Human-in-the-Loop escalation for human oversight under EU AI Act Article 14
-    if is_review_required_verdict(response.verdict):
-        audit_id_str = response.audit_id
-        background_tasks.add_task(
-            record_hitl_escalation_if_needed,
-            req=req,
-            decision=response,
-            organization_id=req.organization_id,
-            audit_id=audit_id_str,
         )
 
     return response

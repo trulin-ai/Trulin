@@ -34,7 +34,7 @@ from app.db.models.data_source import DataSource
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
-from app.db.models.mcp import McpConsumedPermit
+from app.db.models.mcp import McpConsumedPermit, McpIssuedPermit
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.main import app
@@ -42,6 +42,7 @@ from app.mcp.server import DuplicateExecutionError, execute_mcp_resource
 from app.schemas.mcp_auth import McpPrincipal
 from app.services.mcp_middleware_service import (
     consume_permit_and_verify,
+    issue_and_record_permit,
     issue_permit_token,
 )
 from app.services.mcp_proxy_service import (
@@ -96,6 +97,8 @@ _NON_DEPENDS_STRICT_ALLOWLIST: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/v1/mcp/proxies"),
     ("POST", "/v1/mcp/proxies/execute"),
     ("POST", "/v1/mcp/permits/verify"),
+    # PQ4-C D05: handler-authenticated permit revocation (require_mcp_or_ui_auth + role/scope check)
+    ("POST", "/v1/mcp/permits/{jti}/revoke"),
     ("POST", "/v1/mcp/intercept-tool"),
     ("POST", "/v1/mcp/workflow/evaluate"),
     # Pure stateless cryptographic proof verifier (zero DB/tenant access)
@@ -340,11 +343,13 @@ def test_tr015_all_v1_routes_have_strict_auth_or_explicit_allowlist():
         "Expected documents.batch_router ingestion-status route to be discovered and strict-authenticated"
     )
     assert root_discovered == _EXPECTED_ROOT_ROUTES
-    assert len(v1_discovered) == 198, f"Expected 198 /v1 routes, got {len(v1_discovered)}"
-    assert len(strict_v1) == 163, f"Expected 163 strict /v1 routes, got {len(strict_v1)}"
-    assert len(allowlisted_v1) == 35, f"Expected 35 allowlisted /v1 routes, got {len(allowlisted_v1)}"
+    # PQ4-C added 3 routes: 2 strict-auth HITL routes (revoke, issue-permit)
+    # and 1 handler-authenticated MCP route (POST /v1/mcp/permits/{jti}/revoke).
+    assert len(v1_discovered) == 201, f"Expected 201 /v1 routes, got {len(v1_discovered)}"
+    assert len(strict_v1) == 165, f"Expected 165 strict /v1 routes, got {len(strict_v1)}"
+    assert len(allowlisted_v1) == 36, f"Expected 36 allowlisted /v1 routes, got {len(allowlisted_v1)}"
     assert len(root_discovered) == 3, f"Expected 3 root routes, got {len(root_discovered)}"
-    assert len(v1_discovered) + len(root_discovered) == 201
+    assert len(v1_discovered) + len(root_discovered) == 204
 
 
 @pytest.mark.asyncio
@@ -615,18 +620,36 @@ async def test_tr019_proxy_execute_fails_closed_when_not_simulated():
 @pytest.mark.asyncio
 async def test_tr019_permit_consume_blocks_concurrent_replay():
     await require_disposable_db()
-    org_id = str(uuid.uuid4())
+    org_uuid = uuid.uuid4()
+    org_id = str(org_uuid)
     ws_id = str(uuid.uuid4())
     args = {"doc": "policy-1"}
-    permit = issue_permit_token(
-        tool_name="context_trust_query",
-        arguments=args,
-        organization_id=org_id,
-        actor_id="tr19-agent",
-        workspace_id=ws_id,
-        simulated=False,
-    )
     used_jti: list[str] = []
+    issued_jti = None
+
+    async with AsyncSessionLocal() as db:
+        db.add(
+            Organization(
+                id=org_uuid,
+                name=f"TR19 Org {org_uuid.hex[:8]}",
+                slug=f"tr19-{org_uuid.hex[:8]}",
+                status=OrganizationStatus.ACTIVE,
+                setup_completed=True,
+            )
+        )
+        await db.flush()
+        # PQ4-C D05: durable permit consumption writes same-tx audit log referencing real org
+        permit, issued_row = await issue_and_record_permit(
+            db=db,
+            tool_name="context_trust_query",
+            arguments=args,
+            organization_id=org_id,
+            actor_id="tr19-agent",
+            workspace_id=ws_id,
+            simulated=False,
+        )
+        issued_jti = issued_row.jti
+        await db.commit()
 
     async def _attempt():
         async with AsyncSessionLocal() as db:
@@ -639,6 +662,7 @@ async def test_tr019_permit_consume_blocks_concurrent_replay():
                 workspace_id=ws_id,
                 expected_agent_id="tr19-agent",
                 reject_simulated=True,
+                require_durable_record=True,
             )
             if claims and claims.get("jti"):
                 used_jti.append(str(claims["jti"]))
@@ -651,7 +675,10 @@ async def test_tr019_permit_consume_blocks_concurrent_replay():
         replay_reasons = [reason for ok, reason in results if not ok]
         assert any("replay" in r.lower() or "consumed" in r.lower() for r in replay_reasons)
     finally:
-        if used_jti:
-            async with AsyncSessionLocal() as db:
+        async with AsyncSessionLocal() as db:
+            if used_jti:
                 await db.execute(delete(McpConsumedPermit).where(McpConsumedPermit.jti.in_(used_jti)))
-                await db.commit()
+            if issued_jti:
+                await db.execute(delete(McpIssuedPermit).where(McpIssuedPermit.jti == issued_jti))
+            await db.execute(delete(Organization).where(Organization.id == org_uuid))
+            await db.commit()

@@ -45,6 +45,10 @@ class PermitVerifyRequest(BaseModel):
     organization_id: str
     workspace_id: Optional[str] = None
     agent_id: Optional[str] = None
+    target_resource: Optional[str] = None
+    approval_id: Optional[str] = None
+    policy_digest: Optional[str] = None
+    evidence_digest: Optional[str] = None
 
 
 class PermitVerifyResponse(BaseModel):
@@ -52,6 +56,19 @@ class PermitVerifyResponse(BaseModel):
     reason: Optional[str] = None
     jti: Optional[str] = None
     decision_id: Optional[str] = None
+    approval_id: Optional[str] = None
+    status: Optional[str] = None
+
+
+class PermitRevokeRequest(BaseModel):
+    reason: Optional[str] = None
+
+
+class PermitRevokeResponse(BaseModel):
+    jti: str
+    status: str
+    revoked_at: Optional[datetime] = None
+    message: str
 
 
 class WorkflowPlanStep(BaseModel):

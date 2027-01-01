@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.enums import OrganizationStatus, RecordStatus
-from app.db.models.mcp import McpAgentToken
+from app.db.models.folder import Folder
+from app.db.models.mcp import McpAgentToken, McpIssuedPermit
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.db.models.user_activity import UserActivityLog
@@ -49,6 +50,8 @@ class AgentTokenView(BaseModel):
     status: str = "active"
     organization_id: str
     workspace_id: Optional[str] = None
+    workspace_slug: Optional[str] = None
+    workspace_name: Optional[str] = None
     created_by: Optional[str] = None
     created_by_token_id: Optional[str] = None
     created_by_user_id: Optional[str] = None
@@ -163,6 +166,35 @@ class MCPTokenService:
                 )
         await db.commit()
 
+    async def _enrich_views(self, db: AsyncSession, org_uuid: uuid.UUID, rows: List[McpAgentToken]) -> List[AgentTokenView]:
+        views = [_row_to_view(r) for r in rows]
+        ws_uuids = [r.workspace_id for r in rows if r.workspace_id]
+        if not ws_uuids:
+            return views
+        folder_rows = (
+            await db.execute(
+                select(Folder.id, Folder.workspace_id, Folder.name).where(
+                    Folder.organization_id == org_uuid,
+                    Folder.id.in_(set(ws_uuids)),
+                )
+            )
+        ).all()
+        folder_map = {str(fid): (ws_slug, fname) for fid, ws_slug, fname in folder_rows}
+        gov_cfg = await db.scalar(
+            select(Organization.governance_config).where(Organization.id == org_uuid)
+        )
+        ws_name_map = {}
+        if isinstance(gov_cfg, dict) and isinstance(gov_cfg.get("workspaces"), list):
+            for entry in gov_cfg["workspaces"]:
+                if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                    ws_name_map[entry["id"]] = str(entry.get("name") or entry["id"])
+        for v in views:
+            if v.workspace_id and v.workspace_id in folder_map:
+                ws_slug, fname = folder_map[v.workspace_id]
+                v.workspace_slug = ws_slug or None
+                v.workspace_name = ws_name_map.get(ws_slug, fname) if ws_slug else fname
+        return views
+
     async def list_tokens(self, db: AsyncSession, organization_id: str) -> List[AgentTokenView]:
         await self.ensure_dev_seed_tokens(db)
         org_uuid = uuid.UUID(str(organization_id))
@@ -171,7 +203,8 @@ class MCPTokenService:
             .where(McpAgentToken.organization_id == org_uuid)
             .order_by(McpAgentToken.created_at.desc())
         )
-        return [_row_to_view(r) for r in res.scalars().all()]
+        rows = res.scalars().all()
+        return await self._enrich_views(db, org_uuid, list(rows))
 
     async def create_token(
         self,
@@ -259,8 +292,8 @@ class MCPTokenService:
             )
         await db.commit()
         await db.refresh(row)
-        view = _row_to_view(row)
-        return AgentTokenCreated(**view.model_dump(), token=raw_secret)
+        enriched = await self._enrich_views(db, org_uuid, [row])
+        return AgentTokenCreated(**enriched[0].model_dump(), token=raw_secret)
 
     async def get_token_by_id(
         self,
@@ -333,6 +366,21 @@ class MCPTokenService:
             },
         )
         revoked_ids = res.scalars().all()
+        if revoked_ids:
+            await db.execute(
+                update(McpIssuedPermit)
+                .where(
+                    McpIssuedPermit.organization_id == org_uuid,
+                    McpIssuedPermit.requesting_token_id.in_(revoked_ids),
+                    McpIssuedPermit.status == "ISSUED",
+                )
+                .values(
+                    status="REVOKED",
+                    revoked_at=now,
+                    revoked_by_user_id=revoker_uuid,
+                    revocation_reason="Requesting agent token revoked",
+                )
+            )
         await db.commit()
         return len(revoked_ids)
 

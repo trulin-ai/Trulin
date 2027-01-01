@@ -659,6 +659,50 @@ class SyncEngine:
             )
 
         provider_name, effective_use_mock = resolve_connector_llm_policy(use_mock_llm)
+        # PQ4-D06: Unconditional fail-closed containment for MongoDB sources until
+        # qualified network-layer egress controls exist. Preserves credentials and evidence.
+        if (source_type_val or "").lower().strip() in (
+            "mongodb", "mongo", "mongo_atlas", "mongodb_atlas", "mongodb_self", "documentdb", "cosmos_mongo",
+        ):
+            msg = (
+                "MongoDB synchronization is temporarily contained (fail-closed) pending qualified "
+                "network-layer egress controls. Existing stored credentials and synced evidence are preserved."
+            )
+            exec_ms = max(1, int((time.perf_counter() - start_time) * 1000))
+            await self._update_run(
+                run_id,
+                stage="FAILED",
+                status_val="FAILED",
+                heartbeat=False,
+                error_code="egress_unqualified",
+                error_summary=msg,
+                execution_time_ms=exec_ms,
+                completed_at=_utcnow(),
+            )
+            await self._record_event(
+                run_id, source_org_val, source_id_val, "EGRESS_CONTAINED", msg, level="ERROR",
+            )
+            await self._patch_source_runtime_state(
+                source_id_val,
+                {"connection_status": "blocked", "last_error": msg},
+                expected_config_revision=effective_rev,
+            )
+            await self.session.commit()
+            return SyncResult(
+                run_id=run_id,
+                source_id=source_id_val,
+                source_name=source_name_val,
+                source_type=source_type_val,
+                documents_synced=0,
+                claims_extracted=0,
+                conflicts_detected=0,
+                execution_time_ms=exec_ms,
+                status="error",
+                error_code="egress_unqualified",
+                synced_at=_utcnow(),
+                message=msg,
+            )
+
         gov = _read_governance_policy(source)
         do_authoritative_deletion = (
             gov["authoritative_deletion"] if authoritative_deletion is None else bool(authoritative_deletion)
@@ -1266,6 +1310,13 @@ class SyncEngine:
         source = await self.source_repo.get_by_id(source_id)
         if not source:
             raise ValueError(f"Data source {source_id} not found.")
+        if (source.source_type or "").lower().strip() in (
+            "mongodb", "mongo", "mongo_atlas", "mongodb_atlas", "mongodb_self", "documentdb", "cosmos_mongo",
+        ):
+            raise RuntimeError(
+                "MongoDB connectivity is temporarily contained (fail-closed) pending qualified "
+                "network-layer egress controls. Existing stored credentials and synced evidence are preserved."
+            )
         connector = self.get_connector_for_source(source)
         if hasattr(connector, "discover_assets"):
             return await connector.discover_assets()
@@ -1294,6 +1345,13 @@ class SyncEngine:
         source = await self.source_repo.get_by_id(source_id)
         if not source:
             raise ValueError(f"Data source {source_id} not found.")
+        if (source.source_type or "").lower().strip() in (
+            "mongodb", "mongo", "mongo_atlas", "mongodb_atlas", "mongodb_self", "documentdb", "cosmos_mongo",
+        ):
+            raise RuntimeError(
+                "MongoDB connectivity is temporarily contained (fail-closed) pending qualified "
+                "network-layer egress controls. Existing stored credentials and synced evidence are preserved."
+            )
         connector = self.get_connector_for_source(source)
         cfg = source.connection_config or {}
         if hasattr(connector, "fetch_native_assets"):

@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -11,9 +12,16 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.encryption import (
+    ENVELOPE_PREFIX,
+    CredentialDecryptionError,
+    CredentialEncryptionError,
+    EncryptionService,
+)
 from app.core.outbound_security import (
     OutboundNetworkError,
     _build_pinned_request_target,
+    _check_content_length_limit,
     resolve_and_pin_outbound_url,
 )
 from app.core.decision_vocabulary import is_intercepted_verdict, is_review_required_verdict
@@ -22,6 +30,59 @@ from app.db.models.webhook import WebhookDispatchLog, WebhookSubscription
 from app.schemas.decision import DecisionEvaluateRequest, DecisionEvaluateResponse
 
 logger = logging.getLogger(__name__)
+
+MAX_WEBHOOK_RESPONSE_BYTES = 65536
+MAX_WEBHOOK_RETRY_ATTEMPTS = 3
+WEBHOOK_RETRY_BACKOFF_SECONDS = (0.05, 0.15)
+
+
+def decrypt_webhook_secret(stored_secret: Optional[str]) -> Optional[str]:
+    """
+    Decrypt an encrypted webhook signing secret (trulin:v2:<kid>:...).
+    Fails closed on plaintext historical values, corrupt ciphertext, or missing keys.
+    """
+    if not stored_secret:
+        return None
+    if not isinstance(stored_secret, str) or not stored_secret.startswith(ENVELOPE_PREFIX):
+        raise CredentialDecryptionError("Webhook signing secret is not in encrypted envelope format.")
+    payload = EncryptionService.decrypt_payload(stored_secret)
+    val = payload.get("secret_token")
+    if val is None or not isinstance(val, str):
+        raise CredentialDecryptionError("Webhook signing secret envelope is malformed.")
+    return val
+
+
+def serialize_and_sign_webhook_body(
+    payload: Dict[str, Any],
+    secret_token: Optional[str] = None,
+    *,
+    event_id: Optional[str] = None,
+    sign: bool = False,
+) -> Tuple[bytes, Dict[str, str]]:
+    """
+    Serialize the final webhook JSON payload EXACTLY ONCE to UTF-8 bytes and sign
+    those exact bytes so receivers verifying HMAC-SHA256 over raw HTTP body match 100%.
+    """
+    body_bytes = json.dumps(
+        payload,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    ).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "Context-Trust-Layer-Webhook/1.0",
+    }
+    if event_id:
+        headers["X-CTL-Event-ID"] = event_id
+    if sign and secret_token:
+        signature = hmac.new(
+            secret_token.encode("utf-8"),
+            body_bytes,
+            hashlib.sha256,
+        ).hexdigest()
+        headers["X-CTL-Signature"] = f"sha256={signature}"
+    return body_bytes, headers
 
 
 def compute_single_incident_liability(prompt: str, role: str, verdict: str) -> Tuple[float, str]:
@@ -156,90 +217,261 @@ def build_teams_payload(event: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def build_generic_payload(event: Dict[str, Any], secret_token: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, str]]:
-    """Formats standard JSON payload with optional HMAC-SHA256 signature header."""
-    headers = {"Content-Type": "application/json", "User-Agent": "Context-Trust-Layer-Webhook/1.0"}
-    body_str = json.dumps(event, default=str)
-    if secret_token:
-        signature = hmac.new(secret_token.encode("utf-8"), body_str.encode("utf-8"), hashlib.sha256).hexdigest()
-        headers["X-CTL-Signature"] = f"sha256={signature}"
+def build_generic_payload(
+    event: Dict[str, Any],
+    secret_token: Optional[str] = None,
+    *,
+    event_id: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """Formats standard JSON payload with exact-byte HMAC-SHA256 signature header."""
+    _, headers = serialize_and_sign_webhook_body(
+        event,
+        secret_token=secret_token,
+        event_id=event_id,
+        sign=bool(secret_token),
+    )
     return event, headers
+
+
+SAFE_WEBHOOK_DIAGNOSTIC_PATTERNS = (
+    re.compile(r"^delivered \(status=[1-5]\d\d, bytes=\d+\)$"),
+    re.compile(r"^http_error \(status=[1-5]\d\d, bytes=\d+\)$"),
+    re.compile(r"^redirect_blocked \(status=30[12378]\)$"),
+    re.compile(r"^response_size_exceeded \(limit_bytes=\d+\)$"),
+    re.compile(r"^outbound_policy_blocked$"),
+    re.compile(r"^timeout$"),
+    re.compile(r"^transport_error \([A-Za-z_][A-Za-z0-9_]*\)$"),
+    re.compile(r"^secret_decryption_failed \([A-Za-z_][A-Za-z0-9_]*\)$"),
+    re.compile(r"^redacted_historical_diagnostic$"),
+)
+
+REDACTED_HISTORICAL_DIAGNOSTIC = "redacted_historical_diagnostic"
+
+
+class _ResponseSizeExceeded(Exception):
+    """Raised internally when a webhook response exceeds the bounded byte limit."""
+
+    def __init__(self, limit_bytes: int) -> None:
+        super().__init__(f"response_size_exceeded (limit_bytes={limit_bytes})")
+        self.limit_bytes = limit_bytes
+
+
+def sanitize_webhook_diagnostic(value: Optional[str]) -> Optional[str]:
+    """
+    Allowlist-validate webhook diagnostic strings before exposing them via API.
+    Any historical or free-form destination text is suppressed fail-closed.
+    """
+    if value is None or value == "":
+        return value
+    if not isinstance(value, str):
+        return REDACTED_HISTORICAL_DIAGNOSTIC
+    for pattern in SAFE_WEBHOOK_DIAGNOSTIC_PATTERNS:
+        if pattern.fullmatch(value):
+            return value
+    return REDACTED_HISTORICAL_DIAGNOSTIC
+
+
+def _is_retryable_status(status_code: int) -> bool:
+    return status_code == 0 or (500 <= status_code < 600)
+
+
+async def _count_bounded_stream_bytes(resp: httpx.Response, limit_bytes: int) -> int:
+    """
+    Enforce streaming response byte cap without buffering or decoding arbitrary
+    destination response content. Returns only the observed byte count.
+    """
+    try:
+        _check_content_length_limit(resp.headers, limit_bytes)
+    except OutboundNetworkError:
+        raise _ResponseSizeExceeded(limit_bytes) from None
+    seen = 0
+    async for chunk in resp.aiter_bytes():
+        seen += len(chunk)
+        if seen > limit_bytes:
+            raise _ResponseSizeExceeded(limit_bytes)
+    return seen
 
 
 async def dispatch_single_webhook(
     webhook: WebhookSubscription,
     event_data: Dict[str, Any],
     db: AsyncSession,
+    *,
+    max_attempts: int = MAX_WEBHOOK_RETRY_ATTEMPTS,
+    max_response_bytes: int = MAX_WEBHOOK_RESPONSE_BYTES,
+    retry_backoff: Tuple[float, ...] = WEBHOOK_RETRY_BACKOFF_SECONDS,
 ) -> Tuple[bool, int, str]:
-    """Sends HTTP request to webhook destination and writes dispatch log."""
+    """
+    Sends HTTP request with exact-byte HMAC signing, encrypted-secret decryption,
+    streaming response byte cap, stable X-CTL-Event-ID, and bounded transient retry.
+    Does not claim exactly-once delivery; receivers should deduplicate on X-CTL-Event-ID.
+    """
     channel_type = (webhook.channel_type or "slack").lower()
-    headers = {"Content-Type": "application/json"}
-    payload: Dict[str, Any]
+    event_id = str(event_data.get("event_id") or f"evt_{uuid.uuid4().hex}")
+    event_payload = dict(event_data)
+    event_payload["event_id"] = event_id
+
+    # Decrypt signing secret strictly at authorized delivery time (fail closed on plaintext/corrupt/missing key)
+    plaintext_secret: Optional[str] = None
+    if webhook.secret_token:
+        try:
+            plaintext_secret = decrypt_webhook_secret(webhook.secret_token)
+        except (CredentialDecryptionError, CredentialEncryptionError) as exc:
+            err_msg = f"secret_decryption_failed ({type(exc).__name__})"
+            logger.error("Webhook delivery aborted for webhook=%s: %s", webhook.id, type(exc).__name__)
+            webhook.last_triggered_at = datetime.now(timezone.utc)
+            webhook.last_status_code = 0
+            webhook.last_error = err_msg
+            db.add(
+                WebhookDispatchLog(
+                    webhook_id=webhook.id,
+                    organization_id=webhook.organization_id,
+                    event_id=event_id,
+                    attempt_number=1,
+                    delivery_status="failed",
+                    event_type=f"incident.{event_payload.get('verdict', 'block').lower()}",
+                    liability_prevented_usd=event_payload.get("liability_prevented_usd", 0.0),
+                    actor_id=event_payload.get("actor_id", "system"),
+                    verdict=event_payload.get("verdict", "BLOCK"),
+                    response_status=0,
+                    response_body=err_msg,
+                )
+            )
+            await db.commit()
+            return False, 0, err_msg
 
     if channel_type == "slack":
-        payload = build_slack_payload(event_data)
+        payload: Dict[str, Any] = build_slack_payload(event_payload)
+        body_bytes, headers = serialize_and_sign_webhook_body(payload, event_id=event_id, sign=False)
     elif channel_type == "pagerduty":
-        payload = build_pagerduty_payload(event_data, routing_key=webhook.secret_token)
+        payload = build_pagerduty_payload(event_payload, routing_key=plaintext_secret)
+        body_bytes, headers = serialize_and_sign_webhook_body(payload, event_id=event_id, sign=False)
     elif channel_type == "teams":
-        payload = build_teams_payload(event_data)
+        payload = build_teams_payload(event_payload)
+        body_bytes, headers = serialize_and_sign_webhook_body(payload, event_id=event_id, sign=False)
     else:
-        payload, custom_headers = build_generic_payload(event_data, secret_token=webhook.secret_token)
-        headers.update(custom_headers)
-
-    status_code = None
-    resp_text = None
-    success = False
-
-    try:
-        clean_url, pinned_ip, hostname, port = resolve_and_pin_outbound_url(
-            webhook.url, resolve_dns=True
+        payload = event_payload
+        body_bytes, headers = serialize_and_sign_webhook_body(
+            payload,
+            secret_token=plaintext_secret,
+            event_id=event_id,
+            sign=bool(plaintext_secret),
         )
-        dial_url, dial_headers, dial_ext = _build_pinned_request_target(
-            clean_url, pinned_ip, hostname, port, headers
-        )
-        async with httpx.AsyncClient(
-            timeout=5.0,
-            follow_redirects=False,
-            verify=True,
-            trust_env=False,
-        ) as client:
-            resp = await client.post(
-                dial_url,
-                json=payload,
-                headers=dial_headers,
-                extensions=dial_ext or None,
+
+    attempts = max(1, min(int(max_attempts), MAX_WEBHOOK_RETRY_ATTEMPTS))
+    final_success = False
+    final_code = 0
+    final_text = ""
+
+    for attempt in range(1, attempts + 1):
+        status_code = 0
+        resp_text = ""
+        success = False
+        retryable = False
+        delivery_status = "failed"
+
+        try:
+            clean_url, pinned_ip, hostname, port = resolve_and_pin_outbound_url(
+                webhook.url, resolve_dns=True
             )
-            status_code = resp.status_code
-            resp_text = resp.text[:500]
-            success = 200 <= status_code < 300
-    except OutboundNetworkError as e:
-        status_code = 0
-        resp_text = f"Blocked outbound webhook destination: {str(e)}"
-        logger.warning("Webhook dispatch blocked for org=%s: %s", webhook.organization_id, e)
-    except Exception as e:
-        status_code = 0
-        resp_text = f"Connection error: {type(e).__name__}"
-        logger.warning("Webhook dispatch failed for webhook=%s: %s", webhook.id, e)
+            dial_url, dial_headers, dial_ext = _build_pinned_request_target(
+                clean_url, pinned_ip, hostname, port, headers
+            )
+            async with httpx.AsyncClient(
+                timeout=5.0,
+                follow_redirects=False,
+                verify=True,
+                trust_env=False,
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    dial_url,
+                    content=body_bytes,
+                    headers=dial_headers,
+                    extensions=dial_ext or None,
+                ) as resp:
+                    status_code = resp.status_code
+                    if status_code in (301, 302, 303, 307, 308):
+                        resp_text = f"redirect_blocked (status={status_code})"
+                        success = False
+                        retryable = False
+                        delivery_status = "failed"
+                    else:
+                        byte_count = await _count_bounded_stream_bytes(resp, max_response_bytes)
+                        success = 200 <= status_code < 300
+                        resp_text = (
+                            f"delivered (status={status_code}, bytes={byte_count})"
+                            if success
+                            else f"http_error (status={status_code}, bytes={byte_count})"
+                        )
+                        delivery_status = "delivered" if success else "failed"
+                        retryable = (not success) and _is_retryable_status(status_code)
+        except _ResponseSizeExceeded as exc:
+            status_code = 0
+            resp_text = f"response_size_exceeded (limit_bytes={exc.limit_bytes})"
+            logger.warning("Webhook response exceeded byte cap for webhook=%s limit=%s", webhook.id, exc.limit_bytes)
+            retryable = False
+            delivery_status = "failed"
+        except OutboundNetworkError:
+            status_code = 0
+            resp_text = "outbound_policy_blocked"
+            logger.warning("Webhook dispatch blocked for org=%s: outbound_policy_blocked", webhook.organization_id)
+            retryable = False
+            delivery_status = "blocked"
+        except httpx.TimeoutException:
+            status_code = 0
+            resp_text = "timeout"
+            logger.warning("Webhook dispatch timeout for webhook=%s attempt=%s", webhook.id, attempt)
+            retryable = True
+            delivery_status = "failed"
+        except httpx.TransportError as e:
+            status_code = 0
+            resp_text = f"transport_error ({type(e).__name__})"
+            logger.warning("Webhook dispatch transient failure for webhook=%s attempt=%s: %s", webhook.id, attempt, type(e).__name__)
+            retryable = True
+            delivery_status = "failed"
+        except Exception as e:
+            status_code = 0
+            resp_text = f"transport_error ({type(e).__name__})"
+            logger.warning("Webhook dispatch failed for webhook=%s attempt=%s: %s", webhook.id, attempt, type(e).__name__)
+            retryable = False
+            delivery_status = "failed"
 
-    # Record log
-    webhook.last_triggered_at = datetime.now(timezone.utc)
-    webhook.last_status_code = status_code
-    webhook.last_error = None if success else resp_text
+        if retryable and attempt < attempts:
+            delivery_status = "retrying"
 
-    log_entry = WebhookDispatchLog(
-        webhook_id=webhook.id,
-        organization_id=webhook.organization_id,
-        event_type=f"incident.{event_data.get('verdict', 'block').lower()}",
-        liability_prevented_usd=event_data.get("liability_prevented_usd", 0.0),
-        actor_id=event_data.get("actor_id", "system"),
-        verdict=event_data.get("verdict", "BLOCK"),
-        response_status=status_code,
-        response_body=resp_text,
-    )
-    db.add(log_entry)
-    await db.commit()
+        webhook.last_triggered_at = datetime.now(timezone.utc)
+        webhook.last_status_code = status_code
+        webhook.last_error = None if success else resp_text
 
-    return success, status_code or 0, resp_text or ""
+        db.add(
+            WebhookDispatchLog(
+                webhook_id=webhook.id,
+                organization_id=webhook.organization_id,
+                event_id=event_id,
+                attempt_number=attempt,
+                delivery_status=delivery_status,
+                event_type=f"incident.{event_payload.get('verdict', 'block').lower()}",
+                liability_prevented_usd=event_payload.get("liability_prevented_usd", 0.0),
+                actor_id=event_payload.get("actor_id", "system"),
+                verdict=event_payload.get("verdict", "BLOCK"),
+                response_status=status_code,
+                response_body=resp_text,
+            )
+        )
+        await db.commit()
+
+        final_success = success
+        final_code = status_code
+        final_text = resp_text
+
+        if success or not retryable or attempt >= attempts:
+            break
+        delay = retry_backoff[min(attempt - 1, len(retry_backoff) - 1)] if retry_backoff else 0.0
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+    return final_success, final_code, final_text
 
 
 async def dispatch_decision_event(
@@ -260,6 +492,7 @@ async def dispatch_decision_event(
     )
 
     event_data = {
+        "event_id": f"evt_{uuid.uuid4().hex}",
         "event": "agent.decision.intercepted",
         "audit_id": decision.audit_id,
         "audit_token": decision.audit_token,
@@ -308,6 +541,7 @@ async def test_webhook_delivery(
 ) -> Tuple[bool, int, str, Dict[str, Any]]:
     """Sends a benchmark test incident payload to verify destination webhook connectivity."""
     test_event = {
+        "event_id": f"evt_{uuid.uuid4().hex}",
         "event": "test.ping",
         "audit_id": f"test-{uuid.uuid4().hex[:8]}",
         "audit_token": hashlib.sha256(b"test-token").hexdigest(),

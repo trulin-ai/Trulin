@@ -12,13 +12,17 @@ from app.core.security import create_access_token
 from app.db.database import AsyncSessionLocal
 from app.db.enums import RecordStatus, UserRole
 from app.db.models.folder import Folder
-from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpRateLimitWindow
+from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpIssuedPermit, McpRateLimitWindow
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.main import app
 from app.mcp.server import _resolve_org_uuid
 from app.schemas.mcp_auth import McpPrincipal
-from app.services.mcp_middleware_service import issue_permit_token, verify_permit_token
+from app.services.mcp_middleware_service import (
+    issue_and_record_permit,
+    issue_permit_token,
+    verify_permit_token,
+)
 from app.services.mcp_token_service import CreateAgentTokenRequest, mcp_token_service
 
 DEMO_ORG_ID = "11111111-1111-1111-1111-111111111111"
@@ -415,12 +419,16 @@ def test_permit_invalid_tool_args_exp_and_unknown_kid():
 
 @pytest.mark.asyncio
 async def test_concurrent_permit_verify_15_callers_allows_only_one():
-    permit_tok = issue_permit_token(
-        tool_name="execute_sql",
-        arguments={"query": "SELECT 99"},
-        organization_id=DEMO_ORG_ID,
-        actor_id="race-agent",
-    )
+    # PQ4-C D05: /v1/mcp/permits/verify enforces durable issued-permit registry
+    async with AsyncSessionLocal() as db:
+        permit_tok, issued_row = await issue_and_record_permit(
+            db=db,
+            tool_name="execute_sql",
+            arguments={"query": "SELECT 99"},
+            organization_id=DEMO_ORG_ID,
+            actor_id="race-agent",
+        )
+        issued_jti = issued_row.jti
     payload = {
         "permit_token": permit_tok,
         "tool_name": "execute_sql",
@@ -443,7 +451,8 @@ async def test_concurrent_permit_verify_15_callers_allows_only_one():
         assert len([b for b in bodies if b["valid"] is False]) == 14
         jti = valid_bodies[0]["jti"]
     finally:
-        if jti:
-            async with AsyncSessionLocal() as db:
+        async with AsyncSessionLocal() as db:
+            if jti:
                 await db.execute(delete(McpConsumedPermit).where(McpConsumedPermit.jti == jti))
-                await db.commit()
+            await db.execute(delete(McpIssuedPermit).where(McpIssuedPermit.jti == issued_jti))
+            await db.commit()

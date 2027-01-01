@@ -24,6 +24,7 @@ class WebhookUpdateRequest(BaseModel):
     trigger_on_review: Optional[bool] = None
     is_active: Optional[bool] = None
     secret_token: Optional[str] = None
+    secret_action: Optional[Literal["preserve", "replace", "clear"]] = None
 
 
 class WebhookResponse(BaseModel):
@@ -36,6 +37,7 @@ class WebhookResponse(BaseModel):
     trigger_on_block: bool
     trigger_on_review: bool
     is_active: bool
+    has_secret: bool = False
     last_triggered_at: Optional[datetime] = None
     last_status_code: Optional[int] = None
     last_error: Optional[str] = None
@@ -56,6 +58,9 @@ class WebhookDispatchLogResponse(BaseModel):
     id: uuid.UUID
     webhook_id: uuid.UUID
     organization_id: uuid.UUID
+    event_id: Optional[str] = None
+    attempt_number: int = 1
+    delivery_status: str = "delivered"
     event_type: str
     liability_prevented_usd: float
     actor_id: str

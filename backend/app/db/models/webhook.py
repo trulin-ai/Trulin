@@ -68,7 +68,7 @@ class WebhookSubscription(Base):
     )
 
     secret_token: Mapped[str | None] = mapped_column(
-        String(255),
+        Text,
         nullable=True,
     )
 
@@ -114,6 +114,7 @@ class WebhookDispatchLog(Base):
         Index("idx_dispatch_webhook", "webhook_id"),
         Index("idx_dispatch_org", "organization_id"),
         Index("idx_dispatch_created_at", "created_at"),
+        Index("idx_dispatch_event_id", "event_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -154,6 +155,25 @@ class WebhookDispatchLog(Base):
     verdict: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
+    )
+
+    event_id: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
+    attempt_number: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+
+    delivery_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="delivered",
+        server_default=text("'delivered'"),
     )
 
     response_status: Mapped[int | None] = mapped_column(

@@ -13,11 +13,19 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.db.models.mcp import McpConsumedPermit
+from app.db.models.hitl_escalation import HitlEscalation
+from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpIssuedPermit
+from app.db.models.organization import Organization
+from app.db.models.user_activity import UserActivityLog
+from app.services.hitl_service import (
+    canonical_sha256,
+    revalidate_approval_authoritative_state,
+    validate_approval_for_authorization,
+)
 from app.schemas.mcp_middleware import (
     ToolCallProposal,
     ToolInterceptionResult,
@@ -36,7 +44,7 @@ PERMIT_PURGE_PROBABILITY = 0.05
 
 def _canonical_args_hash(arguments: Dict[str, Any]) -> str:
     canonical = json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def issue_permit_token(
@@ -48,17 +56,25 @@ def issue_permit_token(
     policy_decision_id: Optional[str] = None,
     ttl_seconds: int = DEFAULT_PERMIT_TTL_SECONDS,
     simulated: bool = False,
+    *,
+    target_resource: Optional[str] = None,
+    approval_id: Optional[str] = None,
+    policy_digest: Optional[str] = None,
+    evidence_digest: Optional[str] = None,
+    token_id: Optional[str] = None,
 ) -> str:
-    """Issues a short-lived HMAC-SHA256 signed permit token using the active keyring kid."""
+    """Issues a short-lived HMAC-SHA256 signed permit token bound to explicit scope & context."""
     active_kid, keyring = settings.get_permit_keyring()
     secret = keyring[active_kid].encode("utf-8")
     now = int(time.time())
-    claims = {
+    scope_mode = "workspace" if workspace_id is not None else "org_wide"
+    claims: Dict[str, Any] = {
         "kid": active_kid,
         "jti": str(uuid.uuid4()),
         "agent_id": actor_id,
         "org_id": organization_id,
         "ws_id": workspace_id,
+        "scope_mode": scope_mode,
         "tool": tool_name,
         "args_hash": _canonical_args_hash(arguments),
         "iat": now,
@@ -66,11 +82,92 @@ def issue_permit_token(
         "decision_id": policy_decision_id or f"dec_{uuid.uuid4().hex[:12]}",
         "simulated": bool(simulated),
     }
+    if target_resource is not None:
+        claims["target_resource"] = target_resource
+    if approval_id is not None:
+        claims["approval_id"] = str(approval_id)
+    if policy_digest is not None:
+        claims["policy_digest"] = policy_digest
+    if evidence_digest is not None:
+        claims["evidence_digest"] = evidence_digest
+    if token_id is not None:
+        claims["token_id"] = str(token_id)
     payload_b64 = base64.urlsafe_b64encode(
         json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).decode("ascii").rstrip("=")
     sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
     return f"permit_{payload_b64}.{sig}"
+
+
+async def issue_and_record_permit(
+    db: AsyncSession,
+    *,
+    tool_name: str,
+    arguments: Dict[str, Any],
+    organization_id: str,
+    actor_id: str,
+    workspace_id: Optional[str] = None,
+    policy_decision_id: Optional[str] = None,
+    ttl_seconds: int = DEFAULT_PERMIT_TTL_SECONDS,
+    simulated: bool = False,
+    target_resource: Optional[str] = None,
+    approval_id: Optional[str] = None,
+    policy_digest: Optional[str] = None,
+    evidence_digest: Optional[str] = None,
+    token_id: Optional[str] = None,
+) -> Tuple[str, McpIssuedPermit]:
+    """
+    Issue a signed permit AND durably record it in mcp_issued_permits before returning.
+    Fails closed (raises) if DB persistence fails so no unrecorded permit escapes.
+    """
+    token = issue_permit_token(
+        tool_name=tool_name,
+        arguments=arguments,
+        organization_id=organization_id,
+        actor_id=actor_id,
+        workspace_id=workspace_id,
+        policy_decision_id=policy_decision_id,
+        ttl_seconds=ttl_seconds,
+        simulated=simulated,
+        target_resource=target_resource,
+        approval_id=approval_id,
+        policy_digest=policy_digest,
+        evidence_digest=evidence_digest,
+        token_id=token_id,
+    )
+    body = token[len("permit_"):]
+    payload_b64, _ = body.rsplit(".", 1)
+    padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+
+    issued_dt = datetime.fromtimestamp(int(claims["iat"]), tz=timezone.utc)
+    expires_dt = datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)
+    if expires_dt <= issued_dt:
+        expires_dt = issued_dt + timedelta(seconds=1)
+    row = McpIssuedPermit(
+        jti=str(claims["jti"]),
+        kid=str(claims["kid"]),
+        organization_id=uuid.UUID(str(organization_id)),
+        workspace_id=workspace_id,
+        scope_mode="workspace" if workspace_id is not None else "org_wide",
+        agent_id=actor_id,
+        requesting_token_id=uuid.UUID(str(token_id)) if token_id else None,
+        tool_name=tool_name,
+        target_resource=target_resource,
+        args_hash=str(claims["args_hash"]),
+        policy_digest=policy_digest,
+        evidence_digest=evidence_digest,
+        decision_id=str(claims["decision_id"]),
+        approval_id=uuid.UUID(str(approval_id)) if approval_id else None,
+        simulated=bool(simulated),
+        status="ISSUED",
+        issued_at=issued_dt,
+        expires_at=expires_dt,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return token, row
 
 
 def verify_permit_token(
@@ -81,13 +178,21 @@ def verify_permit_token(
     workspace_id: Optional[str] = None,
     expected_agent_id: Optional[str] = None,
     reject_simulated: bool = True,
+    *,
+    allow_org_wide: bool = False,
+    expected_target_resource: Optional[str] = None,
+    expected_approval_id: Optional[str] = None,
+    expected_policy_digest: Optional[str] = None,
+    expected_evidence_digest: Optional[str] = None,
+    require_caller_digests: bool = True,
 ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """
     Validates permit in strict order:
     1. Format & kid keyring lookup & HMAC signature
-    2. Expiry (exp)
+    2. Expiry (exp <= now rejected, including exact boundary)
     3. Simulated flag (rejected if reject_simulated=True)
-    4. Bindings (tool, org_id, ws_id, agent_id, args_hash)
+    4. Explicit scope_mode & workspace binding (workspace_id=None NEVER bypasses ws check!)
+    5. Bindings (tool, org_id, agent_id, args_hash, target_resource, approval_id, policy/evidence digests)
     """
     if not permit_token or not isinstance(permit_token, str) or not permit_token.startswith("permit_"):
         return False, "Missing or malformed permit token", None
@@ -126,14 +231,113 @@ def verify_permit_token(
         return False, f"Permit token bound to tool '{claims.get('tool')}', not '{tool_name}'", None
     if claims.get("org_id") != organization_id:
         return False, "Permit token organization_id mismatch", None
-    if workspace_id is not None and claims.get("ws_id") != workspace_id:
-        return False, "Permit token workspace_id mismatch", None
+
+    claim_ws = claims.get("ws_id")
+    claim_scope_mode = claims.get("scope_mode")
+    if claim_ws is not None or claim_scope_mode == "workspace":
+        # D05 fix: missing workspace_id=None NEVER bypasses workspace binding!
+        if not workspace_id:
+            return False, "Permit token requires matching workspace_id", None
+        if claim_ws != workspace_id:
+            return False, "Permit token workspace_id mismatch", None
+    else:
+        # Org-wide permit requires explicit scope_mode='org_wide' AND authorized verifier
+        if claim_scope_mode != "org_wide":
+            return False, "Permit token missing explicit scope_mode binding", None
+        if not allow_org_wide:
+            return False, "Organization-wide permit not authorized in this context", None
+
     if expected_agent_id is not None and claims.get("agent_id") != expected_agent_id:
         return False, "Permit token agent_id mismatch", None
     if claims.get("args_hash") != _canonical_args_hash(arguments):
         return False, "Permit token arguments_hash mismatch", None
+    if claims.get("target_resource") is not None and expected_target_resource != claims.get("target_resource"):
+        return False, "Permit token target_resource mismatch", None
+    if claims.get("approval_id") is not None and str(expected_approval_id or "") != str(claims.get("approval_id")):
+        return False, "Permit token approval_id mismatch", None
+    if claims.get("policy_digest") is not None:
+        if expected_policy_digest is not None and expected_policy_digest != claims.get("policy_digest"):
+            return False, "Permit token policy_digest mismatch", None
+        if require_caller_digests and expected_policy_digest is None:
+            return False, "Permit token policy_digest mismatch", None
+    if claims.get("evidence_digest") is not None:
+        if expected_evidence_digest is not None and expected_evidence_digest != claims.get("evidence_digest"):
+            return False, "Permit token evidence_digest mismatch", None
+        if require_caller_digests and expected_evidence_digest is None:
+            return False, "Permit token evidence_digest mismatch", None
 
     return True, "Valid permit token", claims
+
+
+async def revoke_issued_permit(
+    db: AsyncSession,
+    *,
+    jti: str,
+    organization_id: uuid.UUID,
+    revoked_by_user_id: Optional[uuid.UUID],
+    actor_name: str,
+    actor_role: str,
+    reason: Optional[str] = None,
+    workspace_id: Optional[str] = None,
+    allowed_workspaces: Optional[set[str]] = None,
+    allow_org_wide: bool = False,
+) -> Tuple[str, Optional[McpIssuedPermit]]:
+    """
+    Atomically revoke an unconsumed durable permit within the caller's authoritative
+    organization AND workspace scope.
+    Returns (outcome, row):
+      - ('NOT_FOUND', None)
+      - ('ALREADY_CONSUMED', row)
+      - ('ALREADY_REVOKED', row)
+      - ('REVOKED', row)
+    """
+    stmt = select(McpIssuedPermit).where(
+        McpIssuedPermit.jti == jti,
+        McpIssuedPermit.organization_id == organization_id,
+    )
+    if workspace_id is not None:
+        stmt = stmt.where(
+            McpIssuedPermit.scope_mode == "workspace",
+            McpIssuedPermit.workspace_id == workspace_id,
+        )
+    elif not allow_org_wide:
+        if not allowed_workspaces:
+            return "NOT_FOUND", None
+        stmt = stmt.where(
+            McpIssuedPermit.scope_mode == "workspace",
+            McpIssuedPermit.workspace_id.in_(allowed_workspaces),
+        )
+
+    row = await db.scalar(stmt.with_for_update())
+    if row is None:
+        return "NOT_FOUND", None
+    if row.status == "CONSUMED":
+        return "ALREADY_CONSUMED", row
+    if row.status == "REVOKED":
+        return "ALREADY_REVOKED", row
+
+    now = datetime.now(timezone.utc)
+    row.status = "REVOKED"
+    row.revoked_at = now
+    row.revoked_by_user_id = revoked_by_user_id
+    row.revocation_reason = (reason or "Revoked by authorized operator")[:500]
+    db.add(
+        UserActivityLog(
+            organization_id=organization_id,
+            user_id=revoked_by_user_id,
+            user_name=actor_name[:255] if actor_name else "operator",
+            user_role=actor_role[:50] if actor_role else "admin",
+            action_type="mcp_permit:revoked",
+            target_type="mcp_permit",
+            target_id=jti,
+            target_title=f"MCP Permit REVOKED: {jti}"[:500],
+            domain="MCP",
+            details={"jti": jti, "tool_name": row.tool_name, "workspace_id": row.workspace_id},
+        )
+    )
+    await db.commit()
+    await db.refresh(row)
+    return "REVOKED", row
 
 
 async def consume_permit_and_verify(
@@ -145,10 +349,21 @@ async def consume_permit_and_verify(
     workspace_id: Optional[str] = None,
     expected_agent_id: Optional[str] = None,
     reject_simulated: bool = True,
+    *,
+    require_durable_record: bool = False,
+    allow_org_wide: bool = False,
+    expected_target_resource: Optional[str] = None,
+    expected_approval_id: Optional[str] = None,
+    expected_policy_digest: Optional[str] = None,
+    expected_evidence_digest: Optional[str] = None,
 ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """
-    Validates signature, exp, simulated, and bindings BEFORE atomically consuming jti
-    in mcp_consumed_permits via INSERT ... ON CONFLICT (jti) DO NOTHING.
+    Validates signature, expiry, simulated, explicit scope & context bindings,
+    durable issuance/revocation state, linked approval validity, and requesting
+    token active status BEFORE atomically consuming jti in mcp_consumed_permits.
+
+    Strict lock order: hitl_escalations -> mcp_agent_tokens -> mcp_issued_permits ->
+    mcp_consumed_permits -> user_activity_logs.
     """
     is_valid, reason, claims = verify_permit_token(
         permit_token=permit_token,
@@ -158,6 +373,14 @@ async def consume_permit_and_verify(
         workspace_id=workspace_id,
         expected_agent_id=expected_agent_id,
         reject_simulated=reject_simulated,
+        allow_org_wide=allow_org_wide,
+        expected_target_resource=expected_target_resource,
+        expected_approval_id=expected_approval_id,
+        expected_policy_digest=expected_policy_digest,
+        expected_evidence_digest=expected_evidence_digest,
+        # Durable path always recomputes and enforces authoritative digests from PostgreSQL
+        # inside step 1 below, so enforcement gateways do not need to echo raw digests.
+        require_caller_digests=False,
     )
     if not is_valid or not claims:
         return False, reason, None
@@ -167,12 +390,163 @@ async def consume_permit_and_verify(
     if not jti or not exp_ts:
         return False, "Permit missing jti or exp", None
 
+    now = datetime.now(timezone.utc)
     expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
     try:
         org_uuid = uuid.UUID(str(organization_id))
     except Exception:
         return False, "Invalid organization_id", None
 
+    # Pre-read immutable FK hints (never rely on caller parameters) to acquire locks in canonical order
+    issued_hint = await db.execute(
+        select(McpIssuedPermit.approval_id, McpIssuedPermit.requesting_token_id)
+        .where(McpIssuedPermit.jti == jti)
+    )
+    hint_row = issued_hint.first()
+    approval_uuid: Optional[uuid.UUID] = None
+    token_uuid: Optional[uuid.UUID] = None
+    if hint_row:
+        approval_uuid, token_uuid = hint_row[0], hint_row[1]
+    if approval_uuid is None and claims.get("approval_id"):
+        try:
+            approval_uuid = uuid.UUID(str(claims["approval_id"]))
+        except Exception:
+            return False, "Invalid approval_id binding", None
+    if token_uuid is None and claims.get("token_id"):
+        try:
+            token_uuid = uuid.UUID(str(claims["token_id"]))
+        except Exception:
+            return False, "Invalid token_id binding", None
+
+    # 1. Lock organization (FOR SHARE) -> approval (FOR UPDATE) -> authoritative records
+    # (FOR SHARE) in strict canonical global order:
+    # organizations -> hitl_escalations -> decision_evaluations -> documents ->
+    # document_versions -> claims -> mcp_agent_tokens -> mcp_issued_permits ->
+    # mcp_consumed_permits -> user_activity_logs.
+    approval_row: Optional[HitlEscalation] = None
+    if approval_uuid is not None:
+        org_locked = await db.scalar(
+            select(Organization.id)
+            .where(Organization.id == org_uuid)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if org_locked is None:
+            await db.rollback()
+            return False, "Organization record not found", None
+
+        approval_row = await db.scalar(
+            select(HitlEscalation)
+            .where(HitlEscalation.id == approval_uuid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if approval_row is None:
+            await db.rollback()
+            return False, "Approval record not found", None
+        if claims.get("approval_id") and str(claims.get("approval_id")) != str(approval_row.id):
+            await db.rollback()
+            return False, "Permit token approval_id mismatch", None
+
+        auth_ok, auth_reason, live_pol, live_ev = await revalidate_approval_authoritative_state(
+            db, approval_row, lock_for_share=True
+        )
+        if not auth_ok or not live_pol or not live_ev:
+            await db.rollback()
+            return False, auth_reason, None
+
+        if claims.get("policy_digest") != live_pol:
+            await db.rollback()
+            return False, "Permit policy digest no longer matches authoritative policy state", None
+        if claims.get("evidence_digest") != live_ev:
+            await db.rollback()
+            return False, "Permit evidence digest no longer matches authoritative evidence state", None
+        if expected_policy_digest is not None and expected_policy_digest != live_pol:
+            await db.rollback()
+            return False, "Caller policy digest mismatch", None
+        if expected_evidence_digest is not None and expected_evidence_digest != live_ev:
+            await db.rollback()
+            return False, "Caller evidence digest mismatch", None
+
+        bound_target = expected_target_resource if expected_target_resource is not None else claims.get("target_resource")
+        if claims.get("target_resource") is None or bound_target != claims.get("target_resource"):
+            await db.rollback()
+            return False, "Permit target_resource missing or mismatch", None
+
+        ok_app, reason_app = validate_approval_for_authorization(
+            approval_row,
+            organization_id=str(org_uuid),
+            workspace_id=claims.get("ws_id"),
+            tool_name=tool_name,
+            target_resource=bound_target,
+            args_hash=claims.get("args_hash"),
+            policy_digest=live_pol,
+            evidence_digest=live_ev,
+            actor_id=claims.get("agent_id"),
+            now=now,
+        )
+        if not ok_app:
+            await db.rollback()
+            return False, reason_app, None
+
+    # 2. Lock & revalidate requesting MCP agent token (if any)
+    if token_uuid is not None:
+        tok_row = await db.scalar(
+            select(McpAgentToken).where(McpAgentToken.id == token_uuid).with_for_update(read=True)
+        )
+        if tok_row is None or tok_row.status != "active" or tok_row.revoked_at is not None:
+            await db.rollback()
+            return False, "Requesting agent token has been revoked", None
+        if tok_row.expires_at is not None:
+            tok_exp = tok_row.expires_at if tok_row.expires_at.tzinfo else tok_row.expires_at.replace(tzinfo=timezone.utc)
+            if tok_exp <= now:
+                await db.rollback()
+                return False, "Requesting agent token has expired", None
+        if tok_row.organization_id != org_uuid:
+            await db.rollback()
+            return False, "Requesting agent token organization mismatch", None
+
+    # 3. Lock & revalidate durable mcp_issued_permits row
+    issued_row = await db.scalar(
+        select(McpIssuedPermit).where(McpIssuedPermit.jti == jti).with_for_update()
+    )
+    if issued_row is None:
+        if require_durable_record:
+            await db.rollback()
+            return False, "Permit issuance record not found (unrecorded or legacy permit rejected)", None
+    else:
+        if issued_row.organization_id != org_uuid:
+            await db.rollback()
+            return False, "Permit record organization mismatch", None
+        if issued_row.revoked_at is not None or issued_row.status == "REVOKED":
+            await db.rollback()
+            return False, "Permit has been revoked", None
+        if issued_row.status == "CONSUMED" or issued_row.consumed_at is not None:
+            await db.rollback()
+            return False, "Permit already consumed (replay blocked)", None
+        if issued_row.status != "ISSUED":
+            await db.rollback()
+            return False, f"Permit status '{issued_row.status}' cannot be consumed", None
+        row_exp = issued_row.expires_at if issued_row.expires_at.tzinfo else issued_row.expires_at.replace(tzinfo=timezone.utc)
+        if row_exp <= now:
+            issued_row.status = "EXPIRED"
+            await db.commit()
+            return False, "Permit token has expired", None
+        if reject_simulated and issued_row.simulated:
+            await db.rollback()
+            return False, "Simulated permit rejected by enforcement point", None
+        if (
+            issued_row.tool_name != tool_name
+            or issued_row.agent_id != claims.get("agent_id")
+            or issued_row.args_hash != claims.get("args_hash")
+            or issued_row.workspace_id != claims.get("ws_id")
+            or issued_row.scope_mode != claims.get("scope_mode")
+            or issued_row.target_resource != claims.get("target_resource")
+        ):
+            await db.rollback()
+            return False, "Permit record binding mismatch", None
+
+    # 4. Atomically consume jti in mcp_consumed_permits
     stmt = text(
         """
         INSERT INTO mcp_consumed_permits (jti, organization_id, tool_name, expires_at)
@@ -191,9 +565,40 @@ async def consume_permit_and_verify(
         },
     )
     inserted = res.scalar_one_or_none()
+    if not inserted:
+        await db.rollback()
+        return False, "Permit already consumed (replay blocked)", None
+
+    if issued_row is not None:
+        issued_row.status = "CONSUMED"
+        issued_row.consumed_at = now
+    if approval_row is not None:
+        approval_row.consumed_at = now
+        approval_row.consumed_permit_jti = jti
+
+    db.add(
+        UserActivityLog(
+            organization_id=org_uuid,
+            user_id=None,
+            user_name=str(claims.get("agent_id", "agent"))[:255],
+            user_role="permit_verifier",
+            action_type="mcp_permit:consumed",
+            target_type="mcp_permit",
+            target_id=jti,
+            target_title=f"MCP Permit CONSUMED: {tool_name}"[:500],
+            domain="MCP",
+            details={
+                "jti": jti,
+                "tool_name": tool_name,
+                "scope_mode": claims.get("scope_mode"),
+                "workspace_id": claims.get("ws_id"),
+                "approval_id": str(approval_uuid) if approval_uuid else None,
+            },
+        )
+    )
     await db.commit()
 
-    # Probabilistic purge of expired consumed rows past skew allowance (keeps DELETE off the hot path)
+    # Probabilistic purge of expired consumed rows past skew allowance
     if random.random() < PERMIT_PURGE_PROBABILITY:
         try:
             purge_cutoff = datetime.now(timezone.utc) - timedelta(seconds=PERMIT_PURGE_SKEW_SECONDS)
@@ -203,9 +608,6 @@ async def consume_permit_and_verify(
             await db.commit()
         except Exception:
             await db.rollback()
-
-    if not inserted:
-        return False, "Permit already consumed (replay blocked)", None
 
     return True, "Valid permit token", claims
 

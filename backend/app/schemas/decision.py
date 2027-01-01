@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 from pydantic import BaseModel, Field
 
 
@@ -25,6 +26,9 @@ class DecisionEvaluateRequest(BaseModel):
     context: list[DecisionContextItem] = Field(default_factory=list, description="Candidate evidence / claims retrieved by the agent")
     organization_id: uuid.UUID | None = Field(default=None, description="Organization ID for multi-tenant context")
     required_scope: str | None = Field(default=None, description="Required target scope, e.g. Enterprise, US, EMEA")
+    tool_name: str | None = Field(default=None, max_length=255, description="Optional governed tool identifier bound to review")
+    target_resource: str | None = Field(default=None, max_length=500, description="Optional governed target resource bound to review")
+    arguments: dict[str, Any] | None = Field(default=None, description="Optional structured tool arguments bound to review")
 
     @property
     def decision_prompt(self) -> str:

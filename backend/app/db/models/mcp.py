@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -146,3 +146,58 @@ class McpExecutionRecord(Base):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class McpIssuedPermit(Base):
+    """Authoritative durable registry of issued execution permits, revocation, and approval linkage."""
+
+    __tablename__ = "mcp_issued_permits"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ISSUED', 'CONSUMED', 'REVOKED', 'EXPIRED')",
+            name="chk_mcp_issued_permit_status",
+        ),
+        CheckConstraint(
+            "scope_mode IN ('workspace', 'org_wide') AND "
+            "((scope_mode = 'workspace' AND workspace_id IS NOT NULL) OR "
+            "(scope_mode = 'org_wide' AND workspace_id IS NULL))",
+            name="chk_mcp_issued_permit_scope_mode",
+        ),
+        CheckConstraint(
+            "expires_at > issued_at",
+            name="chk_mcp_issued_permit_expiry",
+        ),
+        Index("idx_mcp_issued_permits_org_status", "organization_id", "status"),
+        Index("idx_mcp_issued_permits_approval", "approval_id"),
+        Index("idx_mcp_issued_permits_token", "requesting_token_id"),
+        Index("idx_mcp_issued_permits_exp", "expires_at"),
+    )
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kid: Mapped[str] = mapped_column(String(64), nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", name="fk_mcp_issued_permits_org", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    scope_mode: Mapped[str] = mapped_column(String(32), nullable=False)  # "workspace" | "org_wide"
+    agent_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    requesting_token_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("mcp_agent_tokens.id", name="fk_mcp_issued_permits_token", ondelete="SET NULL"), nullable=True
+    )
+    tool_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_resource: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    args_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_digest: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    evidence_digest: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    decision_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    approval_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("hitl_escalations.id", name="fk_mcp_issued_permits_approval", ondelete="RESTRICT"), nullable=True
+    )
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ISSUED", server_default=text("'ISSUED'"))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("NOW()"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    revocation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

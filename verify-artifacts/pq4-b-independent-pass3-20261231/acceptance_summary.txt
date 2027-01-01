@@ -1,0 +1,12 @@
+﻿OVERALL=PASS — PQ4-B ACCEPTED, READY FOR PQ4-C
+A=PASS baseline, fingerprints, 17 manifests/385 entries
+B=PASS prior g-to-f, version+timestamp and version+padding cases fail closed
+C=PASS structural Fernet boundary; timestamp does not authorize plaintext fallback
+D=PASS C1-C12, P1-P16, 78 cases (6 valid / 72 rejected / 0 fallback), independent 75 rejected / 6 valid
+E=PASS disposable PostgreSQL rollback/recovery, HMAC, downgrade refusal, Alembic check
+F=PASS operator recovery documentation
+G=PASS fresh exact 9-file suite: 86 passed, 0 failed, 3 asyncio marker warnings, 42.12s
+H=PASS previous accepted fingerprints and evidence preserved; frontend/build/browser retained, not rerun
+I=PASS mandatory PQ4-B exit criteria closed
+LIMITATION=Fernet-geometry plaintext requires operator resolution; arbitrary destroyed structure not identifiable
+NEXT=PQ4-C deferred D04/D05/D07; PQ4-D canonical backend and live-backend Chrome

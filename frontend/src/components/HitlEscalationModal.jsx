@@ -24,6 +24,7 @@ export default function HitlEscalationModal({
   isOpen,
   onClose,
   organizationId,
+  workspaceId,
   showToast
 }) {
   const { effectiveRole, user } = useAuth();
@@ -31,7 +32,7 @@ export default function HitlEscalationModal({
   const [escalations, setEscalations] = useState([]);
   const [summary, setSummary] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [filterStatus, setFilterStatus] = useState('PENDING'); // 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'
+  const [filterStatus, setFilterStatus] = useState('PENDING'); // 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'REVOKED' | 'ALL'
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
 
@@ -39,60 +40,90 @@ export default function HitlEscalationModal({
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const orgId = organizationId || '';
+  const activeWsId = workspaceId || (typeof localStorage !== 'undefined' ? localStorage.getItem('ctl_workspace_id') || '' : '');
+  const scopeKey = `${orgId}:${activeWsId}`;
+  const reqSeqRef = React.useRef(0);
 
   const getAuthHeaders = (extra = {}) => {
     const jwt = localStorage.getItem('ctl_token');
-    return jwt ? { Authorization: `Bearer ${jwt}`, ...extra } : { ...extra };
+    const headers = { ...extra };
+    if (jwt) headers.Authorization = `Bearer ${jwt}`;
+    if (activeWsId) headers['X-Workspace-Id'] = activeWsId;
+    return headers;
   };
 
-  // Can the current user resolve HITL escalations?
+  // Can the current user resolve/revoke HITL escalations?
   // Matches backend Permission.CONFLICTS_RESOLVE: admin, reviewer, compliance_officer
   const canResolve = ['admin', 'reviewer', 'compliance_officer'].includes(currentRole);
 
-  const fetchData = async () => {
+  const fetchData = async (signal) => {
+    const mySeq = ++reqSeqRef.current;
     try {
       setIsLoading(true);
       setLoadError('');
+      setActionError('');
       const [escRes, sumRes] = await Promise.all([
-        fetch('/v1/hitl/escalations', { headers: getAuthHeaders() }),
-        fetch('/v1/hitl/summary', { headers: getAuthHeaders() })
+        fetch('/v1/hitl/escalations', { headers: getAuthHeaders(), signal }),
+        fetch('/v1/hitl/summary', { headers: getAuthHeaders(), signal })
       ]);
+      if (mySeq !== reqSeqRef.current) return;
 
       if (!escRes.ok) {
         const err = await escRes.json().catch(() => ({}));
+        setEscalations([]);
+        setSummary(null);
+        setSelectedId(null);
         setLoadError(err.detail || `Failed to load escalations (${escRes.status})`);
       } else {
         const escData = await escRes.json();
-        setEscalations(escData);
-        if (escData.length > 0 && !selectedId) {
-          // select first pending, or first item
+        if (mySeq !== reqSeqRef.current) return;
+        setEscalations(Array.isArray(escData) ? escData : []);
+        setSelectedId((prev) => {
+          if (prev && escData.some(e => e.id === prev)) return prev;
           const firstPending = escData.find(e => e.status === 'PENDING') || escData[0];
-          setSelectedId(firstPending.id);
-        }
+          return firstPending ? firstPending.id : null;
+        });
       }
 
-      if (sumRes.ok) {
+      if (sumRes.ok && escRes.ok) {
         const sumData = await sumRes.json();
+        if (mySeq !== reqSeqRef.current) return;
         setSummary(sumData);
       } else if (escRes.ok) {
         const err = await sumRes.json().catch(() => ({}));
+        setSummary(null);
         setLoadError(err.detail || `Failed to load summary (${sumRes.status})`);
+      } else {
+        setSummary(null);
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || mySeq !== reqSeqRef.current) return;
+      setEscalations([]);
+      setSummary(null);
+      setSelectedId(null);
       setLoadError(err.message || 'Failed to load HITL escalations.');
-      console.warn('Failed to fetch HITL escalations:', err);
     } finally {
-      setIsLoading(false);
+      if (mySeq === reqSeqRef.current) setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    if (isOpen) {
-      fetchData();
-    }
-  }, [isOpen, orgId]);
+    // Synchronously clear prior scope state so stale approvals cannot be viewed or resolved
+    reqSeqRef.current += 1;
+    setEscalations([]);
+    setSummary(null);
+    setSelectedId(null);
+    setResolutionNotes('');
+    setLoadError('');
+    setActionError('');
+    if (!isOpen) return undefined;
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    return () => controller.abort();
+  }, [isOpen, scopeKey]);
 
   if (!isOpen) return null;
 
@@ -108,28 +139,37 @@ export default function HitlEscalationModal({
 
   const selectedEscalation = escalations.find(e => e.id === selectedId) || filteredItems[0] || null;
 
+  const isDirectSelfApproval = Boolean(
+    selectedEscalation &&
+    user?.id &&
+    (String(selectedEscalation.actor_id) === String(user.id) ||
+      (selectedEscalation.requested_by_user_id && String(selectedEscalation.requested_by_user_id) === String(user.id)))
+  );
+
   const handleResolve = async (decision) => {
     if (!selectedEscalation) return;
     if (!canResolve) {
       showToast?.('Unauthorized: Only Risk Auditors or CCO can resolve HITL escalations under Separation of Duties.', 'error');
       return;
     }
-
+    const startScope = scopeKey;
     try {
       setIsSubmitting(true);
+      setActionError('');
       const res = await fetch(`/v1/hitl/escalations/${selectedEscalation.id}/resolve`, {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           decision,
-          notes: resolutionNotes.trim() || (decision === 'APPROVE' ? 'Approved with auditor override under EU AI Act Art. 14' : 'Blocked rogue execution'),
+          notes: resolutionNotes.trim() || (decision === 'APPROVE' ? 'Approved internal governance override (not executed)' : 'Blocked rogue execution'),
           suggested_action: selectedEscalation.suggested_action
         })
       });
+      if (startScope !== `${orgId}:${activeWsId}`) return;
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Resolution failed');
+        throw new Error(err.detail || `Resolution failed (${res.status})`);
       }
 
       const updated = await res.json();
@@ -137,16 +177,48 @@ export default function HitlEscalationModal({
       setResolutionNotes('');
       showToast?.(
         decision === 'APPROVE'
-          ? `Escalation ${selectedEscalation.audit_id} approved with override.`
+          ? `Escalation ${selectedEscalation.audit_id} approved (not yet executed).`
           : `Escalation ${selectedEscalation.audit_id} rejected and blocked.`,
         decision === 'APPROVE' ? 'success' : 'info'
       );
-      // Refresh summary
       fetch('/v1/hitl/summary', { headers: getAuthHeaders() })
         .then(r => r.ok && r.json())
         .then(data => data && setSummary(data))
         .catch(() => {});
     } catch (err) {
+      setActionError(err.message || 'Resolution failed');
+      showToast?.(`Error: ${err.message}`, 'error');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRevoke = async () => {
+    if (!selectedEscalation || !canResolve) return;
+    try {
+      setIsSubmitting(true);
+      setActionError('');
+      const res = await fetch(`/v1/hitl/escalations/${selectedEscalation.id}/revoke`, {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          reason: resolutionNotes.trim() || 'Revoked by authorized operator'
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Revocation failed (${res.status})`);
+      }
+      const updated = await res.json();
+      setEscalations(prev => prev.map(e => (e.id === updated.id ? updated : e)));
+      setResolutionNotes('');
+      showToast?.(`Escalation ${selectedEscalation.audit_id} revoked.`, 'info');
+      fetch('/v1/hitl/summary', { headers: getAuthHeaders() })
+        .then(r => r.ok && r.json())
+        .then(data => data && setSummary(data))
+        .catch(() => {});
+    } catch (err) {
+      setActionError(err.message || 'Revocation failed');
       showToast?.(`Error: ${err.message}`, 'error');
     } finally {
       setIsSubmitting(false);
@@ -164,13 +236,25 @@ export default function HitlEscalationModal({
       case 'APPROVED':
         return (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700 }}>
-            <ShieldCheck size={11} /> APPROVED OVERRIDE
+            <ShieldCheck size={11} /> APPROVED (NOT EXECUTED)
           </span>
         );
       case 'REJECTED':
         return (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#FEE2E2', color: '#B91C1C', border: '1px solid #FCA5A5', padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700 }}>
             <XCircle size={11} /> REJECTED / BLOCKED
+          </span>
+        );
+      case 'EXPIRED':
+        return (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#F1F5F9', color: '#475569', border: '1px solid #CBD5E1', padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700 }}>
+            <Clock size={11} /> EXPIRED
+          </span>
+        );
+      case 'REVOKED':
+        return (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#FFF1F2', color: '#9F1239', border: '1px solid #FECDD3', padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700 }}>
+            <XCircle size={11} /> REVOKED
           </span>
         );
       default:
@@ -268,7 +352,7 @@ export default function HitlEscalationModal({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <button
-              onClick={fetchData}
+              onClick={() => fetchData()}
               className="btn btn-secondary"
               style={{ padding: '7px 12px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px' }}
               title="Refresh queue"
@@ -387,17 +471,20 @@ export default function HitlEscalationModal({
                     borderRadius: '8px',
                     border: '1px solid var(--border-subtle, #cbd5e1)',
                     fontSize: '0.82rem',
-                    background: 'var(--bg-card, #ffffff)'
+                    background: 'var(--bg-card, #ffffff)',
+                    boxSizing: 'border-box'
                   }}
                 />
               </div>
 
               {/* Status Tabs */}
-              <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-subtle, #f1f5f9)', padding: '3px', borderRadius: '8px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', background: 'var(--bg-subtle, #f1f5f9)', padding: '3px', borderRadius: '8px' }}>
                 {[
                   { key: 'PENDING', label: 'Pending' },
                   { key: 'APPROVED', label: 'Approved' },
                   { key: 'REJECTED', label: 'Rejected' },
+                  { key: 'EXPIRED', label: 'Expired' },
+                  { key: 'REVOKED', label: 'Revoked' },
                   { key: 'ALL', label: 'All' }
                 ].map(tab => (
                   <button
@@ -574,6 +661,31 @@ export default function HitlEscalationModal({
                   )}
                 </div>
 
+                {/* Action error banner */}
+                {actionError && (
+                  <div role="alert" style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', padding: '10px 14px', borderRadius: '8px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertTriangle size={15} />
+                    <span>{actionError}</span>
+                  </div>
+                )}
+
+                {/* Binding, expiry & execution-state notice */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', fontSize: '0.76rem' }}>
+                  {selectedEscalation.expires_at && (
+                    <span style={{ background: '#F1F5F9', color: '#334155', padding: '3px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>
+                      Expires: {new Date(selectedEscalation.expires_at).toLocaleString()}
+                    </span>
+                  )}
+                  <span style={{ background: selectedEscalation.execution_status === 'PERMIT_CONSUMED' ? '#EEF2FF' : '#F8FAFC', color: selectedEscalation.execution_status === 'PERMIT_CONSUMED' ? '#3730A3' : '#475569', padding: '3px 8px', borderRadius: '6px', border: '1px solid #CBD5E1', fontWeight: 600 }}>
+                    {selectedEscalation.execution_status === 'PERMIT_CONSUMED' ? 'Permit consumed' : 'Not executed (external execution unavailable)'}
+                  </span>
+                  {selectedEscalation.binding_complete === false && (
+                    <span style={{ background: '#FFFBEB', color: '#92400E', padding: '3px 8px', borderRadius: '6px', border: '1px solid #FDE68A', fontWeight: 600 }}>
+                      Historical unbound — re-approval required
+                    </span>
+                  )}
+                </div>
+
                 {/* Auditor Resolution Section */}
                 {selectedEscalation.status === 'PENDING' ? (
                   <div style={{ background: '#ffffff', border: '1px solid var(--border-subtle, #e2e8f0)', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' }}>
@@ -595,13 +707,22 @@ export default function HitlEscalationModal({
                       </div>
                     )}
 
+                    {isDirectSelfApproval && (
+                      <div data-testid="hitl-self-approval-guard" style={{ background: '#FEF2F2', border: '1px solid #FECACA', padding: '10px 14px', borderRadius: '8px', color: '#991B1B', fontSize: '0.8rem', marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <Lock size={14} />
+                        <span>
+                          <strong>Self-approval prohibited:</strong> You cannot approve your own escalated action. Another authorized reviewer must approve.
+                        </span>
+                      </div>
+                    )}
+
                     <div style={{ marginBottom: '14px' }}>
                       <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
                         Auditor Justification & Compliance Rationale:
                       </label>
                       <textarea
                         rows={3}
-                        placeholder="Provide governance rationale for approval override or permanent rejection (e.g., 'Overridden after HR VP verbal sign-off ticket #889')..."
+                        placeholder="Provide governance rationale for approval override or permanent rejection..."
                         value={resolutionNotes}
                         onChange={(e) => setResolutionNotes(e.target.value)}
                         disabled={!canResolve || isSubmitting}
@@ -621,12 +742,12 @@ export default function HitlEscalationModal({
                     <div style={{ display: 'flex', gap: '12px' }}>
                       <button
                         onClick={() => handleResolve('APPROVE')}
-                        disabled={!canResolve || isSubmitting}
+                        disabled={!canResolve || isSubmitting || isDirectSelfApproval}
                         className="btn btn-primary"
                         style={{
                           flex: 1,
                           padding: '10px 16px',
-                          background: canResolve ? 'linear-gradient(135deg, #10B981, #059669)' : '#94a3b8',
+                          background: canResolve && !isDirectSelfApproval ? 'linear-gradient(135deg, #10B981, #059669)' : '#94a3b8',
                           border: 'none',
                           color: '#fff',
                           fontWeight: 700,
@@ -635,11 +756,11 @@ export default function HitlEscalationModal({
                           alignItems: 'center',
                           justifyContent: 'center',
                           gap: '8px',
-                          cursor: canResolve ? 'pointer' : 'not-allowed'
+                          cursor: canResolve && !isDirectSelfApproval ? 'pointer' : 'not-allowed'
                         }}
                       >
                         <ShieldCheck size={16} />
-                        <span>{isSubmitting ? 'Submitting...' : 'Approve with Override'}</span>
+                        <span>{isSubmitting ? 'Submitting...' : 'Approve (Not Executed)'}</span>
                       </button>
 
                       <button
@@ -668,22 +789,51 @@ export default function HitlEscalationModal({
                   </div>
                 ) : (
                   <div style={{ background: '#ffffff', border: '1px solid var(--border-subtle, #e2e8f0)', borderRadius: '12px', padding: '18px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: '10px' }}>
-                      Auditor Resolution Record
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)' }}>
+                        Auditor Resolution Record
+                      </div>
+                      {selectedEscalation.status === 'APPROVED' && canResolve && (
+                        <button
+                          type="button"
+                          onClick={handleRevoke}
+                          disabled={isSubmitting}
+                          style={{
+                            padding: '5px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #FECDD3',
+                            background: '#FFF1F2',
+                            color: '#9F1239',
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            cursor: isSubmitting ? 'wait' : 'pointer'
+                          }}
+                        >
+                          Revoke Approval
+                        </button>
+                      )}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px', fontSize: '0.82rem' }}>
                       <div>
                         <span style={{ color: '#64748b' }}>Resolved By: </span>
-                        <strong>{selectedEscalation.resolved_by_name || 'Risk Auditor'}</strong>
-                        <span style={{ marginLeft: '6px', background: '#e2e8f0', padding: '2px 6px', borderRadius: '4px', fontSize: '0.72rem' }}>
-                          {selectedEscalation.resolved_by_role || 'reviewer'}
-                        </span>
+                        <strong>{selectedEscalation.resolved_by_name || '—'}</strong>
+                        {selectedEscalation.resolved_by_role && (
+                          <span style={{ marginLeft: '6px', background: '#e2e8f0', padding: '2px 6px', borderRadius: '4px', fontSize: '0.72rem' }}>
+                            {selectedEscalation.resolved_by_role}
+                          </span>
+                        )}
                       </div>
                       <div>
                         <span style={{ color: '#64748b' }}>Resolved At: </span>
                         <strong>{selectedEscalation.resolved_at ? new Date(selectedEscalation.resolved_at).toLocaleString() : 'N/A'}</strong>
                       </div>
                     </div>
+                    {selectedEscalation.revoked_at && (
+                      <div style={{ background: '#FFF1F2', padding: '10px 14px', borderRadius: '8px', border: '1px solid #FECDD3', fontSize: '0.82rem', color: '#9F1239', marginBottom: '10px' }}>
+                        <strong>Revoked: </strong>{new Date(selectedEscalation.revoked_at).toLocaleString()}
+                        {selectedEscalation.revocation_reason ? ` — ${selectedEscalation.revocation_reason}` : ''}
+                      </div>
+                    )}
                     {selectedEscalation.resolution_notes && (
                       <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.84rem' }}>
                         <span style={{ color: '#64748b', fontWeight: 600 }}>Auditor Justification: </span>

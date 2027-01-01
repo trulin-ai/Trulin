@@ -1,5 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
+
+const MONGODB_CONTAINED_TYPES = new Set([
+  'mongodb',
+  'mongo',
+  'mongo_atlas',
+  'mongodb_atlas',
+  'mongodb_self',
+  'documentdb',
+  'cosmos_mongo',
+]);
+
+const MONGODB_CONTAINMENT_NOTICE =
+  'MongoDB connectivity is temporarily unavailable while outbound network security qualification is completed. Existing source data is preserved.';
+
+function isMongoContainedType(sourceType) {
+  return MONGODB_CONTAINED_TYPES.has((sourceType || '').toLowerCase().trim());
+}
+
+function isConnectorContained(connector) {
+  if (!connector) return false;
+  if (connector.availability_status === 'temporarily_unavailable') return true;
+  if (connector.capability_manifest?.containment_active === true) return true;
+  return isMongoContainedType(connector.id || connector.source_type);
+}
 
 const LIVE_CATALOG = [
   {
@@ -161,6 +185,30 @@ export default function LiveConnectorsHub({
   const [runsErrorBySource, setRunsErrorBySource] = useState({});
   const [rotatingSourceId, setRotatingSourceId] = useState(null);
   const [verifyingSourceId, setVerifyingSourceId] = useState(null);
+  const [catalogById, setCatalogById] = useState({});
+
+  useEffect(() => {
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('ctl_token') : null;
+    if (!token) return undefined;
+    const controller = new AbortController();
+    const wsId = typeof localStorage !== 'undefined' ? localStorage.getItem('ctl_workspace_id') : null;
+    const headers = { Authorization: `Bearer ${token}` };
+    if (wsId) headers['X-Workspace-Id'] = wsId;
+    fetch('/v1/sources/catalog', { headers, signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.connectors)) return;
+        const map = {};
+        data.connectors.forEach((c) => {
+          if (c && c.id) map[String(c.id).toLowerCase()] = c;
+        });
+        setCatalogById(map);
+      })
+      .catch(() => {
+        // Offline / unit mount fallback keeps local containment rules active.
+      });
+    return () => controller.abort();
+  }, []);
 
   const handleVerifyClick = async (sourceId, sourceName) => {
     if (!onVerifySource) return;
@@ -268,16 +316,42 @@ export default function LiveConnectorsHub({
     });
   }, [liveConfiguredSources, statusFilter, searchQuery]);
 
+  const enrichedCatalog = useMemo(
+    () =>
+      LIVE_CATALOG.map((item) => {
+        const remote = catalogById[item.id.toLowerCase()];
+        const contained = remote
+          ? isConnectorContained(remote)
+          : isMongoContainedType(item.id);
+        return {
+          ...item,
+          availability_status: contained
+            ? 'temporarily_unavailable'
+            : remote?.availability_status || 'available',
+          containment_notice: contained
+            ? remote?.containment_notice || MONGODB_CONTAINMENT_NOTICE
+            : null,
+          capability_manifest: remote?.capability_manifest || {
+            live_supported: !contained,
+            containment_active: contained,
+            containment_reason: contained ? 'egress_unqualified' : null,
+          },
+          live_supported: contained ? false : remote?.live_supported ?? true,
+        };
+      }),
+    [catalogById]
+  );
+
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return LIVE_CATALOG;
-    return LIVE_CATALOG.filter(
+    if (!q) return enrichedCatalog;
+    return enrichedCatalog.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.category_label.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q)
     );
-  }, [searchQuery]);
+  }, [searchQuery, enrichedCatalog]);
 
   return (
     <div
@@ -535,23 +609,26 @@ export default function LiveConnectorsHub({
                 const isSyncing = rawStatus === 'syncing' || syncingSourceId === src.id;
                 const isFailed = rawStatus === 'failed';
                 const isConnected = rawStatus === 'connected' || rawStatus === 'active';
-                const isBlocked = rawStatus === 'blocked';
+                const isContained = isMongoContainedType(src.source_type);
+                const isBlocked = rawStatus === 'blocked' || isContained;
                 const isPartial = rawStatus === 'partial';
                 const isQueued = rawStatus === 'queued';
                 const isUnverified = rawStatus === 'unverified' || src.health_status === 'unverified';
-                const healthLabel = isBlocked
-                  ? 'Blocked'
-                  : isFailed
-                    ? 'Health error'
-                    : isSyncing
-                      ? 'Syncing'
-                      : isQueued
-                        ? 'Queued'
-                        : isConnected
-                          ? 'Connected'
-                          : isUnverified
-                            ? 'Unverified'
-                            : 'Disconnected';
+                const healthLabel = isContained
+                  ? 'Temporarily unavailable'
+                  : isBlocked
+                    ? 'Blocked'
+                    : isFailed
+                      ? 'Health error'
+                      : isSyncing
+                        ? 'Syncing'
+                        : isQueued
+                          ? 'Queued'
+                          : isConnected
+                            ? 'Connected'
+                            : isUnverified
+                              ? 'Unverified'
+                              : 'Disconnected';
                 const healthColor = isBlocked || isFailed
                   ? '#DC2626'
                   : isSyncing || isQueued
@@ -703,18 +780,19 @@ export default function LiveConnectorsHub({
                       </div>
 
                       <select
-                        value={currentSchedule}
+                        value={isContained ? 'off' : currentSchedule}
                         onChange={(e) => onUpdateSchedule?.(src.id, e.target.value)}
-                        title="Sync schedule"
+                        disabled={isContained}
+                        title={isContained ? 'Sync paused while provider is temporarily unavailable' : 'Sync schedule'}
                         style={{
                           padding: '4px 8px',
                           fontSize: '0.72rem',
                           fontWeight: 500,
                           borderRadius: '7px',
                           border: '1px solid #E5E7EB',
-                          backgroundColor: '#FFFFFF',
-                          color: '#334155',
-                          cursor: 'pointer',
+                          backgroundColor: isContained ? '#F8FAFC' : '#FFFFFF',
+                          color: isContained ? '#94A3B8' : '#334155',
+                          cursor: isContained ? 'not-allowed' : 'pointer',
                           flexShrink: 0,
                         }}
                       >
@@ -723,6 +801,25 @@ export default function LiveConnectorsHub({
                         <option value="10m">Every 10m</option>
                       </select>
                     </div>
+
+                    {isContained && (
+                      <div
+                        data-testid={`source-containment-notice-${src.id}`}
+                        role="status"
+                        style={{
+                          backgroundColor: '#FFFBEB',
+                          border: '1px solid #FDE68A',
+                          borderRadius: '8px',
+                          padding: '8px 10px',
+                          fontSize: '0.72rem',
+                          color: '#92400E',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {catalogById[(src.source_type || '').toLowerCase()]?.containment_notice ||
+                          MONGODB_CONTAINMENT_NOTICE}
+                      </div>
+                    )}
 
                     {cfg.last_error && (
                       <div
@@ -786,7 +883,25 @@ export default function LiveConnectorsHub({
                     {/* Actions */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        {!isConnected && !isSyncing && !isQueued && onVerifySource ? (
+                        {isContained ? (
+                          <button
+                            type="button"
+                            disabled
+                            title={MONGODB_CONTAINMENT_NOTICE}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '7px',
+                              border: '1px solid #E5E7EB',
+                              backgroundColor: '#F1F5F9',
+                              color: '#94A3B8',
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              cursor: 'not-allowed',
+                            }}
+                          >
+                            Sync unavailable
+                          </button>
+                        ) : !isConnected && !isSyncing && !isQueued && onVerifySource ? (
                           <button
                             type="button"
                             onClick={() => handleVerifyClick(src.id, src.name)}
@@ -1043,15 +1158,17 @@ export default function LiveConnectorsHub({
                 return st === connector.id;
               }).length;
               const isHovered = hoveredCardId === `cat-${connector.id}`;
+              const isContained = isConnectorContained(connector);
 
               return (
                 <div
                   key={connector.id}
+                  data-testid={`catalog-card-${connector.id}`}
                   onMouseEnter={() => setHoveredCardId(`cat-${connector.id}`)}
                   onMouseLeave={() => setHoveredCardId(null)}
                   style={{
                     backgroundColor: '#FFFFFF',
-                    border: `1px solid ${isHovered ? '#CBD5E1' : '#E5E7EB'}`,
+                    border: `1px solid ${isContained ? '#FDE68A' : isHovered ? '#CBD5E1' : '#E5E7EB'}`,
                     borderRadius: '12px',
                     padding: '16px',
                     display: 'flex',
@@ -1094,7 +1211,23 @@ export default function LiveConnectorsHub({
                         </div>
                       </div>
 
-                      {existingCount > 0 && (
+                      {isContained ? (
+                        <span
+                          data-testid={`catalog-restricted-badge-${connector.id}`}
+                          style={{
+                            fontSize: '0.67rem',
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            backgroundColor: '#FFFBEB',
+                            color: '#B45309',
+                            border: '1px solid #FDE68A',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Temporarily unavailable
+                        </span>
+                      ) : existingCount > 0 ? (
                         <span
                           style={{
                             fontSize: '0.67rem',
@@ -1107,29 +1240,51 @@ export default function LiveConnectorsHub({
                         >
                           {existingCount} active
                         </span>
-                      )}
+                      ) : null}
                     </div>
 
                     <p style={{ margin: '10px 0 0 0', fontSize: '0.75rem', color: '#475569', lineHeight: 1.45 }}>
                       {connector.description}
                     </p>
+
+                    {isContained && (
+                      <div
+                        data-testid={`catalog-containment-notice-${connector.id}`}
+                        style={{
+                          marginTop: '8px',
+                          padding: '7px 9px',
+                          borderRadius: '7px',
+                          backgroundColor: '#FFFBEB',
+                          border: '1px solid #FDE68A',
+                          fontSize: '0.70rem',
+                          color: '#92400E',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {connector.containment_notice || MONGODB_CONTAINMENT_NOTICE}
+                      </div>
+                    )}
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => onStartConnect?.(connector, existingCount)}
+                    disabled={isContained}
+                    onClick={() => {
+                      if (isContained) return;
+                      onStartConnect?.(connector, existingCount);
+                    }}
                     style={{
                       alignSelf: 'flex-start',
                       border: 'none',
                       background: 'transparent',
                       padding: 0,
-                      color: '#EA580C',
+                      color: isContained ? '#94A3B8' : '#EA580C',
                       fontSize: '0.76rem',
                       fontWeight: 600,
-                      cursor: 'pointer',
+                      cursor: isContained ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    Connect {connector.shortLabel} →
+                    {isContained ? 'Unavailable pending qualification' : `Connect ${connector.shortLabel} →`}
                   </button>
                 </div>
               );

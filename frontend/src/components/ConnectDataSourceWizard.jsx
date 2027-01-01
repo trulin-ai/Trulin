@@ -21,6 +21,30 @@ import {
 } from 'lucide-react';
 import ConnectorIcon from './ConnectorIcon';
 
+const MONGODB_CONTAINED_TYPES = new Set([
+  'mongodb',
+  'mongo',
+  'mongo_atlas',
+  'mongodb_atlas',
+  'mongodb_self',
+  'documentdb',
+  'cosmos_mongo',
+]);
+
+const MONGODB_CONTAINMENT_NOTICE =
+  'MongoDB connectivity is temporarily unavailable while outbound network security qualification is completed. Existing source data is preserved.';
+
+function isMongoContainedType(sourceType) {
+  return MONGODB_CONTAINED_TYPES.has((sourceType || '').toLowerCase().trim());
+}
+
+function isConnectorContained(connector) {
+  if (!connector) return false;
+  if (connector.availability_status === 'temporarily_unavailable') return true;
+  if (connector.capability_manifest?.containment_active === true) return true;
+  return isMongoContainedType(connector.id || connector.source_type);
+}
+
 /**
  * Clean 4-stage Enterprise Data Source Setup Wizard
  * Stage 1: Select Source
@@ -153,6 +177,11 @@ export default function ConnectDataSourceWizard({
       }
     );
   }, [allConnectors, newSourceForm.sourceType, selectedConnectorMeta]);
+
+  const isCurrentContained = useMemo(
+    () => isConnectorContained(currentMeta) || isMongoContainedType(newSourceForm.sourceType),
+    [currentMeta, newSourceForm.sourceType]
+  );
 
   const handleSelectConnector = (connector, advanceToStep2 = true) => {
     setSelectedConnectorMeta(connector);
@@ -785,12 +814,15 @@ export default function ConnectDataSourceWizard({
               gap: '14px'
             }}
           >
-            {stage1Filtered.map(connector => (
+            {stage1Filtered.map(connector => {
+              const isContained = isConnectorContained(connector);
+              return (
               <div
                 key={connector.id}
+                data-testid={`wizard-catalog-card-${connector.id}`}
                 style={{
                   background: '#FAF8F5',
-                  border: '1px solid #E2E8F0',
+                  border: `1px solid ${isContained ? '#FDE68A' : '#E2E8F0'}`,
                   borderRadius: '10px',
                   padding: '16px',
                   display: 'flex',
@@ -800,18 +832,36 @@ export default function ConnectDataSourceWizard({
                   transition: 'border-color 0.15s ease, box-shadow 0.15s ease'
                 }}
                 onMouseEnter={e => {
-                  e.currentTarget.style.borderColor = '#CBD5E1';
+                  e.currentTarget.style.borderColor = isContained ? '#F59E0B' : '#CBD5E1';
                   e.currentTarget.style.boxShadow = '0 4px 12px rgba(15,23,42,0.05)';
                 }}
                 onMouseLeave={e => {
-                  e.currentTarget.style.borderColor = '#E2E8F0';
+                  e.currentTarget.style.borderColor = isContained ? '#FDE68A' : '#E2E8F0';
                   e.currentTarget.style.boxShadow = 'none';
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px', gap: '6px' }}>
                     <ConnectorIcon connector={connector} size={36} />
-                    <ArrowUpRight size={14} color="#64748B" />
+                    {isContained ? (
+                      <span
+                        data-testid={`wizard-restricted-badge-${connector.id}`}
+                        style={{
+                          fontSize: '0.62rem',
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: '9999px',
+                          background: '#FFFBEB',
+                          color: '#B45309',
+                          border: '1px solid #FDE68A',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        Unavailable
+                      </span>
+                    ) : (
+                      <ArrowUpRight size={14} color="#64748B" />
+                    )}
                   </div>
                   <div style={{ fontSize: '0.90rem', fontWeight: 700, color: '#0F172A' }}>
                     {connector.name}
@@ -819,29 +869,50 @@ export default function ConnectDataSourceWizard({
                   <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '2px' }}>
                     {connector.category_label}
                   </div>
+                  {isContained && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        fontSize: '0.66rem',
+                        color: '#92400E',
+                        background: '#FFFBEB',
+                        border: '1px solid #FDE68A',
+                        borderRadius: '6px',
+                        padding: '5px 7px',
+                        lineHeight: 1.35
+                      }}
+                    >
+                      Temporarily unavailable pending security qualification.
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ paddingTop: '8px', borderTop: '1px solid #E2E8F0' }}>
                   <button
                     type="button"
-                    onClick={() => handleSelectConnector(connector, true)}
+                    disabled={isContained}
+                    onClick={() => {
+                      if (isContained) return;
+                      handleSelectConnector(connector, true);
+                    }}
                     style={{
                       width: '100%',
                       padding: '7px 10px',
                       fontSize: '0.75rem',
                       fontWeight: 600,
                       borderRadius: '6px',
-                      border: '1px solid #F97316',
-                      background: '#F97316',
-                      color: '#FFFFFF',
-                      cursor: 'pointer'
+                      border: `1px solid ${isContained ? '#CBD5E1' : '#F97316'}`,
+                      background: isContained ? '#E2E8F0' : '#F97316',
+                      color: isContained ? '#64748B' : '#FFFFFF',
+                      cursor: isContained ? 'not-allowed' : 'pointer'
                     }}
                   >
-                    Connect
+                    {isContained ? 'Temporarily unavailable' : 'Connect'}
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Bottom Custom Connector Banner */}
@@ -905,6 +976,68 @@ export default function ConnectDataSourceWizard({
               <>
                 {renderProviderHeader()}
 
+                {isCurrentContained ? (
+                  <div
+                    data-testid="wizard-containment-banner"
+                    role="alert"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '14px',
+                      padding: '18px 20px',
+                      borderRadius: '10px',
+                      background: '#FFFBEB',
+                      border: '1px solid #FCD34D',
+                      color: '#92400E',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+                      <AlertCircle size={18} color="#B45309" style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <div>
+                        <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#78350F' }}>
+                          {currentMeta.name} — Temporarily unavailable
+                        </div>
+                        <p style={{ margin: '6px 0 0 0', fontSize: '0.78rem', lineHeight: 1.5, color: '#92400E' }}>
+                          {currentMeta.containment_notice || MONGODB_CONTAINMENT_NOTICE}
+                        </p>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', flexWrap: 'wrap', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setWizardStep(1)}
+                        style={{
+                          padding: '7px 18px',
+                          borderRadius: '9999px',
+                          border: '1px solid #FDBA74',
+                          background: '#FFFFFF',
+                          color: '#EA580C',
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Back to provider catalog
+                      </button>
+                      <button
+                        type="button"
+                        disabled
+                        style={{
+                          padding: '8px 20px',
+                          borderRadius: '9999px',
+                          border: 'none',
+                          background: '#E2E8F0',
+                          color: '#64748B',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          cursor: 'not-allowed'
+                        }}
+                      >
+                        Setup unavailable
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   {/* Card 1: Connector Instance Details */}
                   <div
@@ -1460,6 +1593,7 @@ export default function ConnectDataSourceWizard({
                     </button>
                   </div>
                 </div>
+                )}
               </>
             )}
 
@@ -1678,6 +1812,26 @@ export default function ConnectDataSourceWizard({
                   </p>
                 </div>
 
+                {isCurrentContained && (
+                  <div
+                    data-testid="wizard-stage4-containment-banner"
+                    role="alert"
+                    style={{
+                      marginBottom: '12px',
+                      padding: '12px 14px',
+                      borderRadius: '8px',
+                      background: '#FFFBEB',
+                      border: '1px solid #FCD34D',
+                      fontSize: '0.76rem',
+                      color: '#92400E',
+                      lineHeight: 1.45
+                    }}
+                  >
+                    <strong>Temporarily unavailable:</strong>{' '}
+                    {currentMeta.containment_notice || MONGODB_CONTAINMENT_NOTICE}
+                  </div>
+                )}
+
                 {/* Row 1: Test Connection */}
                 <div style={{ padding: '14px 0', borderBottom: '1px solid #E2E8F0' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -1719,7 +1873,7 @@ export default function ConnectDataSourceWizard({
                     <button
                       type="button"
                       onClick={handleTestConnection}
-                      disabled={isTestingConnection}
+                      disabled={isTestingConnection || isCurrentContained}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1727,17 +1881,17 @@ export default function ConnectDataSourceWizard({
                         padding: '8px 18px',
                         borderRadius: '9999px',
                         border: 'none',
-                        background: '#F97316',
-                        color: '#FFFFFF',
+                        background: isCurrentContained ? '#E2E8F0' : '#F97316',
+                        color: isCurrentContained ? '#64748B' : '#FFFFFF',
                         fontSize: '0.76rem',
                         fontWeight: 700,
-                        cursor: isTestingConnection ? 'wait' : 'pointer',
+                        cursor: isCurrentContained ? 'not-allowed' : isTestingConnection ? 'wait' : 'pointer',
                         minWidth: '145px',
                         justifyContent: 'center'
                       }}
                     >
                       {isTestingConnection && <RefreshCw size={12} className="spin" />}
-                      <span>{isTestingConnection ? 'Testing...' : 'Test Connection'}</span>
+                      <span>{isCurrentContained ? 'Unavailable' : isTestingConnection ? 'Testing...' : 'Test Connection'}</span>
                     </button>
                   </div>
 
@@ -1786,16 +1940,16 @@ export default function ConnectDataSourceWizard({
                     <button
                       type="button"
                       onClick={handleStep4Discover}
-                      disabled={!testConnectionResult?.success || isDiscovering}
+                      disabled={!testConnectionResult?.success || isDiscovering || isCurrentContained}
                       style={{
                         padding: '8px 18px',
                         borderRadius: '9999px',
                         border: 'none',
-                        background: testConnectionResult?.success ? '#F97316' : '#E2E8F0',
-                        color: testConnectionResult?.success ? '#FFFFFF' : '#64748B',
+                        background: testConnectionResult?.success && !isCurrentContained ? '#F97316' : '#E2E8F0',
+                        color: testConnectionResult?.success && !isCurrentContained ? '#FFFFFF' : '#64748B',
                         fontSize: '0.76rem',
                         fontWeight: 700,
-                        cursor: testConnectionResult?.success ? 'pointer' : 'not-allowed',
+                        cursor: testConnectionResult?.success && !isCurrentContained ? 'pointer' : 'not-allowed',
                         minWidth: '145px'
                       }}
                     >
@@ -1949,16 +2103,16 @@ export default function ConnectDataSourceWizard({
                         conflict_handling: String(conflictHandling || 'flag_for_review').toLowerCase().replace(/\s+/g, '_'),
                         policy_evaluation: policyEvaluation,
                       })}
-                      disabled={isConnectingSource || !testConnectionResult?.success}
+                      disabled={isConnectingSource || !testConnectionResult?.success || isCurrentContained}
                       style={{
                         padding: '8px 18px',
                         borderRadius: '9999px',
                         border: 'none',
-                        background: testConnectionResult?.success ? '#F97316' : '#FFEDD5',
-                        color: testConnectionResult?.success ? '#FFFFFF' : '#9A3412',
+                        background: testConnectionResult?.success && !isCurrentContained ? '#F97316' : '#FFEDD5',
+                        color: testConnectionResult?.success && !isCurrentContained ? '#FFFFFF' : '#9A3412',
                         fontSize: '0.76rem',
                         fontWeight: 700,
-                        cursor: testConnectionResult?.success ? 'pointer' : 'not-allowed',
+                        cursor: testConnectionResult?.success && !isCurrentContained ? 'pointer' : 'not-allowed',
                         minWidth: '145px'
                       }}
                     >

@@ -728,11 +728,15 @@ export default function WebhookSettingsModal({
                               fontSize: '0.68rem',
                               padding: '2px 6px',
                               borderRadius: '4px',
-                              background: log.response_status && log.response_status < 300 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                              color: log.response_status && log.response_status < 300 ? '#10B981' : '#EF4444',
+                              background: log.response_status >= 200 && log.response_status < 300 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                              color: log.response_status >= 200 && log.response_status < 300 ? '#10B981' : '#EF4444',
                               fontWeight: 700
                             }}>
-                              {log.response_status ? `${log.response_status} OK` : 'Failed'}
+                              {log.response_status >= 200 && log.response_status < 300
+                                ? `${log.response_status} OK`
+                                : log.response_status >= 300
+                                  ? `${log.response_status} Error`
+                                  : 'Failed'}
                             </span>
                           </td>
                         </tr>

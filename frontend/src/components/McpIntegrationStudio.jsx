@@ -82,6 +82,10 @@ export default function McpIntegrationStudio({
   const [newTokenScopes, setNewTokenScopes] = useState(['mcp:tools']);
   const [newTokenExpiresDays, setNewTokenExpiresDays] = useState(90);
   const [newTokenRpm, setNewTokenRpm] = useState(60);
+  const [newTokenScopeMode, setNewTokenScopeMode] = useState('org'); // 'org' | 'workspace'
+  const [newTokenWorkspaceId, setNewTokenWorkspaceId] = useState('');
+  const [availableWorkspaces, setAvailableWorkspaces] = useState([]);
+  const [workspacesError, setWorkspacesError] = useState('');
   const [tokenFormError, setTokenFormError] = useState('');
   const [isCreatingToken, setIsCreatingToken] = useState(false);
   const [newlyCreatedToken, setNewlyCreatedToken] = useState(null);
@@ -167,6 +171,31 @@ export default function McpIntegrationStudio({
     }
   };
 
+  // Fetch authorized workspaces for explicit MCP token workspace scoping (PQ4-D01)
+  const fetchWorkspaces = async () => {
+    const orgId = activeOrg?.id;
+    if (!orgId) {
+      setAvailableWorkspaces([]);
+      return;
+    }
+    try {
+      const res = await fetch(`/v1/organizations/${orgId}/workspaces`, { headers: getStudioAuthHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        setWorkspacesError('');
+        setAvailableWorkspaces(Array.isArray(data) ? data : []);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setWorkspacesError(formatApiError(errData, res.status));
+        setAvailableWorkspaces([]);
+      }
+    } catch (e) {
+      if (isExpectedAbort(e)) return;
+      setWorkspacesError(e.message || 'Failed to load workspaces');
+      setAvailableWorkspaces([]);
+    }
+  };
+
   // Fetch Tokens
   const fetchTokens = async () => {
     try {
@@ -243,6 +272,7 @@ export default function McpIntegrationStudio({
       fetchTelemetry();
     } else if (activeSubView === 'credentials') {
       fetchTokens();
+      fetchWorkspaces();
     } else if (activeSubView === 'explorer' && explorerMode === 'resources') {
       fetchResourcesAndPrompts();
     } else if (activeSubView === 'sandbox') {
@@ -426,6 +456,21 @@ export default function McpIntegrationStudio({
       setTokenFormError('Token label and Agent ID are required.');
       return;
     }
+    // Never silently widen a missing/stale workspace selection to organization-wide scope (PQ4-D01 / W12)
+    let resolvedWorkspaceId = null;
+    if (newTokenScopeMode === 'workspace') {
+      const selected = (newTokenWorkspaceId || '').trim();
+      const stillAvailable = availableWorkspaces.some((w) => w.id === selected);
+      if (!selected) {
+        setTokenFormError('Select a workspace for workspace-scoped tokens, or explicitly choose Organization-wide.');
+        return;
+      }
+      if (!stillAvailable) {
+        setTokenFormError('Selected workspace is no longer available in this organization. Refresh workspaces before issuing a token.');
+        return;
+      }
+      resolvedWorkspaceId = selected;
+    }
     setTokenFormError('');
     setIsCreatingToken(true);
     try {
@@ -439,7 +484,8 @@ export default function McpIntegrationStudio({
           allowed_tools: newTokenTools,
           scopes: newTokenScopes.length > 0 ? newTokenScopes : ['mcp:tools'],
           rate_limit_rpm: Number(newTokenRpm),
-          expires_in_days: Number(newTokenExpiresDays)
+          expires_in_days: Number(newTokenExpiresDays),
+          workspace_id: resolvedWorkspaceId
         })
       });
       if (res.ok) {
@@ -452,6 +498,8 @@ export default function McpIntegrationStudio({
         setNewTokenTools([]);
         setNewTokenScopes(['mcp:tools']);
         setNewTokenExpiresDays(90);
+        setNewTokenScopeMode('org');
+        setNewTokenWorkspaceId('');
         setTokenFormError('');
         showToast?.("API Token created! Copy the secret now—it won't be shown again.");
       } else {
@@ -1090,7 +1138,7 @@ export default function McpIntegrationStudio({
             <div style={{ background: '#F0FDF4', border: '1px solid #86EFAC', borderRadius: '12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: '0.82rem', color: '#166534' }}>
-                  Token created: {newlyCreatedToken.name} (copy now — shown only once)
+                  Token created: {newlyCreatedToken.name} ({newlyCreatedToken.workspace_id ? `Workspace: ${newlyCreatedToken.workspace_name || newlyCreatedToken.workspace_slug || newlyCreatedToken.workspace_id.slice(0, 8)}` : 'Organization-wide'}) — copy now, shown only once
                 </strong>
                 <button
                   type="button"
@@ -1163,6 +1211,14 @@ export default function McpIntegrationStudio({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.7rem', color: '#64748B' }}>
                   <div>AGENT ID: <strong style={{ color: '#0F172A' }}>{t.agent_id}</strong></div>
                   <div>ROLE: <strong style={{ color: '#0F172A' }}>{t.role}</strong></div>
+                  <div data-testid={`token-scope-${t.id}`}>
+                    SCOPE:{' '}
+                    <strong style={{ color: t.workspace_id ? '#0369A1' : '#0F172A' }}>
+                      {t.workspace_id
+                        ? `Workspace: ${t.workspace_name || t.workspace_slug || t.workspace_id.slice(0, 8)}${t.workspace_slug ? ` (${t.workspace_slug})` : ''}`
+                        : 'Organization-wide'}
+                    </strong>
+                  </div>
                   <div>RATE LIMIT: <strong style={{ color: '#0F172A' }}>{t.rate_limit_rpm} req/min</strong></div>
                   <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     ALLOWED TOOLS: <strong style={{ color: '#0F172A' }}>{t.allowed_tools.join(', ')}</strong>
@@ -1296,7 +1352,60 @@ export default function McpIntegrationStudio({
                 </div>
                 <div>
                   <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B', display: 'block', marginBottom: '4px' }}>
-                    Scope
+                    Workspace Boundary
+                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '10px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.74rem', color: '#0F172A', cursor: 'pointer' }}>
+                      <input
+                        type="radio"
+                        name="mcpTokenScopeMode"
+                        value="org"
+                        checked={newTokenScopeMode === 'org'}
+                        onChange={() => { setNewTokenScopeMode('org'); setNewTokenWorkspaceId(''); setTokenFormError(''); }}
+                      />
+                      <span><strong>Organization-wide</strong> — all authorized workspaces in this organization</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.74rem', color: '#0F172A', cursor: 'pointer' }}>
+                      <input
+                        type="radio"
+                        name="mcpTokenScopeMode"
+                        value="workspace"
+                        checked={newTokenScopeMode === 'workspace'}
+                        onChange={() => { setNewTokenScopeMode('workspace'); setTokenFormError(''); }}
+                      />
+                      <span><strong>Workspace-scoped</strong> — restricted to one provisioned workspace root</span>
+                    </label>
+                    {newTokenScopeMode === 'workspace' && (
+                      <div style={{ marginTop: '4px' }}>
+                        <select
+                          aria-label="Target Workspace"
+                          className="input-field"
+                          value={newTokenWorkspaceId}
+                          onChange={(e) => { setNewTokenWorkspaceId(e.target.value); setTokenFormError(''); }}
+                          style={{ width: '100%', padding: '7px 10px', fontSize: '0.78rem' }}
+                        >
+                          <option value="">-- Select a workspace --</option>
+                          {availableWorkspaces.map((ws) => (
+                            <option key={ws.id} value={ws.id}>
+                              {ws.name || ws.id} ({ws.id})
+                            </option>
+                          ))}
+                        </select>
+                        {workspacesError && (
+                          <div style={{ fontSize: '0.7rem', color: '#991B1B', marginTop: '4px' }}>{workspacesError}</div>
+                        )}
+                        {!workspacesError && availableWorkspaces.length === 0 && (
+                          <div style={{ fontSize: '0.7rem', color: '#92400E', marginTop: '4px' }}>
+                            No authorized workspaces available. Cannot issue a workspace-scoped token.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#64748B', display: 'block', marginBottom: '4px' }}>
+                    Permission Scope
                   </label>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.74rem', color: '#334155' }}>
                     <code style={{ background: '#F1F5F9', padding: '2px 8px', borderRadius: '5px' }}>mcp:tools</code>

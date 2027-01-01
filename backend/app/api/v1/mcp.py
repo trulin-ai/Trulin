@@ -40,6 +40,8 @@ from app.schemas.mcp_auth import (
     apply_role_simulation,
 )
 from app.schemas.mcp_middleware import (
+    PermitRevokeRequest,
+    PermitRevokeResponse,
     PermitVerifyRequest,
     PermitVerifyResponse,
     ToolCallProposal,
@@ -49,6 +51,8 @@ from app.schemas.mcp_middleware import (
 )
 from app.services.mcp_middleware_service import (
     consume_permit_and_verify,
+    issue_and_record_permit,
+    revoke_issued_permit,
     evaluate_workflow_plan,
     intercept_tool_call,
 )
@@ -1010,31 +1014,123 @@ async def create_agent_token(
             detail=f"expires_in_days must be between 1 and {MAX_TOKEN_TTL_DAYS}",
         )
 
-    # 3. Workspace isolation: workspace_id must belong to target_org AND be a workspace root
-    if req.workspace_id:
-        try:
-            ws_uuid = uuid.UUID(str(req.workspace_id))
-        except Exception:
+    # 3. Workspace isolation: accept either root-folder UUID OR authorized governance workspace slug (ws_<hex>).
+    #    Never silently fall back from a requested/invalid workspace scope to org-wide.
+    raw_ws_input = req.workspace_id.strip() if isinstance(req.workspace_id, str) else req.workspace_id
+    resolved_ws_id: Optional[str] = None
+    if principal.auth_source == "mcp_token" and principal.workspace_id and not raw_ws_input:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Workspace-scoped caller cannot create an organization-wide token",
+        )
+    if raw_ws_input is not None and raw_ws_input != "":
+        if not isinstance(raw_ws_input, str) or raw_ws_input.lower() in ("all", "global"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid workspace_id",
             )
-        ws_res = await db.execute(
-            select(Folder.id, Folder.parent_id).where(
-                Folder.id == ws_uuid, Folder.organization_id == target_org_uuid
-            )
+        from app.core.workspace_scope import visible_workspaces
+        org_gov_cfg = await db.scalar(
+            select(Organization.governance_config).where(Organization.id == target_org_uuid)
         )
-        ws_row = ws_res.first()
-        if not ws_row:
+        user_visible_ws = None
+        if principal.auth_source == "ui_jwt" and not principal.is_platform_operator:
+            try:
+                user_uuid = uuid.UUID(str(principal.agent_id))
+            except Exception:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: invalid caller identity")
+            user_visible_ws = visible_workspaces(org_gov_cfg, user_uuid)
+
+        parsed_ws_uuid: Optional[uuid.UUID] = None
+        try:
+            parsed_ws_uuid = uuid.UUID(raw_ws_input)
+        except ValueError:
+            parsed_ws_uuid = None
+
+        if parsed_ws_uuid is not None:
+            ws_res = await db.execute(
+                select(Folder.id, Folder.parent_id, Folder.workspace_id).where(
+                    Folder.id == parsed_ws_uuid, Folder.organization_id == target_org_uuid
+                )
+            )
+            ws_row = ws_res.first()
+            if not ws_row:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: workspace_id does not belong to target organization",
+                )
+            if ws_row[1] is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="workspace_id must be a workspace root folder (parent_id IS NULL)",
+                )
+            if user_visible_ws is not None and ws_row[2] and ws_row[2] not in user_visible_ws:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Caller is not authorized for the target workspace",
+                )
+            resolved_ws_id = str(ws_row[0])
+        else:
+            import re
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_ws_input):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid workspace_id",
+                )
+            # Check authorization against governance workspaces when called via UI JWT
+            if user_visible_ws is not None:
+                if raw_ws_input not in user_visible_ws:
+                    known_slugs = {
+                        w.get("id") for w in (org_gov_cfg or {}).get("workspaces", [])
+                        if isinstance(w, dict) and isinstance(w.get("id"), str)
+                    } if isinstance(org_gov_cfg, dict) else set()
+                    if raw_ws_input in known_slugs:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Forbidden: Caller is not authorized for the target workspace",
+                        )
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Invalid workspace_id",
+                    )
+            elif principal.auth_source == "mcp_token" and not principal.is_platform_operator:
+                # MCP token callers must match their own workspace root; never widen via slug
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: MCP token callers must specify an exact authorized root folder UUID",
+                )
+            root_rows = (
+                await db.execute(
+                    select(Folder.id).where(
+                        Folder.organization_id == target_org_uuid,
+                        Folder.workspace_id == raw_ws_input,
+                        Folder.parent_id.is_(None),
+                    )
+                )
+            ).scalars().all()
+            if len(root_rows) == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Workspace has no provisioned root folder; cannot create workspace-scoped token",
+                )
+            if len(root_rows) > 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Workspace maps to multiple root folders; specify the target root folder UUID",
+                )
+            resolved_ws_id = str(root_rows[0])
+
+        # Enforce W8: workspace-scoped MCP token caller cannot widen or switch to another workspace
+        if principal.auth_source == "mcp_token" and principal.workspace_id and str(principal.workspace_id) != resolved_ws_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Forbidden: workspace_id does not belong to target organization",
+                detail="Forbidden: Cannot widen or switch workspace scope",
             )
-        if ws_row[1] is not None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="workspace_id must be a workspace root folder (parent_id IS NULL)",
-            )
+    elif req.workspace_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid workspace_id",
+        )
 
     # 4. Explicit role grant map (prevents lateral grants like secops -> finance)
     requested_role = (req.role or "developer").strip().lower()
@@ -1147,6 +1243,7 @@ async def create_agent_token(
     scoped_req = req.model_copy(
         update={
             "organization_id": str(target_org_uuid),
+            "workspace_id": resolved_ws_id,
             "role": requested_role,
             "scopes": requested_scopes,
             "allowed_tools": requested_tools,
@@ -1334,6 +1431,12 @@ async def verify_and_consume_permit(
         workspace_id=effective_ws,
         expected_agent_id=req.agent_id,
         reject_simulated=True,
+        require_durable_record=True,
+        allow_org_wide=(principal.workspace_id is None),
+        expected_target_resource=req.target_resource,
+        expected_approval_id=req.approval_id,
+        expected_policy_digest=req.policy_digest,
+        expected_evidence_digest=req.evidence_digest,
     )
     if not is_valid or not claims:
         return PermitVerifyResponse(valid=False, reason="Permit rejected")
@@ -1343,6 +1446,80 @@ async def verify_and_consume_permit(
         reason="Valid permit token",
         jti=str(claims.get("jti", "")),
         decision_id=str(claims.get("decision_id", "")),
+        approval_id=str(claims.get("approval_id")) if claims.get("approval_id") else None,
+        status="CONSUMED",
+    )
+
+
+@router.post("/permits/{jti}/revoke", response_model=PermitRevokeResponse)
+async def revoke_permit(
+    jti: str,
+    req: PermitRevokeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke an issued, unconsumed execution permit (org-scoped)."""
+    principal = await require_mcp_or_ui_auth(request, db)
+    if (
+        principal.auth_source == "mcp_token"
+        and "permits:revoke" not in (principal.scopes or [])
+        and not principal.is_org_admin()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: permits:revoke scope or admin role required.",
+        )
+    if principal.auth_source == "ui_jwt" and not principal.is_org_admin() and principal.role.lower() not in ("reviewer", "compliance_officer"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: admin, reviewer, or compliance_officer role required.",
+        )
+
+    revoker_uid = None
+    if principal.auth_source == "ui_jwt":
+        try:
+            revoker_uid = uuid.UUID(str(principal.agent_id))
+        except Exception:
+            revoker_uid = None
+
+    org_uuid = uuid.UUID(str(principal.organization_id))
+    revoke_ws_id: Optional[str] = principal.workspace_id
+    allowed_workspaces: Optional[set[str]] = None
+    allow_org_wide = False
+    if revoke_ws_id is None:
+        if principal.auth_source == "mcp_token" or principal.is_org_admin():
+            allow_org_wide = True
+        else:
+            from app.core.workspace_scope import visible_workspaces
+            gov_cfg = await db.scalar(
+                select(Organization.governance_config).where(Organization.id == org_uuid)
+            )
+            allowed_workspaces = set(visible_workspaces(gov_cfg, revoker_uid)) if revoker_uid else set()
+
+    outcome, row = await revoke_issued_permit(
+        db=db,
+        jti=jti,
+        organization_id=org_uuid,
+        revoked_by_user_id=revoker_uid,
+        actor_name=principal.agent_id,
+        actor_role=principal.role,
+        reason=req.reason,
+        workspace_id=revoke_ws_id,
+        allowed_workspaces=allowed_workspaces,
+        allow_org_wide=allow_org_wide,
+    )
+    if outcome == "NOT_FOUND" or row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Permit not found.")
+    if outcome == "ALREADY_CONSUMED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Permit already consumed; revocation cannot retroactively undo dispatched execution.",
+        )
+    return PermitRevokeResponse(
+        jti=row.jti,
+        status=row.status,
+        revoked_at=row.revoked_at,
+        message="Permit revoked" if outcome == "REVOKED" else "Permit was already revoked",
     )
 
 
@@ -1368,7 +1545,28 @@ async def intercept_tool(
         justification=proposal.justification,
     )
     is_simulated = bool(effective_principal.simulated or principal.auth_source == "ui_jwt")
-    res = await intercept_tool_call(scoped_proposal, simulated=is_simulated)
+    # Run policy evaluation in advisory mode first so permits are issued ONLY with durable DB persistence
+    res = await intercept_tool_call(scoped_proposal, simulated=is_simulated, advisory=True)
+    if res.verdict in ("PERMIT", "SANITIZE_AND_PERMIT"):
+        tok_uuid = principal.token_id if principal.auth_source == "mcp_token" else None
+        try:
+            permit_tok, _ = await issue_and_record_permit(
+                db=db,
+                tool_name=scoped_proposal.tool_name,
+                arguments=scoped_proposal.arguments,
+                organization_id=str(scoped_proposal.organization_id),
+                actor_id=scoped_proposal.actor_id,
+                workspace_id=scoped_proposal.workspace_id,
+                token_id=tok_uuid,
+                simulated=is_simulated,
+            )
+            res.permit_token = permit_tok
+        except Exception:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Durable permit persistence unavailable; permit was not issued.",
+            ) from None
     await mcp_telemetry_service.record_event_db(
         db=db,
         tool_name=scoped_proposal.tool_name,

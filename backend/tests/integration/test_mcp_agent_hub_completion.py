@@ -667,7 +667,7 @@ async def test_webhook_outbound_url_validation_and_dispatch_fail_closed():
             )
             assert ok is False
             assert code == 0
-            assert "Blocked outbound webhook destination" in body
+            assert body == "outbound_policy_blocked"
     finally:
         await _cleanup_orgs([org_id])
 

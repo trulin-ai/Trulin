@@ -278,6 +278,71 @@ function CategoryFallback({ category, size }) {
 }
 
 /*
+ * Offline local vector badges for the 6 live-flagged providers (PQ4-D09).
+ * Eliminates external api.iconify.design requests and 404s while keeping
+ * accessible names and deterministic fallback behavior for all other entries.
+ */
+const LOCAL_LIVE_PROVIDER_BADGES = {
+  github: { bg: '#18181B', fg: '#FFFFFF', label: 'GH', ariaLabel: 'GitHub logo' },
+  github_enterprise: { bg: '#18181B', fg: '#FFFFFF', label: 'GH', ariaLabel: 'GitHub logo' },
+  jira: { bg: '#0052CC', fg: '#FFFFFF', label: 'JR', ariaLabel: 'Jira logo' },
+  confluence: { bg: '#0052CC', fg: '#FFFFFF', label: 'CF', ariaLabel: 'Confluence logo' },
+  slack: { bg: '#4A154B', fg: '#FFFFFF', label: 'SL', ariaLabel: 'Slack logo' },
+  slack_workspace: { bg: '#4A154B', fg: '#FFFFFF', label: 'SL', ariaLabel: 'Slack logo' },
+  postgresql: { bg: '#336791', fg: '#FFFFFF', label: 'PG', ariaLabel: 'PostgreSQL logo' },
+  postgres: { bg: '#336791', fg: '#FFFFFF', label: 'PG', ariaLabel: 'PostgreSQL logo' },
+  mongodb: { bg: '#00684A', fg: '#FFFFFF', label: 'MG', ariaLabel: 'MongoDB logo' },
+  mongodb_atlas: { bg: '#00684A', fg: '#FFFFFF', label: 'MG', ariaLabel: 'MongoDB logo' },
+  mongodb_self: { bg: '#00684A', fg: '#FFFFFF', label: 'MG', ariaLabel: 'MongoDB logo' },
+};
+
+function LocalLiveProviderBadge({ spec, name, size }) {
+  const fontSize = Math.max(9, Math.round(size * 0.36));
+  return (
+    <div
+      title={name}
+      role="img"
+      aria-label={name ? `${name} logo` : spec.ariaLabel}
+      data-icon-source="local-bundled"
+      style={{
+        width: size,
+        height: size,
+        minWidth: size,
+        borderRadius: 8,
+        background: spec.bg,
+        border: '1px solid rgba(15, 23, 42, 0.08)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        overflow: 'hidden',
+      }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 36 36"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <text
+          x="18"
+          y="22.5"
+          textAnchor="middle"
+          fill={spec.fg}
+          fontFamily="system-ui, -apple-system, sans-serif"
+          fontWeight="800"
+          fontSize={Math.min(14, Math.max(11, Math.round((fontSize / Math.max(size, 1)) * 36)))}
+          letterSpacing="0.02em"
+        >
+          {spec.label}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+/*
  * Icon URL helper.
  */
 
@@ -300,9 +365,10 @@ export default function ConnectorIcon({
   const name = String(connector?.name || '');
   const category = String(connector?.category || '').toLowerCase();
 
+  const localLiveBadge = LOCAL_LIVE_PROVIDER_BADGES[id];
   const candidates = useMemo(
-    () => buildCandidateUrls(CONNECTOR_LOGOS[id], getIconUrl),
-    [id]
+    () => (localLiveBadge ? [] : buildCandidateUrls(CONNECTOR_LOGOS[id], getIconUrl)),
+    [id, localLiveBadge]
   );
 
   // Store attempted URLs keyed by connector id so switching connectors resets cleanly
@@ -311,6 +377,10 @@ export default function ConnectorIcon({
     id,
     attempted: [],
   });
+
+  if (localLiveBadge) {
+    return <LocalLiveProviderBadge spec={localLiveBadge} name={name} size={size} />;
+  }
 
   const attempted = attemptState.id === id ? attemptState.attempted : [];
   const currentUrl = selectNextCandidateUrl(candidates, attempted, failureCache);

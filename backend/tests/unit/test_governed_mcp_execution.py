@@ -15,11 +15,11 @@ from app.db.models.data_source import DataSource
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.folder import Folder
-from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpTelemetryEventRow
+from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpIssuedPermit, McpTelemetryEventRow
 from app.db.models.organization import Organization
 from app.db.models.user_activity import UserActivityLog
 from app.mcp.server import execute_mcp_resource, execute_mcp_tool
-from app.services.mcp_middleware_service import issue_permit_token
+from app.services.mcp_middleware_service import issue_and_record_permit, issue_permit_token
 from app.services.mcp_token_service import CreateAgentTokenRequest, mcp_token_service
 from .disposable_db import require_disposable_db
 from .test_auth_tenant_isolation_runtime import _delete_two_tenants, _seed_two_tenants
@@ -224,14 +224,17 @@ async def test_mcp_permit_binding_expiry_tamper_and_concurrent_replay(client, mc
     )
     assert bad_scope.status_code == 403
 
-    permit = issue_permit_token(
-        tool_name="stripe_refund",
-        arguments=args,
-        organization_id=str(org),
-        actor_id=str(uid),
-        workspace_id=shared_ws,
-        policy_decision_id=str(uuid4()),
-    )
+    async with AsyncSessionLocal() as db:
+        # PQ4-C D05: /v1/mcp/permits/verify enforces durable issued-permit registry
+        permit, _ = await issue_and_record_permit(
+            db=db,
+            tool_name="stripe_refund",
+            arguments=args,
+            organization_id=str(org),
+            actor_id=str(uid),
+            workspace_id=shared_ws,
+            policy_decision_id=str(uuid4()),
+        )
 
     # Tampered arguments / wrong tool / wrong workspace rejected
     tampered = await client.post(
@@ -267,15 +270,17 @@ async def test_mcp_permit_binding_expiry_tamper_and_concurrent_replay(client, mc
     assert valids.count(False) == 1
 
     # Expired permit rejected
-    expired_permit = issue_permit_token(
-        tool_name="stripe_refund",
-        arguments=args,
-        organization_id=str(org),
-        actor_id=str(uid),
-        workspace_id=shared_ws,
-        policy_decision_id=str(uuid4()),
-        ttl_seconds=-10,
-    )
+    async with AsyncSessionLocal() as db:
+        expired_permit, _ = await issue_and_record_permit(
+            db=db,
+            tool_name="stripe_refund",
+            arguments=args,
+            organization_id=str(org),
+            actor_id=str(uid),
+            workspace_id=shared_ws,
+            policy_decision_id=str(uuid4()),
+            ttl_seconds=-10,
+        )
     expired_res = await client.post(
         "/v1/mcp/permits/verify",
         headers={"X-MCP-Token": verifier_raw},

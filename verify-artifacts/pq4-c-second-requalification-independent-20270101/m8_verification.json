@@ -1,0 +1,12 @@
+﻿{
+    "pass":  true,
+    "checks":  {
+                   "empty_feature_downgrade_and_reupgrade":  true,
+                   "refusal_a_issued_permits":  true,
+                   "refusal_b_binding_complete":  true,
+                   "refusal_c_revoked_at":  true,
+                   "refusal_d_consumed_at":  true,
+                   "pre_migration_restore_and_forward_upgrade":  true,
+                   "post_migration_restore_integrity":  true
+               }
+}

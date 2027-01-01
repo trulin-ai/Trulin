@@ -8,6 +8,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
+# PQ4-D06: MongoDB driver TLS/SRV/replica discovery cannot be IP-pinned in-process.
+# Fail closed on all reachable runtime paths until qualified network-layer egress controls exist.
+MONGODB_SOURCE_TYPES = frozenset({
+    "mongodb", "mongo", "mongo_atlas", "mongodb_atlas", "mongodb_self", "documentdb", "cosmos_mongo",
+})
+MONGODB_EGRESS_CONTAINMENT_MESSAGE = (
+    "MongoDB connectivity is temporarily contained (fail-closed) pending qualified network-layer egress controls. "
+    "The MongoDB driver can re-resolve DNS and follow advertised replica-set members outside in-process IP pinning. "
+    "Existing stored credentials and synced evidence are preserved."
+)
+
+
+def _is_mongodb_source_type(source_type: str | None) -> bool:
+    return (source_type or "").lower().strip() in MONGODB_SOURCE_TYPES
+
 from sqlalchemy import select
 from app.api.resource_access import workspace_access, workspace_sources
 from app.core.encryption import (
@@ -352,11 +367,16 @@ async def get_connector_catalog(
     connector_dicts = []
     for c in filtered:
         c_dict = c.model_dump()
-        is_live = c.id in LIVE_SUPPORTED_PROVIDERS
+        is_mongo_contained = _is_mongodb_source_type(c.id)
+        is_live = (c.id in LIVE_SUPPORTED_PROVIDERS) and not is_mongo_contained
         c_dict["live_supported"] = is_live
+        c_dict["availability_status"] = "temporarily_unavailable" if is_mongo_contained else ("available" if is_live else "planned")
+        c_dict["containment_notice"] = MONGODB_EGRESS_CONTAINMENT_MESSAGE if is_mongo_contained else None
         c_dict["capability_manifest"] = {
             "live_supported": is_live,
-            "supports_inventory": c.id in {"github", "postgresql", "postgres", "mongodb", "mongodb_atlas", "jira", "confluence", "slack"},
+            "containment_active": is_mongo_contained,
+            "containment_reason": "egress_unqualified" if is_mongo_contained else None,
+            "supports_inventory": (not is_mongo_contained) and (c.id in {"github", "postgresql", "postgres", "jira", "confluence", "slack"}),
             "supports_delta_sync": is_live,
             "supports_deletion_reconciliation": is_live,
             "supports_webhooks": False,
@@ -388,6 +408,14 @@ async def test_source_connection(
     logger.info("Initiating live connection test for source type '%s'", stype)
 
     try:
+        if _is_mongodb_source_type(stype):
+            return ConnectionTestResult(
+                success=False,
+                status="blocked",
+                message=MONGODB_EGRESS_CONTAINMENT_MESSAGE,
+                details={"containment": "egress_unqualified"},
+            )
+
         if stype in ("postgresql", "postgres"):
             connector = PostgresConnector(
                 session=db,
@@ -520,15 +548,11 @@ async def discover_source_resources(
             items = await GitHubConnector.discover_repositories(token=token, owner=owner)
             return ResourceDiscoveryResponse(source_type="github", target_resource="repositories", items=items, total_count=len(items))
 
-        elif stype in ("mongodb", "mongodb_atlas", "mongo"):
-            uri = cfg.get("connection_string") or cfg.get("uri") or "mongodb://localhost:27017"
-            target = (data.target_resource or "").lower()
-            if target == "collections" and data.parent_resource:
-                cols = await MongoDbConnector.discover_collections(connection_string=uri, database=data.parent_resource)
-                return ResourceDiscoveryResponse(source_type="mongodb", target_resource="collections", items=cols, total_count=len(cols))
-            else:
-                dbs = await MongoDbConnector.discover_databases(connection_string=uri)
-                return ResourceDiscoveryResponse(source_type="mongodb", target_resource="databases", items=dbs, total_count=len(dbs))
+        elif _is_mongodb_source_type(stype):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=MONGODB_EGRESS_CONTAINMENT_MESSAGE,
+            )
 
         elif stype in ("jira", "jira_issues"):
             base_url = cfg.get("base_url") or cfg.get("url") or ""
@@ -571,6 +595,8 @@ async def discover_source_resources(
 
         return ResourceDiscoveryResponse(source_type=stype, target_resource=data.target_resource, items=[], total_count=0)
 
+    except HTTPException:
+        raise
     except OutboundNetworkError:
         correlation_id = uuid.uuid4().hex[:12]
         logger.warning(
@@ -853,6 +879,12 @@ async def get_source_inventory(
 
     items = []
     try:
+        if _is_mongodb_source_type(stype):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=MONGODB_EGRESS_CONTAINMENT_MESSAGE,
+            )
+
         if stype in ("postgresql", "postgres"):
             connector = PostgresConnector(
                 session=db,
@@ -1122,6 +1154,12 @@ async def sync_single_source(
     source = await repo.get_by_id(source_id)
     if not source:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Data source {source_id} not found.")
+
+    if _is_mongodb_source_type(source.source_type):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=MONGODB_EGRESS_CONTAINMENT_MESSAGE,
+        )
 
     try:
         provider_name, effective_use_mock = resolve_connector_llm_policy(use_mock_llm)
@@ -1932,6 +1970,18 @@ async def test_existing_source_connection_endpoint(
     source = await engine.source_repo.get_by_id(source_id)
     if not source:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Data source {source_id} not found.")
+
+    if _is_mongodb_source_type(source.source_type):
+        # Honest fail-closed containment without destroying stored credentials or synced evidence.
+        source.health_status = "blocked"
+        source.health_verified_revision = int(getattr(source, "config_revision", 1) or 1)
+        await db.commit()
+        return ConnectionTestResult(
+            success=False,
+            status="blocked",
+            message=MONGODB_EGRESS_CONTAINMENT_MESSAGE,
+            details={"containment": "egress_unqualified"},
+        )
 
     try:
         connector = engine.get_connector_for_source(source)

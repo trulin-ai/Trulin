@@ -8,11 +8,15 @@ from app.core.config import DEV_PERMIT_KEYRING_SECRET, Settings
 from app.db.database import AsyncSessionLocal
 from app.db.enums import RecordStatus, UserRole
 from app.db.models.folder import Folder
-from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpRateLimitWindow
+from app.db.models.mcp import McpAgentToken, McpConsumedPermit, McpIssuedPermit, McpRateLimitWindow
 from app.db.models.organization import Organization
 from app.main import app
 from app.mcp.server import _strip_reserved_keys
-from app.services.mcp_middleware_service import issue_permit_token, verify_permit_token
+from app.services.mcp_middleware_service import (
+    issue_and_record_permit,
+    issue_permit_token,
+    verify_permit_token,
+)
 from app.services.mcp_telemetry_service import mcp_telemetry_service
 from app.services.mcp_token_service import CreateAgentTokenRequest, mcp_token_service
 
@@ -82,8 +86,9 @@ def test_permit_keyring_kid_and_simulated_rejection(monkeypatch):
         organization_id=DEMO_ORG_ID,
         actor_id="agent-1",
     )
+    # PQ4-C D05: org-wide permits (workspace_id=None) require explicit allow_org_wide=True
     ok, reason, claims = verify_permit_token(
-        tok, "execute_sql", {"query": "SELECT 1"}, DEMO_ORG_ID
+        tok, "execute_sql", {"query": "SELECT 1"}, DEMO_ORG_ID, allow_org_wide=True
     )
     assert ok is True
     assert claims["kid"] == "v2"
@@ -369,12 +374,16 @@ async def test_token_creation_hardening_and_cache_control():
 
 @pytest.mark.asyncio
 async def test_concurrent_permit_verify_allows_only_one():
-    permit_tok = issue_permit_token(
-        tool_name="execute_sql",
-        arguments={"query": "SELECT 42"},
-        organization_id=DEMO_ORG_ID,
-        actor_id="concurrent-agent",
-    )
+    # PQ4-C D05: /v1/mcp/permits/verify enforces durable issued-permit registry
+    async with AsyncSessionLocal() as db:
+        permit_tok, issued_row = await issue_and_record_permit(
+            db=db,
+            tool_name="execute_sql",
+            arguments={"query": "SELECT 42"},
+            organization_id=DEMO_ORG_ID,
+            actor_id="concurrent-agent",
+        )
+        issued_jti = issued_row.jti
     jti = None
     try:
         transport = ASGITransport(app=app)
@@ -396,7 +405,8 @@ async def test_concurrent_permit_verify_allows_only_one():
             assert valid_count == 1
             jti = next(r["jti"] for r in results if r["valid"] is True)
     finally:
-        if jti:
-            async with AsyncSessionLocal() as db:
+        async with AsyncSessionLocal() as db:
+            if jti:
                 await db.execute(delete(McpConsumedPermit).where(McpConsumedPermit.jti == jti))
-                await db.commit()
+            await db.execute(delete(McpIssuedPermit).where(McpIssuedPermit.jti == issued_jti))
+            await db.commit()

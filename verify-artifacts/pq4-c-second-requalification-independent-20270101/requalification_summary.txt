@@ -1,0 +1,13 @@
+﻿PQ4-C SECOND INDEPENDENT REQUALIFICATION - 2027-01-01
+FINAL: PASS - PQ4-C INDEPENDENT REQUALIFICATION COMPLETE (bounded criteria only).
+
+Baseline: main / 0b3ada86000e370d6a6e59c3c88777988600014e; staging empty; git diff --check exit 0. All 46 pre-existing status entries exactly match the corrective baseline. Protected UI/PB3 hashes match.
+Integrity: 23 applicable manifests / 498 entries, missing=0, mismatches=0. EXEC 9AB56B8392034A0757E4D5E7C7AC7C2C3CC3F6142F991600F8C5FF501201A061 (438); TEST 7E9B85BF3E0F7CC21F02900A789D3B64365592DA3F03446B20B9C102BD7C24BB (999); DEPS 53D12CA3B1C019BAE6803E18E4666ADE51324391F49B0EC66DF006CDD6767364 (13); FRONTEND D6225E9F979DDE8549B7DC043BDEFDB2798CCCE7B43046396D33CC26B5812EA7 (101).
+
+Migrations: fresh upgrade/current at n2b3c4d5e6f7; alembic check: No new upgrade operations detected (exit 0).
+Backend: exact 15-file suite 124 passed, 0 failed, 3 warnings, exit 0. The first invocation used a DB name rejected by the repository disposable guard; it was corrected to an allowed fresh name and rerun successfully.
+D07: independent authenticated API + disposable PostgreSQL matrix passed 12 transaction-order cases: policy/document/claim mutation separately; issuance/consumption separately; authorization-first and mutation-first orderings. Changed-state denials left issuance/consumption state intact. Both concurrent issue/consume directions were observed waiting on the approval row and completed serially without deadlock or stale authorization. Actual lock order is HITL then Organization for issue, Organization then HITL for consume; all locks remain held through respective permit commit/rollback.
+M8: all seven original recovery/downgrade checks passed in an independent run. Corrective runner exit 3 is retained: PG_CLIENT_MISSING_IN_RUNNER. A first independent restore attempt with PostgreSQL 17 client failed because PG16 does not support PG17's SET transaction_timeout. Re-run with PostgreSQL 16 client tools passed all checks, exit 0; the runner itself is not claimed successful.
+D04/D05 and existing D07 binding/two-permit controls remain supported by applicable independent process/API evidence and passed in the fresh suite. Legacy PQ3 A17/A18 remains an obsolete BackgroundTasks expectation under synchronous fail-closed persistence and is non-blocking.
+
+Docker cleanup: exact project trulin-pq4c-second-indep-20270101 inventory after cleanup: containers 0, networks 0, volumes 0, images 0. No production database, providers, external MCP, MongoDB egress, or deployments were used. PQ4-D not started.

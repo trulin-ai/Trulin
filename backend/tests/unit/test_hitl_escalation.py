@@ -1,14 +1,16 @@
 import uuid
 from datetime import datetime, timezone
+from unittest.mock import patch
+
 import pytest
 
 from app.db.models.hitl_escalation import HitlEscalation
 from app.schemas.decision import DecisionActor, DecisionEvaluateRequest, DecisionEvaluateResponse
-from app.schemas.hitl import HitlResolveRequest
 from app.services.hitl_service import (
-    _IN_MEMORY_ESCALATIONS,
-    _seed_sample_escalations_if_empty,
+    HitlPersistenceError,
+    effective_approval_status,
     record_hitl_escalation_if_needed,
+    validate_approval_for_authorization,
 )
 
 
@@ -33,7 +35,12 @@ async def test_hitl_escalation_skipped_for_allow():
 
 
 @pytest.mark.asyncio
-async def test_hitl_escalation_created_for_review():
+async def test_hitl_escalation_fails_closed_when_db_unavailable():
+    """
+    PQ4-C (D04): Updated from historical in-memory fallback contract.
+    When PostgreSQL is unavailable, record_hitl_escalation_if_needed MUST raise
+    HitlPersistenceError instead of returning a fabricated non-durable object.
+    """
     org_id = uuid.uuid4()
     req = DecisionEvaluateRequest(
         decision="Refund $3,200 payment for customer dispute ticket #441",
@@ -41,7 +48,7 @@ async def test_hitl_escalation_created_for_review():
         organization_id=org_id,
     )
     decision = DecisionEvaluateResponse(
-        decision="REVIEW",
+        decision="REQUIRE_REVIEW",
         validity="INSUFFICIENT",
         risk="HIGH",
         reasons=["Dual custody rule requires secondary signoff on refund > $2,500"],
@@ -50,26 +57,14 @@ async def test_hitl_escalation_created_for_review():
         audit_token="audit-token-456",
         execution_ms=25,
     )
-    escalation = await record_hitl_escalation_if_needed(req, decision, org_id, "audit-456")
-    assert escalation is not None
-    assert escalation.status == "PENDING"
-    assert escalation.actor_id == "billing-bot"
-    assert escalation.actor_role == "billing_agent"
-    assert escalation.category == "Financial & Rogue Transactions"
-    assert escalation.liability_prevented_usd == 3200.0
-    assert str(escalation.id) in _IN_MEMORY_ESCALATIONS
+    with patch("app.services.hitl_service.AsyncSessionLocal", side_effect=RuntimeError("db_offline")):
+        with pytest.raises(HitlPersistenceError):
+            await record_hitl_escalation_if_needed(
+                req, decision, org_id, "audit-456", workspace_id="ws_alpha"
+            )
 
 
-def test_seed_sample_escalations():
-    org_id = uuid.uuid4()
-    _seed_sample_escalations_if_empty(org_id)
-    org_items = [e for e in _IN_MEMORY_ESCALATIONS.values() if e.organization_id == org_id]
-    assert len(org_items) >= 2
-    statuses = {e.status for e in org_items}
-    assert "PENDING" in statuses
-
-
-def test_hitl_model_attributes():
+def test_hitl_model_and_unbound_historical_rejection():
     org_id = uuid.uuid4()
     esc = HitlEscalation(
         organization_id=org_id,
@@ -80,9 +75,21 @@ def test_hitl_model_attributes():
         reasons=["Requires CISO sign-off"],
         category="Regulatory & Contractual SLA",
         liability_prevented_usd=15000.0,
-        status="PENDING",
+        status="APPROVED",
+        binding_complete=False,
         created_at=datetime.now(timezone.utc),
     )
     assert esc.category == "Regulatory & Contractual SLA"
     assert esc.liability_prevented_usd == 15000.0
-    assert esc.status == "PENDING"
+    assert effective_approval_status(esc) == "APPROVED"
+    ok, reason = validate_approval_for_authorization(
+        esc,
+        organization_id=str(org_id),
+        workspace_id="ws_alpha",
+        tool_name="update_policy",
+        target_resource=None,
+        args_hash="a" * 64,
+        policy_digest=None,
+        evidence_digest=None,
+    )
+    assert ok is False and "unbound" in reason.lower()
