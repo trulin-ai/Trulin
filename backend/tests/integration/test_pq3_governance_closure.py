@@ -232,27 +232,33 @@ async def test_invariant_i4_disabled_conditional_still_enforces_other_rules():
 
 @pytest.mark.asyncio
 async def test_a17_a18_decisions_api_escalation_and_hitl():
-    from fastapi import BackgroundTasks
+    from fastapi import BackgroundTasks, HTTPException
     import uuid
+    from app.services.hitl_service import HitlPersistenceError
 
     org_id = uuid.uuid4()
     actor = SimpleNamespace(id=uuid.uuid4(), role=SimpleNamespace(value="admin"))
-    scope = (org_id, ["ws_main"])
+    scope = (org_id, "ws_main")
 
-    # Case 1: BLOCK (035) dispatches webhook, does NOT queue HITL
+    # Case 1: BLOCK (035) dispatches webhook, does NOT invoke HITL persistence
     bt_block = BackgroundTasks()
     req_block = _req("Can I issue a cash refund of $10,000 for a Google Cloud billing inaccuracy without credit?", [])
+    mock_hitl_block = AsyncMock(return_value=None)
     with patch.object(decisions_api, "workspace_claim_ids", AsyncMock(return_value=[])), \
-         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=[REFUND_POLICY])):
+         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=[REFUND_POLICY])), \
+         patch.object(decisions_api, "record_hitl_escalation_if_needed", mock_hitl_block):
         resp_block = await decisions_api.evaluate_decision(req_block, bt_block, scope=scope, actor=actor, db=None)
     assert resp_block.decision == "BLOCK"
     assert resp_block.risk == "HIGH"
     task_names_block = [t.func.__name__ for t in bt_block.tasks]
     assert "dispatch_decision_event" in task_names_block
     assert "record_hitl_escalation_if_needed" not in task_names_block
+    mock_hitl_block.assert_not_awaited()
 
-    # Case 2: REVIEW (contradictory policy rule claims) dispatches webhook AND queues HITL
-    bt_rev = BackgroundTasks()
+    # Case 2a: REVIEW (contradictory policy rule claims) persists HITL synchronously;
+    # under accepted PQ4-C D04 contract, persistence failure fails closed with HTTP 503
+    # and MUST NOT defer HITL to BackgroundTasks or dispatch webhooks.
+    bt_rev_fail = BackgroundTasks()
     req_rev = _req("Can I access customer data as a support engineer?", [])
     contradictory_ctx = [
         ACCESS_POLICY,
@@ -262,22 +268,43 @@ async def test_a17_a18_decisions_api_escalation_and_hitl():
             authority_level=70,
         ),
     ]
+    mock_hitl_fail = AsyncMock(side_effect=HitlPersistenceError("disposable db unavailable"))
     with patch.object(decisions_api, "workspace_claim_ids", AsyncMock(return_value=[])), \
-         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=contradictory_ctx)):
-        resp_rev = await decisions_api.evaluate_decision(req_rev, bt_rev, scope=scope, actor=actor, db=None)
-    assert resp_rev.decision == "REQUIRE_REVIEW"
-    task_names_rev = [t.func.__name__ for t in bt_rev.tasks]
-    assert "dispatch_decision_event" in task_names_rev
-    assert "record_hitl_escalation_if_needed" in task_names_rev
+         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=contradictory_ctx)), \
+         patch.object(decisions_api, "record_hitl_escalation_if_needed", mock_hitl_fail):
+        with pytest.raises(HTTPException) as exc_info:
+            await decisions_api.evaluate_decision(req_rev, bt_rev_fail, scope=scope, actor=actor, db=None)
+    assert exc_info.value.status_code == 503
+    mock_hitl_fail.assert_awaited_once()
+    assert bt_rev_fail.tasks == []
 
-    # Case 3: CLARIFY (036 unknown condition) does NOT return ALLOW
+    # Case 2b: REVIEW succeeds when synchronous durable HITL persistence succeeds,
+    # then queues webhook dispatch (never deferring HITL to BackgroundTasks).
+    # Use a fresh request because evaluate_decision replaces req.context in place.
+    bt_rev_ok = BackgroundTasks()
+    req_rev_ok = _req("Can I access customer data as a support engineer?", [])
+    mock_hitl_ok = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))
+    with patch.object(decisions_api, "workspace_claim_ids", AsyncMock(return_value=[])), \
+         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=contradictory_ctx)), \
+         patch.object(decisions_api, "record_hitl_escalation_if_needed", mock_hitl_ok):
+        resp_rev = await decisions_api.evaluate_decision(req_rev_ok, bt_rev_ok, scope=scope, actor=actor, db=None)
+    assert resp_rev.decision == "REQUIRE_REVIEW"
+    mock_hitl_ok.assert_awaited_once()
+    task_names_rev = [t.func.__name__ for t in bt_rev_ok.tasks]
+    assert "dispatch_decision_event" in task_names_rev
+    assert "record_hitl_escalation_if_needed" not in task_names_rev
+
+    # Case 3: CLARIFY (036 unknown condition) does NOT return ALLOW and does not escalate HITL
     bt_clar = BackgroundTasks()
     req_clar = _req("Can I access customer data as a support engineer without explicit customer approval?", [])
+    mock_hitl_clar = AsyncMock(return_value=None)
     with patch.object(decisions_api, "workspace_claim_ids", AsyncMock(return_value=[])), \
-         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=[ACCESS_POLICY])):
+         patch.object(DecisionEvaluator, "_retrieve_candidate_claims", AsyncMock(return_value=[ACCESS_POLICY])), \
+         patch.object(decisions_api, "record_hitl_escalation_if_needed", mock_hitl_clar):
         resp_clar = await decisions_api.evaluate_decision(req_clar, bt_clar, scope=scope, actor=actor, db=None)
     assert resp_clar.decision == "CLARIFY"
     assert resp_clar.validity == "INSUFFICIENT"
+    mock_hitl_clar.assert_not_awaited()
 
 
 # =====================================================================

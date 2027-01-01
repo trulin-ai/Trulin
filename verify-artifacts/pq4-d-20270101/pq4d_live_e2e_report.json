@@ -1,0 +1,42 @@
+{
+  "started_at": "2027-01-01T07:10:25.267Z",
+  "test_type": "live_backend_chrome_e2e_disposable_postgres",
+  "mocked_v1_routes": 0,
+  "checks": {
+    "LIVE1_connectors_icons_containment_403": {
+      "pass": true,
+      "local_bundled_icons": 0,
+      "iconify_requests": 0,
+      "expected_403_sync_seen": true,
+      "mongodb_503_contained": true,
+      "ui_verify_and_connect_shown": true,
+      "ui_sync_unavailable_shown": true
+    },
+    "LIVE2_mcp_workspace_token_lifecycle": {
+      "pass": true,
+      "workspace_slug_resolved": true,
+      "revoked_persisted": true
+    },
+    "LIVE3_hitl_durable_lifecycle": {
+      "pass": true,
+      "approved_not_executed": true,
+      "expired_visible": true,
+      "historical_unbound_warning": true,
+      "revoked_persisted": true
+    },
+    "LIVE4_webhook_secret_and_fail_closed": {
+      "pass": true,
+      "has_secret": true,
+      "no_plaintext_leak": true,
+      "unreachable_test_failed_closed": true
+    },
+    "LIVE5_zero_errors_and_zero_iconify": true
+  },
+  "iconify_requests": [],
+  "server_5xx": [],
+  "page_errors": [],
+  "console_errors": [],
+  "expected_403_sync_seen": true,
+  "pass": true,
+  "finished_at": "2027-01-01T07:10:43.664Z"
+}

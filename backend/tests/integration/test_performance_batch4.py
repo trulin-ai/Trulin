@@ -515,13 +515,24 @@ async def test_pb4_bootstrap_hitl_and_workspace_authorization_isolation():
                 # 2 pending in WS A2 (must NOT leak into WS A1!)
                 HitlEscalation(id=uuid.uuid4(), organization_id=org_a, audit_id=aud_a2, actor_id="bot", actor_role="developer", action_prompt="a2-pend-1", status="PENDING"),
                 HitlEscalation(id=uuid.uuid4(), organization_id=org_a, audit_id=aud_a2, actor_id="bot", actor_role="developer", action_prompt="a2-pend-2", status="PENDING"),
-                # 1 lowercase legacy 'pending' + 1 unbound decision in Org A (excluded by authoritative _tickets semantics!)
-                HitlEscalation(id=uuid.uuid4(), organization_id=org_a, audit_id=aud_a1, actor_id="bot", actor_role="developer", action_prompt="a1-lower", status="pending"),
+                # 1 non-pending (EXPIRED) + 1 unbound decision in Org A (excluded by authoritative _tickets semantics!)
+                # Note: PQ4-C migration n2b3c4d5e6f7 added chk_hitl_status prohibiting lowercase 'pending' at DB level.
+                HitlEscalation(id=uuid.uuid4(), organization_id=org_a, audit_id=aud_a1, actor_id="bot", actor_role="developer", action_prompt="a1-expired", status="EXPIRED"),
                 HitlEscalation(id=uuid.uuid4(), organization_id=org_a, audit_id=aud_unbound, actor_id="bot", actor_role="developer", action_prompt="unb-pend", status="PENDING"),
                 # 1 pending in Org B (must NEVER leak into Org A!)
                 HitlEscalation(id=uuid.uuid4(), organization_id=org_b, audit_id=aud_b1, actor_id="bot", actor_role="developer", action_prompt="b1-pend", status="PENDING"),
             ])
             await db.commit()
+
+            # Verify PQ4-C DB check constraint chk_hitl_status explicitly rejects legacy lowercase 'pending'
+            from sqlalchemy.exc import IntegrityError
+            with pytest.raises(IntegrityError):
+                async with db.begin_nested():
+                    db.add(HitlEscalation(
+                        id=uuid.uuid4(), organization_id=org_a, audit_id=aud_a1,
+                        actor_id="bot", actor_role="developer", action_prompt="a1-lower", status="pending",
+                    ))
+                    await db.flush()
 
             def _hdrs(role_key: str, ws: str, oid=org_a):
                 u = users[role_key]

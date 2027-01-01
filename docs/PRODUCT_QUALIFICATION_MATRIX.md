@@ -106,3 +106,24 @@ PQ4-C targeted independent requalification (2026-12-31): HOLD - TARGETED CORRECT
 ## PQ4-C second independent requalification (2027-01-01)
 
 **PASS - PQ4-C INDEPENDENT REQUALIFICATION COMPLETE** within the bounded criteria. Fresh exact backend suite: 124 passed, 0 failed, 3 warnings; migration current/check at `n2b3c4d5e6f7`. Independent API/PostgreSQL matrix passed 12 policy/document/claim transaction orderings plus both issue/consume interleavings. Independent M8 verification passed all seven downgrade, restore, and preservation checks using PostgreSQL 16 client tools. The implementation runner itself remains recorded as exit 3 because `pg_dump`/`pg_restore` were absent; the separate independent M8 verification exited 0. 23 applicable manifests / 498 entries and all four fingerprints match. Protected UI and PB3 hashes match; pre-existing changes remain unstaged. Full A-P dispositions and evidence are in `docs/PRODUCT_QUALIFICATION_BATCH_4_INDEPENDENT_ACCEPTANCE.md` and `verify-artifacts/pq4-c-second-requalification-independent-20270101/`. PQ4-D was not started; no production-readiness claim is made.
+
+
+## PQ4-D Local Integration Qualification (2027-01-01)
+
+- **Baseline:** `main` at `28a49ca9381b9823555947bcef84b3a341ae97fe` (PQ4-B & PQ4-C committed). Alembic head: `n2b3c4d5e6f7`. Spend: INR 0 (INR 3,000 remaining).
+- **Executable Source Unchanged:** `EXEC_SOURCE_SHA256=9AB56B8392034A0757E4D5E7C7AC7C2C3CC3F6142F991600F8C5FF501201A061` (`438` files, exact match to accepted PQ4-C baseline). Only 3 test files updated (`test_pq3_governance_closure.py`, `test_performance_batch4.py`, `test_mcp_e2e_client.py`).
+- **Canonical Backend Suite (`verify-artifacts/pq4-d-20270101/canonical-backend-green/`):** `alembic upgrade head` / `current` / `check` clean (`MIGRATIONS_EXIT=0`); `2,172` collected (`COLLECT_EXIT=0`); **2,162 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests passed** in `202.43s` (`PYTEST_EXIT=0`, `VERIFY_BACKEND_EXIT=0`).
+- **Frontend & Live-Backend Chrome:** `npm.cmd test` **73/73** (`FRONTEND_TEST_EXIT=0`); `npm.cmd run build` **1,914 modules** (`FRONTEND_BUILD_EXIT=0`); `authenticated_workflows.spec.js` **2 passed (48.9s)** (`PLAYWRIGHT_CHROMIUM_EXIT=0`, `MockLLMProvider`); `pq4d_live_e2e.mjs` **pass: true** (`mocked_v1_routes: 0`, `LIVE1`-`LIVE5` PASS, `0` Iconify / `0` 5xx / `0` console / `0` page errors).
+- **Not Satisfied Locally (External / Gated):** `Q4-14` genuine external-provider qualification (GitHub, Jira, Confluence, Slack, PostgreSQL, MongoDB Atlas), MongoDB prod egress activation (`PQ4-D06`), real external MCP execution, `OperationalFactEvidence` prod producer (`Q4-07`), and PQ5 production infrastructure.
+- **Status:** `PQ4-D LOCAL QUALIFICATION COMPLETE - READY FOR INDEPENDENT REVIEW` (not independently accepted; not production-ready).
+
+## PQ4-D Independent Local Qualification (2027-01-01)
+
+**PASS - PQ4-D LOCAL INDEPENDENT QUALIFICATION COMPLETE** for mandatory locally executable requirements only. This is not full PQ4 completion, provider qualification, or production readiness. Full Q4-01 through Q4-14 and D01-D11 dispositions are in [the independent acceptance report](PRODUCT_QUALIFICATION_BATCH_4_INDEPENDENT_ACCEPTANCE.md).
+
+- Canonical disposable-PostgreSQL run: Alembic upgrade/current/check at `n2b3c4d5e6f7`, exit 0; 2,172 collected; 2,162 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests passed in 251.27 seconds, exit 0.
+- Frontend: 73/73 tests, successful 1,914-module build. Authenticated Playwright: 2/2. Actual local-route Chromium plus disposable PostgreSQL: LIVE1-LIVE5 passed, 0 mocked v1 routes, unexpected 5xx, page errors, console errors, or Iconify requests.
+- Fingerprints: executable 438-file hash exactly matches accepted PQ4-C; frontend 101-file normalized-path hash D622...2EA7 matches accepted PQ4-C. Previous D7DF... fingerprint was not reproducible with the documented method. Three reviewed test-only corrections passed canonical qualification; dependency fingerprint unchanged.
+- Independently checked 25 historical manifests / 557 entries and the PQ4-D manifest's 65 entries with zero missing or mismatched hashes/sizes. Protected frontend components and three unrelated PB3 scripts match. Docker inventory restored to 2 containers, 2 networks, 51 volumes, and 61 images, preserving 55 pre-existing non-image resources.
+- Browser log disclosed attempted Google GSI/font static assets; all were aborted with `net::ERR_ABORTED` and no successful responses. No provider API or external MCP call succeeded or was used for qualification.
+- Q4-02 remains partial due MongoDB production egress; Q4-07 is founder-gated; Q4-14 is externally blocked. MongoDB production egress, live external providers/MCP, and PQ5/live Google OIDC remain inactive. Evidence: `verify-artifacts/pq4-d-independent-20270101/`.

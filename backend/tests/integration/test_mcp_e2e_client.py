@@ -446,10 +446,20 @@ async def test_mcp_e2e_context_advisory_and_sandbox_enforcement():
             assert permit_data["verdict"] == "PERMIT"
             assert permit_data["permit_token"] is not None
 
+            # PQ4-C D05: tok_a is workspace-scoped to org_a["folder_id"]; missing workspace_id fails closed
+            exec_no_ws = sandbox.execute_with_gateway(
+                permit_token=permit_data["permit_token"],
+                arguments=allowed_args,
+                organization_id=str(org_a_id),
+            )
+            assert exec_no_ws["executed"] is False
+            assert sandbox.execution_counter == 0
+
             exec_ok = sandbox.execute_with_gateway(
                 permit_token=permit_data["permit_token"],
                 arguments=allowed_args,
                 organization_id=str(org_a_id),
+                workspace_id=org_a["folder_id"],
             )
             assert exec_ok["executed"] is True
             assert sandbox.execution_counter == 1

@@ -258,3 +258,59 @@ The corrective implementation runner's recorded exit code remains **3** because 
 ### Legacy PQ3 A17/A18 observation
 
 The legacy test still expects deferred BackgroundTasks persistence when invoking the decision route with `db=None`. That expectation conflicts with the accepted synchronous fail-closed D04 contract and remains an obsolete test-contract observation; it is not a PQ4-C blocker. It was not modified or rerun in this second independent pass.
+
+## PQ4-D independent local qualification (2027-01-01)
+
+**Final disposition: PASS — PQ4-D LOCAL INDEPENDENT QUALIFICATION COMPLETE**, limited to locally executable criteria and the evidence below. This is not full PQ4 completion, external-provider qualification, or production readiness. Independent evidence and logs: `verify-artifacts/pq4-d-independent-20270101/`.
+
+### Requirement dispositions
+
+| Requirement | Disposition | Independent result and boundary |
+| --- | --- | --- |
+| Q4-01 — MCP workspace-token contract | **PASS, local** | Actual local API/UI workflow covered workspace slug resolution, scoped token creation, persistence, and revocation. |
+| Q4-02 — Connector auth and credential security | **PARTIAL, local** | Disconnected-connector refusal and MongoDB containment returned expected 403/503. MongoDB production egress, topology, and Atlas qualification remain gated. |
+| Q4-03 — Connector configuration and errors | **PASS, bounded local** | Connector UI showed honest disconnected/unsupported states; legacy connector stubs remain optional PQ4-D11 cleanup. |
+| Q4-04 — Synchronization, pagination, and recovery | **PASS, simulated/local only** | Local MockLLMProvider and disposable PostgreSQL workflows passed. Genuine provider sync, deletion, rotation, rate-limit, and recovery remain Q4-14. |
+| Q4-05 — Evidence freshness and revocation | **PASS, bounded local** | Persisted MCP/HITL revocation and backend regressions passed. No external-source revocation is claimed. |
+| Q4-06 — Agent identity and permission boundaries | **PASS, bounded local** | Workspace token controls and authorization tests passed. Dedicated Agent CRUD remains optional PQ4-D10. |
+| Q4-07 — Authoritative operational facts | **FOUNDER-GATED / NOT SATISFIED** | No production `OperationalFactEvidence` producer or positive conditional `ALLOW` was activated or claimed. |
+| Q4-08 — Human approval and escalation integrity | **PASS, bounded local** | Live route/browser checks covered durable approval, expiry visibility, revocation, and approved-but-not-executed status. |
+| Q4-09 — Permit issuance, expiry, and replay | **PASS, bounded local** | Accepted PQ4-C controls remain applicable; canonical backend and local workflows passed. No external execution is claimed. |
+| Q4-10 — Governed execution and audit | **PASS, bounded local** | Local governed paths and audit controls passed; external MCP proxy remains disabled/fail-closed. |
+| Q4-11 — Webhook delivery and recovery | **PASS, bounded local** | Local route verified secret-presence reporting, no plaintext leak, and fail-closed unreachable-target behavior. No exactly-once or external-receiver claim. |
+| Q4-12 — Integration UI and error transparency | **PASS, bounded local with asset limitation** | Expected 403/503 and unavailable states rendered; no page/console errors. Browser logs recorded attempted Google GSI and Google font asset requests, all aborted (`net::ERR_ABORTED`) with no successful response. |
+| Q4-13 — End-to-end governed agent workflows | **PASS, local** | Actual local API routes, disposable PostgreSQL, Chromium: LIVE1–LIVE5 passed; authenticated Playwright workflows passed 2/2. |
+| Q4-14 — Genuine external-provider qualification | **EXTERNALLY BLOCKED** | No provider API/sandbox qualification was performed. Authorized sandboxes/credentials and any needed founder approval remain prerequisites. |
+
+### PQ4-D finding dispositions
+
+| Finding | Disposition |
+| --- | --- |
+| D01 workspace token contract | **PASS locally** — browser lifecycle and backend suite passed. |
+| D02 webhook exact-byte signing | **PASS within retained PQ4-B evidence** — accepted source unchanged; local live webhook workflow passed. |
+| D03 encrypted webhook secret migration | **PASS within retained PQ4-B evidence** — accepted source/migration ancestry unchanged. |
+| D04 durable HITL persistence | **PASS locally** — persisted lifecycle observed through actual local routes and disposable PostgreSQL. |
+| D05 permit scope/revocation | **PASS within accepted PQ4-C scope** — current accepted source; local workspace-token lifecycle passed. |
+| D06 MongoDB containment | **PASS as fail-closed containment only** — local 503 containment observed; production egress remains blocked. |
+| D07 HITL binding/lifecycle/SoD | **PASS within accepted PQ4-C scope** — approved-but-not-executed and expired/revoked states observed. |
+| D08 webhook delivery bounds/recovery | **PASS within retained PQ4-B evidence** — accepted source and local fail-closed connectivity behavior. |
+| D09 offline live-provider icons | **PASS locally** — no Iconify requests in the live run. This does not mean zero browser asset requests: the aborted Google GSI/font attempts above were recorded. |
+| D10 dedicated Agent CRUD | **OPTIONAL / DEFERRED** — not a mandatory local qualification criterion. |
+| D11 legacy connector stubs | **OPTIONAL / DEFERRED** — not a mandatory local qualification criterion. |
+
+### Independent verification and preservation
+
+- Baseline: `main`, HEAD `28a49ca9381b9823555947bcef84b3a341ae97fe`; original staging empty. No Git staging, commit, push, or branch change occurred. At completion the eight pre-existing modified tracked files and four pre-existing untracked paths remained present; PB3 scripts and PQ4-A audit material were preserved. No product source or test was edited during this independent review.
+- Canonical command: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify_backend.ps1 -ProjectName trulin-verify-pq4d-independent-20270101 -DisposableDb trulin_test_fresh_202701011337 -OutputDir verify-artifacts/pq4-d-independent-20270101/canonical-backend`. Migration upgrade/current/check exited 0 at `n2b3c4d5e6f7`; 2,172 tests collected (inventory SHA-256 `1034713C933996BA53BA1B79D34B97AD9F5A2EEDFB3153451062D88FF5100E17`); pytest **2,162 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests passed**, 251.27 seconds, exit 0.
+- The 10 skips: missing seeded DOC-057 document-version/claim records (2), absent Microsoft refund corpus (1), absent EPCS PDF cases (3), absent optional `browserstack.local` (1), and absent Northbridge DOCX corpus cases (3). These are input/optional-environment skips outside the local fixture scope. The 12 warnings cover existing async fixture-loop deprecation, synchronous tests marked asyncio, a deliberate duplicate ZIP-entry fixture, unawaited AsyncMock warnings in existing PQ3/governance/folder tests, a short HMAC test key, and read-only pytest-cache warning. The three reviewed corrections introduced no warning or skip and passed in the canonical suite.
+- Frontend `npm.cmd test`: **73 passed, 0 failed**, exit 0. `npm.cmd run build`: success, 1,914 modules; Vite reported its large-chunk advisory. Authenticated Chromium workflows: **2 passed, 0 failed**. Live-backend Chrome used actual local routes and disposable PostgreSQL (`mocked_v1_routes: 0`): LIVE1–LIVE5 passed; 0 unexpected server 5xx, 0 page errors, 0 console errors, and 0 Iconify requests. Aborted Google static-asset attempts are separately disclosed above; no provider API or external MCP request succeeded or was used for qualification.
+- Test-only correction 1 (`test_pq3_governance_closure.py`): **PASS** — assertions match synchronous durable HITL persistence; DB/persistence failure must return fail-closed 503 and must not queue a background write or webhook; success remains a meaningful positive control. This does not conceal a product regression: the accepted route contract is synchronous and the canonical test passed.
+- Test-only correction 2 (`test_performance_batch4.py`): **PASS** — valid `EXPIRED` fixture meets the PostgreSQL status constraint, with a nested-savepoint negative control proving lowercase `pending` is rejected. Constraint coverage is stronger, not weakened.
+- Test-only correction 3 (`test_mcp_e2e_client.py`): **PASS** — workspace token execution with omitted workspace is denied and execution count remains zero; exact authorized workspace is a positive control. The canonical suite passed.
+- Fingerprints: executable source **9AB56B8392034A0757E4D5E7C7AC7C2C3CC3F6142F991600F8C5FF501201A061 / 438 files**, exactly the accepted baseline. Test/fixture **C227D2D5BA17C212B7B594C062973A15E63308EAF1A5A6D3620F8E8E546BA9A7 / 999 files**, reflecting the three reviewed test-only corrections. Dependencies **53D12CA3B1C019BAE6803E18E4666ADE51324391F49B0EC66DF006CDD6767364 / 13 files**. Frontend, with the documented sorted normalized-path method, **D6225E9F979DDE8549B7DC043BDEFDB2798CCCE7B43046396D33CC26B5812EA7 / 101 files**, exactly the accepted baseline. The older PQ4-D report's D7DF value is not reproducible with that method; current contents and accepted value match. Windows enumeration case for tracked `frontend/src/assets/Trulin-main.png` was checked against the Git blob and contents match; the discrepancy is fingerprint method/path representation, not source change. `git diff HEAD -- frontend/src` is empty.
+- Evidence integrity: independently checked **25 historical manifests / 557 entries** and the PQ4-D manifest's **65 entries**, zero missing or mismatched hashes/sizes. Protected frontend components and all three unrelated PB3 scripts match recorded SHA-256 values. Commands, outputs, fingerprints, browser report/screenshots, inventory, and a separate SHA-256 manifest are retained under `verify-artifacts/pq4-d-independent-20270101/`.
+- Docker inventory returned to pre-run counts after removing only resources uniquely labeled to this review: 2 containers, 2 networks, 51 volumes, 61 images (116 total). The 55 pre-existing non-image resources were preserved. Local evidence does not establish provider behavior, MongoDB production egress, real external MCP, Q4-07 positive authorization, or PQ5 infrastructure/live Google OIDC.
+
+No demonstrated product defect remains in the mandatory locally executable PQ4-D scope reviewed here. Google static-asset attempts were aborted and are an explicit browser-test limitation; if policy treats attempted asset loads as prohibited external requests, block those hosts and rerun browser qualification before relying on this PASS. No external qualification or production-readiness claim is made.
+
+Final status clarification: independent review added/updated documentation in the already modified DEVELOPMENT_STATUS and qualification matrix, and updated the independent acceptance report (now a ninth tracked modified path). No product source or test changed. Fresh Docker inventory confirmed 2 containers, 2 `trulin-` networks, 51 `trulin-` volumes, and 61 image tags. The existing `trulin_default` network and `trulin_postgres_data` volume are labeled to project `trulin` and were preserved; no resource named for this PQ4-D run remains.

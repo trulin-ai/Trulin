@@ -1,0 +1,10 @@
+Fresh read-only scoped Docker inventory (after cleanup)
+Prefix scope used for reported baseline: names beginning `trulin-`.
+TRULIN_CONTAINERS=2
+TRULIN_NETWORKS=2
+TRULIN_VOLUMES=51
+TRULIN_IMAGE_TAGS=61
+PQ4D_NAMED_CONTAINERS=0
+PQ4D_NAMED_NETWORKS=0
+PQ4D_NAMED_VOLUMES=0
+Also present and preserved: `trulin_default` network and `trulin_postgres_data` volume. Docker inspect labels identify both as project `trulin`; `context-trust-postgres` belongs to B:\Trulin\docker-compose.yml. These underscore-named pre-existing app stack resources were excluded from the earlier `trulin-` prefix inventory, not created by this PQ4-D run.

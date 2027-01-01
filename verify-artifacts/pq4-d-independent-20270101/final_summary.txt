@@ -1,0 +1,16 @@
+PQ4-D INDEPENDENT FINAL SUMMARY
+Date: 2027-01-01
+Branch: main
+HEAD: 28a49ca9381b9823555947bcef84b3a341ae97fe
+Staging: empty
+Final Git status: 9 tracked modifications (8 pre-existing plus authorized acceptance report update); 4 untracked paths (3 PB3 scripts and PQ4-A audit); no product source/test edits by this review.
+Canonical: 2172 collected; 2162 passed; 0 failed; 10 skipped; 12 warnings; 5 subtests; 251.27 seconds; pytest exit 0.
+Migration: upgrade/current/check exit 0; n2b3c4d5e6f7.
+Frontend: 73 passed, 0 failed; production build exit 0; 1914 modules.
+Authenticated Chromium: 2 passed, 0 failed.
+Live-backend Chromium: LIVE1-LIVE5 passed; mocked v1 routes 0; unexpected 5xx 0; page errors 0; console errors 0; Iconify requests 0. Google GSI/font asset requests were attempted and all aborted with net::ERR_ABORTED; no successful asset response. No provider API or external MCP call succeeded/was used.
+Fingerprints: EXEC 9AB56B8392034A0757E4D5E7C7AC7C2C3CC3F6142F991600F8C5FF501201A061 (438); TEST C227D2D5BA17C212B7B594C062973A15E63308EAF1A5A6D3620F8E8E546BA9A7 (999); DEPS 53D12CA3B1C019BAE6803E18E4666ADE51324391F49B0EC66DF006CDD6767364 (13); FRONTEND D6225E9F979DDE8549B7DC043BDEFDB2798CCCE7B43046396D33CC26B5812EA7 (101).
+Manifest audit: 25 historical manifests / 557 entries, plus PQ4-D 65 entries; zero missing or mismatched.
+Protected frontend components and PB3 scripts: hashes match.
+Docker scoped pre-existing inventory: 2 containers, 2 hyphen-prefixed networks, 51 hyphen-prefixed volumes, 61 image tags. No container/network/volume name containing pq4d-independent-20270101 remains. Additional trulin_default network and trulin_postgres_data volume are labeled project=trulin and were preserved as pre-existing app stack resources.
+Final disposition: PASS - PQ4-D LOCAL INDEPENDENT QUALIFICATION COMPLETE, locally bounded only.

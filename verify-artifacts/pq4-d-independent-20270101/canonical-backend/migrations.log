@@ -1,0 +1,41 @@
+ Container trulin-verify-pq4d-independent-20270101-postgres-1 Running
+ Container trulin-verify-pq4d-independent-20270101-postgres-1 Waiting
+ Container trulin-verify-pq4d-independent-20270101-postgres-1 Healthy
+ Container trulin-verify-pq4d-independent-20270101-backend-tests-run-5c82d8e7f936 Creating
+ Container trulin-verify-pq4d-independent-20270101-backend-tests-run-5c82d8e7f936 Created
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> aafacd791d21, initial schema
+INFO  [alembic.runtime.migration] Running upgrade aafacd791d21 -> 7ecf91711f29, add_folders_workspace
+INFO  [alembic.runtime.migration] Running upgrade 7ecf91711f29 -> c4d8e2f1a903, add_mcp_security_tables
+INFO  [alembic.runtime.migration] Running upgrade c4d8e2f1a903 -> d5e9f3a2b104, add_mcp_token_creator_columns
+INFO  [alembic.runtime.migration] Running upgrade d5e9f3a2b104 -> e6f0a4b3c215, add_mcp_telemetry_events
+INFO  [alembic.runtime.migration] Running upgrade e6f0a4b3c215 -> f7a1b5c4d326, add_missing_core_tables
+INFO  [alembic.runtime.migration] Running upgrade f7a1b5c4d326 -> g8b2c6d5e437, add_missing_columns_from_init_db
+INFO  [alembic.runtime.migration] Running upgrade g8b2c6d5e437 -> a4c71f0b32de, Stage workspace ownership without guessing legacy assignments.
+INFO  [alembic.runtime.migration] Running upgrade a4c71f0b32de -> b32c921473ef, Allow the existing compliance officer role on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade b32c921473ef -> c9d4e8f1a2b3, Allow the existing superseded claim status on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade c9d4e8f1a2b3 -> d18a6c3f907b, Bind new sources to workspaces and reconcile nullable legacy data.
+INFO  [alembic.runtime.migration] Running upgrade d18a6c3f907b -> e29b7d4a1c8f, Allow the existing auditor role on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade e29b7d4a1c8f -> f3a8c1d2e9b4, Allow existing ConflictStatus ambiguity labels on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade f3a8c1d2e9b4 -> g4b9d2e3f0c5, Add durable MCP execution intent and outcome ledger.
+INFO  [alembic.runtime.migration] Running upgrade g4b9d2e3f0c5 -> h5c1d2e3f4a6, Add durable connector sync runs, operational events, and external asset tracking.
+INFO  [alembic.runtime.migration] Running upgrade h5c1d2e3f4a6 -> i6d2e3f4a5b7, Harden connector schema: config revisions, credential binding, fencing tokens, composite tenant FKs.
+INFO  [alembic.runtime.migration] Running upgrade i6d2e3f4a5b7 -> j7e3f4a5b6c8, Performance Batch 2: missing FK and composite sort indexes.
+INFO  [alembic.runtime.migration] Running upgrade j7e3f4a5b6c8 -> k8f4a5b6c7d9, PQ2 durable cleanup intent table surviving hard document deletion.
+INFO  [alembic.runtime.migration] Running upgrade k8f4a5b6c7d9 -> l9a5b6c7d8e0, PQ2 fair scheduling columns for durable document storage cleanup recovery.
+INFO  [alembic.runtime.migration] Running upgrade l9a5b6c7d8e0 -> m1a2b3c4d5e6, PQ4-B webhook secret encryption & delivery reliability columns.
+INFO  [alembic.runtime.migration] Running upgrade m1a2b3c4d5e6 -> n2b3c4d5e6f7, PQ4-C durable HITL approval binding, expiry, revocation, and issued permit registry.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+n2b3c4d5e6f7 (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.checkconstraint_byname
+No new upgrade operations detected.

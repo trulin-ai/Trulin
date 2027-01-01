@@ -1,0 +1,12 @@
+﻿ M backend/tests/integration/test_mcp_e2e_client.py
+ M backend/tests/integration/test_performance_batch4.py
+ M backend/tests/integration/test_pq3_governance_closure.py
+ M docs/DEVELOPMENT_STATUS.md
+ M docs/PRODUCT_QUALIFICATION_BATCH_4_CORRECTIVE_REGISTER.md
+ M docs/PRODUCT_QUALIFICATION_BATCH_4_IMPLEMENTATION.md
+ M docs/PRODUCT_QUALIFICATION_MATRIX.md
+ M docs/PRODUCT_QUALIFICATION_PLAN.md
+?? benchmarks/performance/batch3/analyze_pb3.py
+?? benchmarks/performance/batch3/bench_pb3.mjs
+?? benchmarks/performance/batch3/verify_pb3_browser.mjs
+?? docs/PRODUCT_QUALIFICATION_BATCH_4_AUDIT.md
