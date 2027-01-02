@@ -1,0 +1,15 @@
+V3_SOURCE_FINGERPRINTS=18/18; hashes=18/18 sizes=18/18
+PRODUCTION_MIGRATION backend/alembic/versions/k8f4a5b6c7d9_pq2_document_storage_cleanups.py SHA256=48EE15ACBC4ADB535CA082A5EAD23EE51D06BEC0445129159BF073AA11BBE8BD
+PRODUCTION_MIGRATION backend/alembic/versions/n2b3c4d5e6f7_pq4c_durable_authz.py SHA256=10A4CF24E486483C7FDB768FBB1F2729091EBDEDBEBCD7D69C231ABBEE74CCB6
+PRODUCTION_MIGRATION backend/alembic/versions/f7a1b5c4d326_add_missing_core_tables.py SHA256=92627BF22E86DB57A3906BE9138287A3C0D198E6D49A6274A24D274E8E003E79
+PQ2_ORIGINAL_ASSERTION_CURRENT_COUNT=1 HEAD_COUNT=1 TEXT_UNCHANGED=True
+MANIFEST verify-artifacts/pq5-local-foundation-20270101/sha256_manifest.txt entries=14 matched=14 bad=0
+MANIFEST verify-artifacts/pq5-foundation-independent-20270101/SHA256SUMS.txt entries=27 matched=27 bad=0
+MANIFEST verify-artifacts/pq5-foundation-complete-20270101/sha256_manifest.txt entries=19 matched=19 bad=0
+MANIFEST verify-artifacts/pq5-foundation-correction-20270101/SHA256SUMS.txt entries=24 matched=24 bad=0
+MANIFEST verify-artifacts/pq5-foundation-requalification-independent-20270102/SHA256SUMS.txt entries=20 matched=20 bad=0
+MANIFEST verify-artifacts/pq5-tr013-identity-20270102/SHA256SUMS.txt entries=11 matched=11 bad=0
+MANIFEST verify-artifacts/pq5-tr013-identity-independent-20270102/SHA256SUMS.txt entries=16 matched=16 bad=0
+MANIFEST verify-artifacts/pq5-tr013-txsafety-20270102/SHA256SUMS.txt entries=13 matched=13 bad=0
+MANIFEST verify-artifacts/pq5-foundation-canonreg-20270102/SHA256SUMS.txt entries=9 matched=9 bad=0
+COLLECTED_PQ5_REGRESSION_NODES=16

@@ -1,7 +1,7 @@
 # =========================================================================
 # STAGE 1: Build Python dependencies into wheels
 # =========================================================================
-FROM python:3.11-slim AS builder
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 WORKDIR /build
 
@@ -14,13 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt /build/
-RUN pip install --prefix=/install -r requirements.txt
+COPY requirements.txt constraints-prod.txt requirements-prod.lock /build/
+RUN pip install --prefix=/install --require-hashes --no-deps -r requirements-prod.lock \
+    && PYTHONPATH=/install/lib/python3.11/site-packages python -m pip check
 
 # =========================================================================
 # STAGE 2: Minimal non-root runtime image (no compiler toolchain)
 # =========================================================================
-FROM python:3.11-slim AS runtime
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
 
 WORKDIR /app
 

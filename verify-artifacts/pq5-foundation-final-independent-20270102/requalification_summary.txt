@@ -1,0 +1,26 @@
+PQ5 FOUNDATION FINAL INDEPENDENT VERIFICATION ? 2027-01-02
+Disposition: PASS ? PQ5 FOUNDATION INDEPENDENT ACCEPTANCE COMPLETE.
+Baseline: main, HEAD 38abdd0a15a40e6f59e751c3137077b906a19eb7. Alembic head n2b3c4d5e6f7.
+Scope: final verification of test-only canonical regression corrections, accepted TR-010/TR-011, TR-013 v3 and historical evidence. No product source or test file was modified during this independent pass. No git index mutation, commit, push, production access, provider request, image pull, deployment or spending.
+
+Three correction dispositions:
+1. `test_mcp_fourth_review.py`: PASS. Captures the JTI from the simulated permit and deletes only that `McpIssuedPermit` in `finally`; authorization assertions remain in the test body. The affected modules passed.
+2. `test_mcp_phase1_security.py`: PASS. Captures only the issued token JTI and consumed response JTI, then deletes those exact `McpIssuedPermit` and `McpConsumedPermit` rows in `finally`. Role/scope/replay assertions are unchanged and remain active. The affected modules passed.
+3. `test_pq2_lifecycle_consistency.py`: PASS. Original exact refusal-message assertion is byte/text-preserved from HEAD; added checks ensure revision remains n2b3c4d5e6f7, the cleanup table remains, and pending row stays pending through refusal. The targeted test passed both immediately after MCP cleanup and after the full canonical suite on the same retained database.
+
+Targeted state and results:
+- MCP modules: 15 passed, 1 warning, exit 0. Immediately afterward: issued permits=0, consumed permits=0, bound HITL escalations (`binding_complete`) =0, human_reviews=0.
+- Original PQ2 guard: 1 passed, exit 0 on that same DB. Its assertions verified refusal, pending row/table preservation and unchanged revision. The test's finalizer re-upgraded head and removed only its pending row.
+- Before canonical suite: issued=0, consumed=0, bound HITL=0, pending cleanup=0; revision n2b3c4d5e6f7.
+
+Canonical and post-suite reused-DB verification:
+- Collection: 2,188 tests. All 16 PQ5 foundation/ownership regression nodes were present in the collected inventory and the full run passed.
+- Full canonical non-E2E backend suite: 2,178 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests passed, 348.56s, exit 0.
+- After the full run and before rerunning PQ2: issued permits=0, consumed permits=0, bound HITL escalations=0, pending cleanup rows=0, revision n2b3c4d5e6f7. The separate general `human_reviews` table contained 11 rows created during the broader canonical test run; these are not `hitl_escalations` and do not have the `binding_complete` field. The targeted MCP run's human_reviews count was zero.
+- Original PQ2 migration guard rerun on the same post-suite database: 1 passed, exit 0. Subsequent Alembic upgrade/current/check exit 0, revision n2b3c4d5e6f7, no new upgrade operations.
+
+Preservation and integrity:
+- Accepted TR-013 v3 source fingerprints and 18-path TR-010/TR-011/protected-file/PB3 fingerprint set: 18/18 match. Production migrations k8f4a5b6c7d9, n2b3c4d5e6f7, and f7a1b5c4d326 match accepted hashes. The original PQ2 refusal assertion appears once in both HEAD and current test source and is unchanged.
+- All eight prior PQ5 manifests verified: 14/14, 27/27, 19/19, 24/24, 20/20, 11/11, 16/16, 13/13. New canonical correction manifest: 9/9.
+- Final runner used existing local image ID recorded in runner_image_id.txt, with `--pull=never`. Only the unique project `trulin-verify-pq5-finalind-20270102` was created for this pass. It was removed; final scoped container/network/volume inventory is recorded in cleanup.log.
+- No broad PQ5 qualification or production readiness is claimed. Remaining deferred requirements remain outside this acceptance.

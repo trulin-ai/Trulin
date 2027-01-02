@@ -1,0 +1,5 @@
+POST-SUITE QUERY RECONCILIATION
+
+The first broad post-suite SQL query exited 0 and showed issued_permits=0, consumed_permits=0, bound_hitl_escalations=0, pending_cleanups=0, revision=n2b3c4d5e6f7, plus 11 rows in the separate general human_reviews table. A follow-up local predicate mistakenly treated human_reviews as a bound HITL table and printed NONZERO_OR_UNEXPECTED=human_reviews|11; this was a harness classification error, not a database query or test failure.
+
+human_reviews has no binding_complete field. Bound approvals are counted in hitl_escalations WHERE binding_complete IS TRUE; that count remained 0. The targeted MCP-only state before full canonical execution had human_reviews=0. The full canonical suite produced 11 general human review rows, which were preserved until the disposable database was removed. Corrected post-suite scoped checks are in post_suite_reused_db_state.txt and passed after the same-database PQ2 rerun.

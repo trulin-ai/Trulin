@@ -127,3 +127,91 @@ PQ4-C targeted independent requalification (2026-12-31): HOLD - TARGETED CORRECT
 - Independently checked 25 historical manifests / 557 entries and the PQ4-D manifest's 65 entries with zero missing or mismatched hashes/sizes. Protected frontend components and three unrelated PB3 scripts match. Docker inventory restored to 2 containers, 2 networks, 51 volumes, and 61 images, preserving 55 pre-existing non-image resources.
 - Browser log disclosed attempted Google GSI/font static assets; all were aborted with `net::ERR_ABORTED` and no successful responses. No provider API or external MCP call succeeded or was used for qualification.
 - Q4-02 remains partial due MongoDB production egress; Q4-07 is founder-gated; Q4-14 is externally blocked. MongoDB production egress, live external providers/MCP, and PQ5/live Google OIDC remain inactive. Evidence: `verify-artifacts/pq4-d-independent-20270101/`.
+
+## PQ5 Local Foundation Hardening — TR-010, TR-013, TR-011 (2027-01-01)
+
+- **Baseline:** `main` at `38abdd0a15a40e6f59e751c3137077b906a19eb7` (PQ4 local qualification committed). Alembic head: `n2b3c4d5e6f7` (unchanged). Spend: INR 0 (INR 3,000 remaining).
+- **Record:** `docs/PQ5_LOCAL_FOUNDATION_HARDENING.md`; Evidence: `verify-artifacts/pq5-local-foundation-20270101/`.
+- **TR-013:** `f7a1b5c4d326_add_missing_core_tables.py` decoupled from live `app.db.models` / `Base.metadata` using frozen explicit DDL. `TABLE_COUNT=35 SEMANTIC_TABLE_DIFFS=0 OTHER_DDL_DIFFS=0`; populated `f7a1b5c4d326 -> head` preserved rows & encrypted secrets; `e6f0a4b3c215` round-trip & `alembic check` PASS.
+- **TR-011:** `backend/start.sh` fails closed on migration error & strictly checks Alembic head when `SKIP_MIGRATIONS_ON_START=true` (`TR011_START_SH_RUNTIME_MATRIX=PASS`); `init_db_schema()` disabled by default with `RuntimeError`; removed `init_db_schema()` from CI `e2e-gate`.
+- **TR-010 (offline partial):** Separated `requirements.txt` (prod) vs `requirements-test.txt` (test); captured exact 72-pkg `constraints-prod.txt` + 15-pkg `constraints-test.txt` from accepted PQ4-D Python 3.11.18 image (`TR010_CONSTRAINTS_MATCH=PASS`, `TR010_PIP_CHECK=PASS`); updated Dockerfiles & CI. Online `--require-hashes` lockfile & fresh PyPI rebuild remain pending authorized network access.
+- **Backend Regression Suite (offline `--internal` Docker):** `MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0` (`2,176/2,185`, `9` e2e deselected), initial run `2,165 passed, 1 failed (new test docstring assertion only), 10 skipped`; after AST fix in `test_pq5_foundation_hardening.py`: `4 passed, 1 warning in 0.70s` (`TARGETED_PQ5_EXIT=0`).
+- **Status:** `PQ5 LOCAL FOUNDATION HARDENING COMPLETE - READY FOR INDEPENDENT ACCEPTANCE` (not independently accepted; not production-ready).
+
+
+## PQ5 Foundation Hardening Complete — TR-010, TR-011, TR-013 (2027-01-01)
+
+- **Baseline:** `main` at `38abdd0a15a40e6f59e751c3137077b906a19eb7`; Alembic head `n2b3c4d5e6f7` (unchanged); spend INR 0 (INR 3,000 remaining).
+- **Evidence (new dir, prior dir preserved):** `verify-artifacts/pq5-foundation-complete-20270101/`; Record: `docs/PQ5_LOCAL_FOUNDATION_HARDENING.md` (Section 5).
+- **TR-010 Completed Locally:** Official PyPI SHA-256 hash-locked files `requirements-prod.lock` (72 pkgs, 2,134 hashes) & `requirements-test.lock` (15 pkgs, 31 hashes), exact PQ4-D Python 3.11.18 versions preserved; `python:3.11-slim@sha256:70328419...` + `--require-hashes --no-deps` + `pip check` wired in Dockerfiles & CI.
+- **Clean `--no-cache` Builds:** Prod `trulin-pq5-prod-fresh:20270101` (`sha256:a091673c...`, `PROD_BUILD_EXIT=0`, 75 total = 72 locked + 3 base tools, 0 test pkgs, `pip check` clean); Test `trulin-pq5-test-fresh:20270101` (`sha256:3aac1876...`, `TEST_BUILD_EXIT=0`, 90 total = 87 locked + 3 base tools, `pip check` clean).
+- **Offline Matrix & Canonical Suite on Fresh Test Image:** `PQ5_MATRIX_EXIT=0` (8/8 PASS), `TABLE_COUNT=35 SEMANTIC_TABLE_DIFFS=0 OTHER_DDL_DIFFS=0`; `MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0` (`2,176/2,185`, `9` e2e deselected), **2,166 passed, 0 failed, 10 skipped, 9 deselected, 13 warnings in 251.99s** (`PYTEST_EXIT=0`).
+- **Status:** `PQ5 FOUNDATION HARDENING COMPLETE - READY FOR INDEPENDENT ACCEPTANCE` (not independently accepted; not production-ready).
+
+## PQ5 Foundation Independent Acceptance - 2027-01-01
+
+- **Overall:** HOLD. TR-010 passes for Python package reproducibility; TR-011 and TR-013 remain held for the exact issues recorded in `docs/PQ5_FOUNDATION_INDEPENDENT_ACCEPTANCE.md`.
+- **Independent execution:** fresh migration upgrade/current/check exit 0 at `n2b3c4d5e6f7`; TR-010/011/013 runtime matrix exit 0; schema snapshot comparison 35 tables with zero semantic table or non-table DDL differences; bounded PQ5 regression file 4/4 passed when the current startup script was read-only mounted.
+- **Canonical suite:** 2,165 passed, 1 failed, 10 skipped, 13 warnings, 5 subtests passed; exit 1. The failure is a missing `/app/start.sh` in the documented test image/mount configuration.
+- **Migration ownership blocker:** a pre-existing schema-compatible `chat_sessions` table skipped by f7 upgrade is dropped by f7 downgrade.
+- **Artifact integrity:** 28 historical manifests contain 683 entries (request stated 680); 5 recorded hashes mismatch. The two dirty PQ4-D logs and all unrelated work were preserved. PQ5 manifests verify: 14/14 local foundation and 19/19 completion entries.
+- Evidence: `verify-artifacts/pq5-foundation-independent-20270101/`. This disposition is bounded to TR-010/011/013; it is not complete PQ5 qualification or production readiness.
+
+
+## PQ5 Foundation Targeted Corrections ? 2027-01-01
+
+This section records the targeted correction pass after the original independent HOLD above. It preserves that independent report and does not convert it into an independent acceptance.
+
+- **TR-011 correction verified:** `backend/Dockerfile.test` copies the current `start.sh`; `docker-compose.test.yml` mounts it at `/app/start.sh` read-only. The built canonical test image contains the same SHA-256 as `backend/start.sh`; shell syntax and `pip check` pass. The complete canonical suite now includes and passes `test_tr011_start_sh_has_no_silent_migration_fallback`.
+- **TR-013 correction verified:** migration `f7a1b5c4d326` records created/preserved ownership for all nine target tables and all 28 indexes in a checksummed `alembic_version` table comment. A downgrade without a valid ownership record refuses before DDL; recorded migration-owned tables are dropped, pre-existing tables/data survive, f7-created indexes on pre-existing tables are removed, and the previous Alembic comment is restored. Revision IDs and ancestry are unchanged.
+- **Regression coverage:** the populated and empty pre-existing table cases, mixed ownership, owned-table downgrade, ambiguous legacy refusal with data/revision preservation, and fresh later migration chain all passed in the complete run.
+- **Fresh canonical backend suite:** 2,180 tests collected; 2,170 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests passed in 287.28s; exit 0. Fresh `alembic upgrade head`, `alembic current` (`n2b3c4d5e6f7`), and `alembic check` passed.
+- **Schema comparison:** fresh corrected PostgreSQL 16 schema has the same 35 application tables and identical schema SQL statements after excluding one intentional `COMMENT ON TABLE public.alembic_version` ownership record. No relational schema changes were introduced by the ownership mechanism.
+- **TR-010:** accepted lock files and package inventory are unchanged. The previous accepted 13-path fingerprint comparison has 11 exact matches; the two intended differences are the f7 ownership correction and test-image startup-script packaging.
+- **PQ4-D artifact reconciliation:** 28 historical manifests contain 683 entries, not 680. All 17 curated Git blobs match their manifest. Five current worktree hash differences resolve to three CRLF conversions and two preserved logs with trailing whitespace on five lines; no original evidence or manifest was rewritten.
+- **Evidence:** `verify-artifacts/pq5-foundation-correction-20270101/`, including canonical runner logs, corrected schema dump, manifest reconciliation, and `SHA256SUMS.txt`.
+- **Disposition:** targeted corrections are verified and ready for independent requalification. This remains distinct from independent acceptance and production readiness.
+
+## PQ5 Foundation Targeted Independent Requalification — 2027-01-02
+
+- Disposition: **HOLD — PQ5 FOUNDATION TARGETED CORRECTION REQUIRED.** TR-011 passes; TR-013 is held by demonstrated same-name table/index replacement deletion during f7 downgrade. Historical artifact reconciliation passes; TR-010's accepted package-scope pass is preserved.
+- Independent canonical backend: 2,180 selected tests; 2,170 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests; exit 0. All eight PQ5 foundation/ownership regressions executed. Alembic upgrade/current/check exit 0 at `n2b3c4d5e6f7`.
+- TR-011 image/source `start.sh` hash reconciled to `05508d48c70387496630e1912c0bf8ae3ee9d3a97cce8893536596529fbd8c80`; an earlier correction text value beginning `05508d48ab...` is inconsistent. Current image shell syntax and pip check pass.
+- TR-013 status: ownership decoder rejects missing/malformed/checksum-damaged records; populated and empty pre-existing tables, preserved-table indexes, legacy refusal, revision rollback, comment restoration, and round-trip tests pass. Nevertheless, disposable probes replaced an f7-created table and index under the same names; downgrade deleted both replacement objects. Metadata does not capture PostgreSQL object identities. This is a confirmed blocker.
+- Historical integrity: 28 manifests contain 683 entries, not 680; all 17 curated committed Git blobs match; the five worktree differences are three CRLF conversions and two trailing-whitespace-only log differences; correction manifest verifies 24/24.
+- Evidence and detailed dispositions: `docs/PQ5_FOUNDATION_INDEPENDENT_ACCEPTANCE.md`, `verify-artifacts/pq5-foundation-requalification-independent-20270102/`. No product source or existing test changes; Git index untouched; disposable Docker resources cleaned.
+- **External lookup note:** one unintended Docker Hub image lookup followed removal of the local tag; the registry denied the missing repository and no image was pulled. The final probe used `--pull=never`. No production DB or provider API was contacted and no spend occurred.
+
+
+## PQ5 TR-013 Identity-Safe Ownership Correction — v2 (2027-01-02)
+
+- **Baseline:** `main` at `38abdd0a15a40e6f59e751c3137077b906a19eb7`; Alembic head `n2b3c4d5e6f7` (unchanged); TR-010, TR-011, and historical artifact integrity preserved untouched; spend INR 0 (INR 3,000 remaining).
+- **Evidence:** `verify-artifacts/pq5-tr013-identity-20270102/`; Record: `docs/PQ5_LOCAL_FOUNDATION_HARDENING.md` (Section 6).
+- **Correction (`f7a1b5c4d326_add_missing_core_tables.py`):** Upgraded ownership metadata to `trulin-migration-ownership:v2:` binding database name/OID, cluster `system_identifier` (when readable), schema, random token, created table `oid`/`relfilenode`/`relkind`/`def_sha256`/PK-index identity & `trulin-owned:v2:` comment (no comments on application tables), preserved table identity, and created index `index_oid`/`index_relfilenode`/`table_oid`/`table_name`/`is_unique`/`access_method`/`indexdef_sha256`/comment. `downgrade()` acquires `SHARE ROW EXCLUSIVE` on `alembic_version` and `ACCESS EXCLUSIVE` on affected tables in sorted order, validating all identities before any DROP. Legacy/v1/malformed/restored DBs fail closed.
+- **Verification (offline `--internal`, `--pull=never`, image `383365639382`):** `14/14` PQ5 tests (`TARGETED_PQ5_V2_EXIT=0`, `93.11s`); real `pg_dump`/`pg_restore` drill (`PG_RESTORE_DOWNGRADE_EXIT=1`, data/revision/table preserved); `TABLE_COUNT=35 RELATIONAL_STMTS_BASE=297 RELATIONAL_STMTS_CURR=297 SCHEMA_SEMANTIC_EQUIVALENCE=EXACT_MATCH`; canonical suite `MIGRATIONS_EXIT=0`, `COLLECT_EXIT=0` (`2,186/2,195`, `9` e2e deselected), **2,176 passed, 0 failed, 10 skipped, 9 deselected, 13 warnings in 347.03s** (`PYTEST_EXIT=0`).
+- **Status:** `TR-013 IDENTITY-SAFE CORRECTION COMPLETE - READY FOR INDEPENDENT REQUALIFICATION` (not independently accepted; not production-ready).
+
+
+## PQ5 TR-013 v2 independent disposition ? 2027-01-02
+
+TR-013 remains **HOLD**. The 14 focused tests and 2,176-test backend run pass, and the actual PostgreSQL dump/restore downgrade guard behaves fail-closed. Independent boundary probes reproduce an index rename/recreate TOCTOU deletion and a default-only table-definition fingerprint blind spot that permits downgrade. Evidence: `verify-artifacts/pq5-tr013-identity-independent-20270102/`.
+
+
+## PQ5 TR-013 v3 transactional ownership safety correction - 2027-01-02
+
+Corrected both v2 independent HOLD defects in `backend/alembic/versions/f7a1b5c4d326_add_missing_core_tables.py` with `trulin-migration-ownership:v3:` / `trulin-owned:v3:`: atomic PL/pgSQL `_drop_table_verified` and `_drop_index_verified` (pre-drop identity check + post-drop OID non-existence rollback guard) closing the PostgreSQL `ALTER INDEX RENAME` + replacement race, and expanded `_fetch_table_definition_sha256` hashing actual `pg_get_expr(d.adbin, d.adrelid)` defaults, identity/generated/collation, full `pg_constraint`, and table metadata. Verified: 16/16 targeted PQ5 tests (`targeted_pq5_v3.log`), post-fix changed-default probe (`EXIT=1`), real `pg_dump`/`pg_restore` fail-closed drill, semantic DDL `EXACT_MATCH` (35 tables / 297 relational stmts), fresh `alembic check` clean at `n2b3c4d5e6f7`, and canonical backend suite `2,178 passed, 0 failed, 10 skipped, 9 deselected` (exit `0`). Leftover `trulin-verify-pq5-idrequal-20270102` cleaned (`IDREQUAL_RESIDUE_COUNT=0`, `TR013V3_RESIDUE_COUNT=0`). Evidence: `verify-artifacts/pq5-tr013-txsafety-20270102/`. Status: **TR-013 TRANSACTIONAL OWNERSHIP SAFETY CORRECTIONS COMPLETE — READY FOR INDEPENDENT REQUALIFICATION** (not independently accepted; not production-ready).
+
+
+## PQ5 TR-013 v3 independent disposition ? 2027-01-02
+
+The v3 targeted suite (16/16), Alembic checks, transactional rollback probe, and actual pg_dump/pg_restore recovery drill passed. Canonical backend verification is **not green**: 2,177 passed, 10 skipped, 1 out-of-scope PQ2 migration-message assertion failed, 13 warnings, 5 subtests. PQ5 foundation independent disposition remains **HOLD** pending a green full canonical run. Evidence: `verify-artifacts/pq5-tr013-txsafety-independent-20270102/`.
+
+
+## PQ5 Foundation final canonical regression correction - 2027-01-02
+
+Investigated `test_pq2_migration_k8f4a5b6c7d9_blocks_downgrade_when_pending_exists` failure from the TR-013 v3 independent requalification (`verify-artifacts/pq5-tr013-txsafety-independent-20270102/`). Root cause was NOT obsolete wording: `k8f4a5b6c7d9` still raises `"Refusing downgrade of k8f4a5b6c7d9..."`. Two unit tests (`test_mcp_fourth_review.py` and `test_mcp_phase1_security.py`) leaked 3 `mcp_issued_permits` rows for `DEMO_ORG_ID`; on the reused independent DB `trulin_test_fresh_2027010212`, `n2b3c4d5e6f7` refused downgrade ahead of `k8f4a5b6c7d9`. Applied strictly test-only cleanup fixes plus post-refusal state assertions in `test_pq2_lifecycle_consistency.py` (zero production or migration changes). Verified offline: targeted MCP tests `15 passed` (`POST_MCP_TESTS_PERMIT_COUNT=0`), PQ2 test `1 passed` right after (`TARGETED_PQ2_EXIT=0`), full canonical suite `2188` collected / `2178 passed, 10 skipped, 12 warnings, 5 subtests passed in 341.77s (0:05:41)` (`PYTEST_EXIT=0`), post-suite `POST_FULL_SUITE_PERMIT_COUNT=0`, `POST_FULL_SUITE_BOUND_HITL_COUNT=0`, reused-DB PQ2 rerun `1 passed` (`REUSED_DB_PQ2_EXIT=0`), and `alembic current`/`check` clean at `n2b3c4d5e6f7`. Evidence: `verify-artifacts/pq5-foundation-canonreg-20270102/`. Status: **PQ5 FOUNDATION CANONICAL REGRESSION RESOLVED — READY FOR FINAL INDEPENDENT VERIFICATION** (not independently accepted; not production-ready).
+
+
+## PQ5 foundation final independent verification ? 2027-01-02
+
+**PASS ? PQ5 FOUNDATION INDEPENDENT ACCEPTANCE COMPLETE.** The three test-only corrections pass. The affected MCP tests leave zero issued/consumed permits or bound HITL records; the unchanged-message PQ2 downgrade guard passes immediately after them and again after the 2,178-pass canonical suite on the same DB. Post-suite state remained clean and Alembic consistency passed at head `n2b3c4d5e6f7`. Evidence: `verify-artifacts/pq5-foundation-final-independent-20270102/`. This disposition is limited to the PQ5 foundation scope.

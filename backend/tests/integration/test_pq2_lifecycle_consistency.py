@@ -640,9 +640,20 @@ async def test_pq2_migration_k8f4a5b6c7d9_blocks_downgrade_when_pending_exists()
         )
 
     try:
+        async with AsyncSessionLocal() as db:
+            rev_before = (await db.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
         proc = await asyncio.to_thread(_run_downgrade)
         assert proc.returncode != 0
         assert "Refusing downgrade of k8f4a5b6c7d9" in (proc.stderr + proc.stdout)
+        async with AsyncSessionLocal() as db:
+            rev_after = (await db.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
+            tbl_exists = (await db.execute(text("SELECT to_regclass('public.document_storage_cleanups') IS NOT NULL"))).scalar_one()
+            pending_row = (await db.execute(
+                select(DocumentStorageCleanup.status).where(DocumentStorageCleanup.document_id == pending_id)
+            )).scalar_one_or_none()
+            assert rev_after == rev_before == "n2b3c4d5e6f7"
+            assert tbl_exists is True
+            assert pending_row == "pending"
     finally:
         await asyncio.to_thread(_run_upgrade_head)
         async with AsyncSessionLocal() as db:

@@ -1,0 +1,11 @@
+PQ5 canonical regression Docker cleanup verification (2027-01-02)
+Removed ephemeral projects in finally blocks:
+  - trulin-verify-pq5-canonreg-20270102
+  - trulin-verify-pq5-canonreg-full-20270102
+CANONREG_RESIDUE_COUNT=0
+PQ5_RESIDUE_COUNT=0
+TR013_RESIDUE_COUNT=0
+IDREQUAL_RESIDUE_COUNT=0
+Preserved unrelated volumes:
+  - trulin-independent-historical-20261219_test_tmp
+  - trulin-independent-r3-20261219_test_tmp

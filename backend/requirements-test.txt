@@ -1,0 +1,5 @@
+# Test-only dependencies (keep outside production requirements.txt).
+# Install alongside constraints-prod.txt and constraints-test.txt for reproducible CI/test builds.
+-r requirements.txt
+pytest
+pytest-asyncio

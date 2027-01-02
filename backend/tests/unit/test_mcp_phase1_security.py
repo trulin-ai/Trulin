@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import uuid
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -108,115 +110,138 @@ def test_permit_keyring_kid_and_simulated_rejection(monkeypatch):
     assert "Simulated" in reason_sim
 
 
+def _permit_jti(permit_token: str | None) -> str | None:
+    if not permit_token or not permit_token.startswith("permit_"):
+        return None
+    encoded = permit_token[len("permit_"):].split(".", 1)[0]
+    return json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))).get("jti")
+
+
 @pytest.mark.asyncio
 async def test_role_simulation_and_spoof_prevention():
+    issued_jti = None
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Non-admin support token cannot simulate finance role
-        res_escalate = await client.post(
-            "/v1/mcp/intercept-tool",
-            headers=SUPPORT_MCP_HEADERS,
-            json={
-                "tool_name": "issue_customer_refund",
-                "arguments": {"amount": 5000},
-                "simulate_role": "finance",
-            },
-        )
-        assert res_escalate.status_code == 403
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # Non-admin support token cannot simulate finance role
+            res_escalate = await client.post(
+                "/v1/mcp/intercept-tool",
+                headers=SUPPORT_MCP_HEADERS,
+                json={
+                    "tool_name": "issue_customer_refund",
+                    "arguments": {"amount": 5000},
+                    "simulate_role": "finance",
+                },
+            )
+            assert res_escalate.status_code == 403
 
-        # Admin token can lower privilege to support, producing a simulated=True permit
-        res_sim = await client.post(
-            "/v1/mcp/intercept-tool",
-            headers=ADMIN_MCP_HEADERS,
-            json={
-                "tool_name": "execute_sql",
-                "arguments": {"query": "SELECT 1"},
-                "simulate_role": "support",
-            },
-        )
-        assert res_sim.status_code == 200
-        body = res_sim.json()
-        assert body["simulated"] is True
-        assert body["verdict"] == "PERMIT"
-        assert body["permit_token"] is not None
+            # Admin token can lower privilege to support, producing a simulated=True permit
+            res_sim = await client.post(
+                "/v1/mcp/intercept-tool",
+                headers=ADMIN_MCP_HEADERS,
+                json={
+                    "tool_name": "execute_sql",
+                    "arguments": {"query": "SELECT 1"},
+                    "simulate_role": "support",
+                },
+            )
+            assert res_sim.status_code == 200
+            body = res_sim.json()
+            assert body["simulated"] is True
+            assert body["verdict"] == "PERMIT"
+            assert body["permit_token"] is not None
+            issued_jti = _permit_jti(body["permit_token"])
 
-        # Simulated permit must be rejected by /permits/verify
-        res_verify = await client.post(
-            "/v1/mcp/permits/verify",
-            headers=VERIFIER_MCP_HEADERS,
-            json={
-                "permit_token": body["permit_token"],
-                "tool_name": "execute_sql",
-                "arguments": {"query": "SELECT 1"},
-                "organization_id": DEMO_ORG_ID,
-            },
-        )
-        assert res_verify.status_code == 200
-        assert res_verify.json()["valid"] is False
+            # Simulated permit must be rejected by /permits/verify
+            res_verify = await client.post(
+                "/v1/mcp/permits/verify",
+                headers=VERIFIER_MCP_HEADERS,
+                json={
+                    "permit_token": body["permit_token"],
+                    "tool_name": "execute_sql",
+                    "arguments": {"query": "SELECT 1"},
+                    "organization_id": DEMO_ORG_ID,
+                },
+            )
+            assert res_verify.status_code == 200
+            assert res_verify.json()["valid"] is False
+    finally:
+        if issued_jti:
+            async with AsyncSessionLocal() as db:
+                await db.execute(delete(McpIssuedPermit).where(McpIssuedPermit.jti == issued_jti))
+                await db.commit()
 
 
 @pytest.mark.asyncio
 async def test_permit_verify_scope_and_atomic_replay_protection():
+    issued_jti = None
+    jti = None
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Support token lacks permits:verify scope -> 403
-        res_forbidden = await client.post(
-            "/v1/mcp/permits/verify",
-            headers=SUPPORT_MCP_HEADERS,
-            json={
-                "permit_token": "permit_invalid.sig",
-                "tool_name": "execute_sql",
-                "arguments": {},
-                "organization_id": DEMO_ORG_ID,
-            },
-        )
-        assert res_forbidden.status_code == 403
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # Support token lacks permits:verify scope -> 403
+            res_forbidden = await client.post(
+                "/v1/mcp/permits/verify",
+                headers=SUPPORT_MCP_HEADERS,
+                json={
+                    "permit_token": "permit_invalid.sig",
+                    "tool_name": "execute_sql",
+                    "arguments": {},
+                    "organization_id": DEMO_ORG_ID,
+                },
+            )
+            assert res_forbidden.status_code == 403
 
-        # Issue real (non-simulated) permit as admin
-        res_int = await client.post(
-            "/v1/mcp/intercept-tool",
-            headers=ADMIN_MCP_HEADERS,
-            json={
-                "tool_name": "execute_sql",
-                "arguments": {"query": "SELECT id FROM users LIMIT 1"},
-            },
-        )
-        assert res_int.status_code == 200
-        permit_tok = res_int.json()["permit_token"]
-        assert res_int.json()["simulated"] is False
+            # Issue real (non-simulated) permit as admin
+            res_int = await client.post(
+                "/v1/mcp/intercept-tool",
+                headers=ADMIN_MCP_HEADERS,
+                json={
+                    "tool_name": "execute_sql",
+                    "arguments": {"query": "SELECT id FROM users LIMIT 1"},
+                },
+            )
+            assert res_int.status_code == 200
+            permit_tok = res_int.json()["permit_token"]
+            assert res_int.json()["simulated"] is False
+            issued_jti = _permit_jti(permit_tok)
 
-        # First verify succeeds and consumes jti
-        res_v1 = await client.post(
-            "/v1/mcp/permits/verify",
-            headers=VERIFIER_MCP_HEADERS,
-            json={
-                "permit_token": permit_tok,
-                "tool_name": "execute_sql",
-                "arguments": {"query": "SELECT id FROM users LIMIT 1"},
-                "organization_id": DEMO_ORG_ID,
-            },
-        )
-        assert res_v1.status_code == 200
-        assert res_v1.json()["valid"] is True
-        jti = res_v1.json()["jti"]
+            # First verify succeeds and consumes jti
+            res_v1 = await client.post(
+                "/v1/mcp/permits/verify",
+                headers=VERIFIER_MCP_HEADERS,
+                json={
+                    "permit_token": permit_tok,
+                    "tool_name": "execute_sql",
+                    "arguments": {"query": "SELECT id FROM users LIMIT 1"},
+                    "organization_id": DEMO_ORG_ID,
+                },
+            )
+            assert res_v1.status_code == 200
+            assert res_v1.json()["valid"] is True
+            jti = res_v1.json()["jti"]
 
-        # Second verify with same permit_token must fail (replay blocked)
-        res_v2 = await client.post(
-            "/v1/mcp/permits/verify",
-            headers=VERIFIER_MCP_HEADERS,
-            json={
-                "permit_token": permit_tok,
-                "tool_name": "execute_sql",
-                "arguments": {"query": "SELECT id FROM users LIMIT 1"},
-                "organization_id": DEMO_ORG_ID,
-            },
-        )
-        assert res_v2.status_code == 200
-        assert res_v2.json()["valid"] is False
-
-        async with AsyncSessionLocal() as db:
-            await db.execute(delete(McpConsumedPermit).where(McpConsumedPermit.jti == jti))
-            await db.commit()
+            # Second verify with same permit_token must fail (replay blocked)
+            res_v2 = await client.post(
+                "/v1/mcp/permits/verify",
+                headers=VERIFIER_MCP_HEADERS,
+                json={
+                    "permit_token": permit_tok,
+                    "tool_name": "execute_sql",
+                    "arguments": {"query": "SELECT id FROM users LIMIT 1"},
+                    "organization_id": DEMO_ORG_ID,
+                },
+            )
+            assert res_v2.status_code == 200
+            assert res_v2.json()["valid"] is False
+    finally:
+        if jti or issued_jti:
+            async with AsyncSessionLocal() as db:
+                if jti:
+                    await db.execute(delete(McpConsumedPermit).where(McpConsumedPermit.jti == jti))
+                if issued_jti:
+                    await db.execute(delete(McpIssuedPermit).where(McpIssuedPermit.jti == issued_jti))
+                await db.commit()
 
 
 @pytest.mark.asyncio

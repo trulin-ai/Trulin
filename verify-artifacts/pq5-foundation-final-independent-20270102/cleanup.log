@@ -1,0 +1,4 @@
+﻿PRE_CONTAINER trulin-verify-pq5-finalind-20270102-postgres-1 Up 11 minutes (healthy)
+PRE_NETWORK trulin-verify-pq5-finalind-20270102_testnet
+COMPOSE_CLEANUP_EXIT=0
+FINAL_RESIDUE containers=0 networks=0 volumes=0

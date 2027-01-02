@@ -1,0 +1,150 @@
+Duration: 2m32s
+Command exited with code 0.
+
+Command output:
+ Network trulin-verify-pq5-canonreg-20270102_testnet Creating
+ Network trulin-verify-pq5-canonreg-20270102_testnet Creating
+ Network trulin-verify-pq5-canonreg-20270102_testnet Created
+ Network trulin-verify-pq5-canonreg-20270102_testnet Created
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Creating
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Created
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Starting
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Started
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Waiting
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Healthy
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> aafacd791d21, initial schema
+INFO  [alembic.runtime.migration] Running upgrade aafacd791d21 -> 7ecf91711f29, add_folders_workspace
+INFO  [alembic.runtime.migration] Running upgrade 7ecf91711f29 -> c4d8e2f1a903, add_mcp_security_tables
+INFO  [alembic.runtime.migration] Running upgrade c4d8e2f1a903 -> d5e9f3a2b104, add_mcp_token_creator_columns
+INFO  [alembic.runtime.migration] Running upgrade d5e9f3a2b104 -> e6f0a4b3c215, add_mcp_telemetry_events
+INFO  [alembic.runtime.migration] Running upgrade e6f0a4b3c215 -> f7a1b5c4d326, add_missing_core_tables
+INFO  [alembic.runtime.migration] Running upgrade f7a1b5c4d326 -> g8b2c6d5e437, add_missing_columns_from_init_db
+INFO  [alembic.runtime.migration] Running upgrade g8b2c6d5e437 -> a4c71f0b32de, Stage workspace ownership without guessing legacy assignments.
+INFO  [alembic.runtime.migration] Running upgrade a4c71f0b32de -> b32c921473ef, Allow the existing compliance officer role on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade b32c921473ef -> c9d4e8f1a2b3, Allow the existing superseded claim status on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade c9d4e8f1a2b3 -> d18a6c3f907b, Bind new sources to workspaces and reconcile nullable legacy data.
+INFO  [alembic.runtime.migration] Running upgrade d18a6c3f907b -> e29b7d4a1c8f, Allow the existing auditor role on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade e29b7d4a1c8f -> f3a8c1d2e9b4, Allow existing ConflictStatus ambiguity labels on PostgreSQL.
+INFO  [alembic.runtime.migration] Running upgrade f3a8c1d2e9b4 -> g4b9d2e3f0c5, Add durable MCP execution intent and outcome ledger.
+INFO  [alembic.runtime.migration] Running upgrade g4b9d2e3f0c5 -> h5c1d2e3f4a6, Add durable connector sync runs, operational events, and external asset tracking.
+INFO  [alembic.runtime.migration] Running upgrade h5c1d2e3f4a6 -> i6d2e3f4a5b7, Harden connector schema: config revisions, credential binding, fencing tokens, composite tenant FKs.
+INFO  [alembic.runtime.migration] Running upgrade i6d2e3f4a5b7 -> j7e3f4a5b6c8, Performance Batch 2: missing FK and composite sort indexes.
+INFO  [alembic.runtime.migration] Running upgrade j7e3f4a5b6c8 -> k8f4a5b6c7d9, PQ2 durable cleanup intent table surviving hard document deletion.
+INFO  [alembic.runtime.migration] Running upgrade k8f4a5b6c7d9 -> l9a5b6c7d8e0, PQ2 fair scheduling columns for durable document storage cleanup recovery.
+INFO  [alembic.runtime.migration] Running upgrade l9a5b6c7d8e0 -> m1a2b3c4d5e6, PQ4-B webhook secret encryption & delivery reliability columns.
+INFO  [alembic.runtime.migration] Running upgrade m1a2b3c4d5e6 -> n2b3c4d5e6f7, PQ4-C durable HITL approval binding, expiry, revocation, and issued permit registry.
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_fourth_review.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 6 passed, 1 warning in 5.68s
+  LEAK permits=1 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_second_review.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 9 passed, 1 warning in 6.46s
+  LEAK permits=1 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_phase1_security.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 9 passed, 1 warning in 5.81s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_phase2.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 3 passed, 1 warning in 4.56s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_third_review.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 5 passed, 1 warning in 5.47s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_fifth_review.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 12 passed, 1 warning in 6.65s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_mcp_advanced_features.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 5 passed, 1 warning in 5.66s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/unit/test_governed_mcp_execution.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 3 passed, 1 warning in 6.11s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/integration/test_mcp_agent_hub_completion.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 8 passed, 1 warning in 5.69s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/integration/test_mcp_e2e_client.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 4 passed, 1 warning in 17.69s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/integration/test_pq4c_durable_authz.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 9 passed, 1 warning in 12.33s
+  LEAK permits=3 bound_hitl=0
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+FILE=tests/integration/test_tr014_015_018_019_security_closure.py RESULT=-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 8 passed, 1 warning in 4.56s
+  LEAK permits=3 bound_hitl=0
+=== DETAILS OF LEAKED ROWS ===
+                 jti                  |           organization_id            |               agent_id               |  tool_name  | simulated |  status
+--------------------------------------+--------------------------------------+--------------------------------------+-------------+-----------+----------
+ c51ab559-244d-4680-a799-533d77b752b7 | 11111111-1111-1111-1111-111111111111 | 9599433c-d397-44f1-be9e-54734ce50eca | execute_sql | t         | ISSUED
+ a8bf2957-30f1-407e-8e53-345258db7817 | 11111111-1111-1111-1111-111111111111 | claude-desktop-01                    | execute_sql | t         | ISSUED
+ 65437cbd-5b95-40fa-9bde-93248226384e | 11111111-1111-1111-1111-111111111111 | claude-desktop-01                    | execute_sql | f         | CONSUMED
+(3 rows)
+
+=== RUN PQ2 TEST ON DIRTY DB (EXACT REPRO) ===
+/usr/local/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_____ test_pq2_migration_k8f4a5b6c7d9_blocks_downgrade_when_pending_exists _____
+tests/integration/test_pq2_lifecycle_consistency.py:645: in test_pq2_migration_k8f4a5b6c7d9_blocks_downgrade_when_pending_exists
+    assert "Refusing downgrade of k8f4a5b6c7d9" in (proc.stderr + proc.stdout)
+E   assert 'Refusing downgrade of k8f4a5b6c7d9' in ('INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.\nINFO  [alembic.runtime.migration] Will assume transac... mcp_issued_permits contains authorization/revocation records. Restore from a verified pre-migration backup instead.\n' + '')
+E    +  where 'INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.\nINFO  [alembic.runtime.migration] Will assume transac... mcp_issued_permits contains authorization/revocation records. Restore from a verified pre-migration backup instead.\n' = CompletedProcess(args=['/usr/local/bin/python', '-c', "from alembic import command; from alembic.config import Config;...mcp_issued_permits contains authorization/revocation records. Restore from a verified pre-migration backup instead.\n').stderr
+E    +  and   '' = CompletedProcess(args=['/usr/local/bin/python', '-c', "from alembic import command; from alembic.config import Config;...mcp_issued_permits contains authorization/revocation records. Restore from a verified pre-migration backup instead.\n').stdout
+=============================== warnings summary ===============================
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:487
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:487: PytestCacheWarning: could not create cache path /app/.pytest_cache/v/cache/nodeids: [Errno 30] Read-only file system: '/app/pytest-cache-files-04fmr1wd'
+    config.cache.set("cache/nodeids", sorted(str(n) for n in self.cached_nodeids))
+
+../usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:439
+  /usr/local/lib/python3.11/site-packages/_pytest/cacheprovider.py:439: PytestCacheWarning: could not create cache path /app/.pytest_cache/v/cache/lastfailed: [Errno 30] Read-only file system: '/app/pytest-cache-files-poklz46s'
+    config.cache.set("cache/lastfailed", current_lastfailed)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_pq2_lifecycle_consistency.py::test_pq2_migration_k8f4a5b6c7d9_blocks_downgrade_when_pending_exists
+1 failed, 2 warnings in 6.78s
+REPRO_EXIT=1
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Stopping
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Stopped
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Removing
+ Container trulin-verify-pq5-canonreg-20270102-postgres-1 Removed
+ Network trulin-verify-pq5-canonreg-20270102_testnet Removing
+ Network trulin-verify-pq5-canonreg-20270102_testnet Removed

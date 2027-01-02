@@ -74,10 +74,10 @@ Non-TR numbering within the supplied groups is provisional pending the original 
 |TR-007|Chat confidence uses minimum values|OPEN|
 |TR-008|Review queue loading has fixed collection limits|OPEN|
 |TR-009|Frontend test command has narrow coverage|OPEN|
-|TR-010|Backend dependencies lack reproducible version constraints|OPEN|
-|TR-011|Development migration fallback can conceal schema inconsistencies|OPEN|
+|TR-010|Backend dependencies lack reproducible version constraints|INDEPENDENT PASS - accepted Python package scope remains unchanged. This run matched all 87 production/test lock versions against canonical `pip freeze` and `pip check` was clean; no full TR-010 requalification was repeated. OS package/bit-for-bit image reproducibility is not established. See `docs/PQ5_FOUNDATION_INDEPENDENT_ACCEPTANCE.md` and `verify-artifacts/pq5-foundation-requalification-independent-20270102/`.|
+|TR-011|Development migration fallback can conceal schema inconsistencies|INDEPENDENT PASS - current test image contains `/app/start.sh` matching repository bytes; shell syntax, `pip check`, and canonical startup regression pass. Canonical suite: 2,170 passed, 0 failed. See `docs/PQ5_FOUNDATION_INDEPENDENT_ACCEPTANCE.md` and `verify-artifacts/pq5-foundation-requalification-independent-20270102/`.|
 |TR-012|Frontend application composition is excessively centralized|OPEN|
-|TR-013|Historical migration depends partly on current ORM metadata|OPEN|
+|TR-013|Historical migration depends partly on current ORM metadata|CORRECTED (v3) — READY FOR INDEPENDENT REQUALIFICATION (prior v2 HOLD: index rename/recreate TOCTOU race and default-only `def_sha256` omission. Fixed with v3 in `f7a1b5c4d326`: atomic PL/pgSQL `_drop_table_verified`/`_drop_index_verified` verifying exact pre-drop identity + post-drop OID removal with transaction rollback; expanded `_fetch_table_definition_sha256` hashing `pg_get_expr(d.adbin, d.adrelid)`, identity/generated/collation, full `pg_constraint`, and `relkind`/`relpersistence`/`reloptions`; v1/v2 markers fail closed. 16/16 targeted PQ5 tests, post-fix default probe `EXIT=1`, real `pg_restore` drill fail-closed, 35 tables / 297 relational stmts EXACT_MATCH, canonical suite 2,178 passed, 0 failed, 10 skipped. `IDREQUAL_RESIDUE_COUNT=0`, `TR013V3_RESIDUE_COUNT=0`. Evidence: `verify-artifacts/pq5-tr013-txsafety-20270102/`.)|
 |TR-014|Development identity fallbacks in permission dependency|OPEN|
 |TR-015|Authentication dependency variants create inconsistent endpoint policy|OPEN|
 |TR-016|JWT session check does not require a session claim|OPEN|
@@ -170,3 +170,33 @@ Additional assurance work remains open for backup, restoration, synthetic journe
 - Added a standalone, bounded diagnostic using the SDK's cached-binary validation and command generator, one ephemeral `127.0.0.1` HTTP endpoint, a unique Local identifier, and only `localhost,<port>,0`. It captures and redacts native output, then verifies Local stop/process disappearance and endpoint cleanup. It creates no remote session, Docker/app/database resource, or paid operation.
 - Fixed Selenium runner cleanup reporting so a Local stop failure or other cleanup error produces nonzero `cleanup_exit_code`. Targeted BrowserStack tests passed 17/17; Python compilation and Windows PowerShell 5.1 parsing passed. Live Local connection/shutdown is still pending founder execution; this Codex process has no BrowserStack credential environment values and effective PowerShell policy is `Restricted`. No policy bypass/change or tunnel attempt was made; no tunnel fix is claimed. Additional expenditure ₹0.
 - Founder command: `Set-Location B:\Trulin; & .\scripts\diagnose_browserstack_local.ps1` in the approved Windows PowerShell process with `BROWSERSTACK_ACCESS_KEY` supplied by environment. See `TESTING_AND_VERIFICATION.md` for the full command and artifact contract.
+
+
+## PQ5 Foundation Targeted Corrections ? 2027-01-01
+
+This section records the targeted correction pass after the original independent HOLD above. It preserves that independent report and does not convert it into an independent acceptance.
+
+- **TR-011 correction verified:** `backend/Dockerfile.test` copies the current `start.sh`; `docker-compose.test.yml` mounts it at `/app/start.sh` read-only. The built canonical test image contains the same SHA-256 as `backend/start.sh`; shell syntax and `pip check` pass. The complete canonical suite now includes and passes `test_tr011_start_sh_has_no_silent_migration_fallback`.
+- **TR-013 correction verified:** migration `f7a1b5c4d326` records created/preserved ownership for all nine target tables and all 28 indexes in a checksummed `alembic_version` table comment. A downgrade without a valid ownership record refuses before DDL; recorded migration-owned tables are dropped, pre-existing tables/data survive, f7-created indexes on pre-existing tables are removed, and the previous Alembic comment is restored. Revision IDs and ancestry are unchanged.
+- **Regression coverage:** the populated and empty pre-existing table cases, mixed ownership, owned-table downgrade, ambiguous legacy refusal with data/revision preservation, and fresh later migration chain all passed in the complete run.
+- **Fresh canonical backend suite:** 2,180 tests collected; 2,170 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests passed in 287.28s; exit 0. Fresh `alembic upgrade head`, `alembic current` (`n2b3c4d5e6f7`), and `alembic check` passed.
+- **Schema comparison:** fresh corrected PostgreSQL 16 schema has the same 35 application tables and identical schema SQL statements after excluding one intentional `COMMENT ON TABLE public.alembic_version` ownership record. No relational schema changes were introduced by the ownership mechanism.
+- **TR-010:** accepted lock files and package inventory are unchanged. The previous accepted 13-path fingerprint comparison has 11 exact matches; the two intended differences are the f7 ownership correction and test-image startup-script packaging.
+- **PQ4-D artifact reconciliation:** 28 historical manifests contain 683 entries, not 680. All 17 curated Git blobs match their manifest. Five current worktree hash differences resolve to three CRLF conversions and two preserved logs with trailing whitespace on five lines; no original evidence or manifest was rewritten.
+- **Evidence:** `verify-artifacts/pq5-foundation-correction-20270101/`, including canonical runner logs, corrected schema dump, manifest reconciliation, and `SHA256SUMS.txt`.
+- **Disposition:** targeted corrections are verified and ready for independent requalification. This remains distinct from independent acceptance and production readiness.
+
+
+### TR-013 v2 independent requalification amendment (2027-01-02)
+
+The v2 correction passes its 14 targeted tests, fresh migration checks and the independent canonical backend suite (2,176 passed, 10 skipped, 12 warnings; 5 subtests). Independent PostgreSQL boundary probes nevertheless found two downgrade safety defects: rename/recreate of an owned index can race the identity check and a name-based DROP deletes the replacement; a default-only change is omitted from the table definition fingerprint and downgrade deletes the changed table. Status remains **HOLD** pending atomic index validation/drop and complete material table-definition fingerprinting. Evidence: `verify-artifacts/pq5-tr013-identity-independent-20270102/`.
+
+
+### TR-013 v3 independent requalification amendment (2027-01-02)
+
+The v3 migration passes all 16 focused PQ5 tests. Independent transaction-boundary and real backup/restore probes confirm the index postcondition exception rolls back earlier table drops and that restored-database downgrade refuses safely while forward upgrade remains available. The corrected canonical backend run has one unrelated PQ2 regression assertion failure (2,177 passed, 10 skipped, 1 failed, 13 warnings, 5 subtests); no PQ2 source/test change was made. TR-013 safety findings are closed by the probes, but foundation independent requalification remains **HOLD** until the required canonical runner is green. Evidence: `verify-artifacts/pq5-tr013-txsafety-independent-20270102/`.
+
+
+### PQ5 foundation final independent acceptance (2027-01-02)
+
+The three test-only corrections independently pass. The original PQ2 message assertion is unchanged and now passes with the intended pending-cleanup guard; test cleanup removes only exact test-created MCP permit JTIs. Full canonical backend: 2,178 passed, 0 failed, 10 skipped, 12 warnings, 5 subtests, exit 0. The post-suite same-database PQ2 rerun passed; permits, bound HITL escalations and pending cleanup rows were zero; Alembic head/check passed. Eight prior PQ5 manifests and the nine-entry correction manifest verify. **PQ5 foundation independent acceptance PASS**; broader qualification remains separate. Evidence: `verify-artifacts/pq5-foundation-final-independent-20270102/`.

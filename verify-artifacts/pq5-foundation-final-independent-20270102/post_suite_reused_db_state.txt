@@ -1,0 +1,6 @@
+﻿bound_hitl_escalations|0
+consumed_permits|0
+issued_permits|0
+pending_cleanups|0
+revision|n2b3c4d5e6f7
+POST_SUITE_QUERY_EXIT=0

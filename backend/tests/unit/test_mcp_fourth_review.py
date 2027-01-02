@@ -1,3 +1,5 @@
+import base64
+import json
 import uuid
 
 import pytest
@@ -7,7 +9,7 @@ from sqlalchemy import delete, select
 from app.core.security import create_access_token
 from app.db.database import AsyncSessionLocal
 from app.db.enums import RecordStatus, UserRole
-from app.db.models.mcp import McpAgentToken, McpRateLimitWindow
+from app.db.models.mcp import McpAgentToken, McpIssuedPermit, McpRateLimitWindow
 from app.db.models.organization import Organization
 from app.db.models.user import User
 from app.db.models.user_activity import UserActivityLog
@@ -122,6 +124,7 @@ async def test_inactive_user_and_unverified_operator_rejected(monkeypatch):
 @pytest.mark.asyncio
 async def test_viewer_cannot_call_steward_audit_and_ui_permit_is_simulated():
     viewer_id = uuid.uuid4()
+    issued_jti = None
     try:
         async with AsyncSessionLocal() as db:
             sid_viewer = f"sess-{viewer_id.hex[:12]}"
@@ -155,9 +158,18 @@ async def test_viewer_cannot_call_steward_audit_and_ui_permit_is_simulated():
                 json={"tool_name": "execute_sql", "arguments": {"query": "SELECT 1"}},
             )
             assert r_int.status_code == 200
-            assert r_int.json()["simulated"] is True
+            body = r_int.json()
+            assert body["simulated"] is True
+            tok = body.get("permit_token")
+            if tok and tok.startswith("permit_"):
+                encoded = tok[len("permit_"):].split(".", 1)[0]
+                issued_jti = json.loads(
+                    base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+                ).get("jti")
     finally:
         async with AsyncSessionLocal() as db:
+            if issued_jti:
+                await db.execute(delete(McpIssuedPermit).where(McpIssuedPermit.jti == issued_jti))
             await db.execute(delete(McpRateLimitWindow).where(McpRateLimitWindow.token_id == f"ui-{viewer_id}"))
             await db.execute(delete(User).where(User.id == viewer_id))
             await db.commit()

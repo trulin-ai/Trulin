@@ -45,6 +45,7 @@ services:
       - ./scripts:/scripts:ro
       - ./backend/alembic:/app/alembic:ro
       - ./backend/alembic.ini:/app/alembic.ini:ro
+      - ./backend/start.sh:/app/start.sh:ro
       - ./frontend/src:/frontend/src:ro
       - ./docs:/docs:ro
       - ./docs:/app/docs:ro

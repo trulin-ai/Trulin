@@ -1,0 +1,33 @@
+HEAD=38abdd0a15a40e6f59e751c3137077b906a19eb7
+STAGED_COUNT=0
+
+ M .github/workflows/ci.yml
+ M backend/Dockerfile
+ M backend/Dockerfile.test
+ M backend/alembic/versions/f7a1b5c4d326_add_missing_core_tables.py
+ M backend/app/db/init_db.py
+ M backend/constraints-test.txt
+ M backend/requirements.txt
+ M backend/start.sh
+ M backend/tests/integration/test_pq2_lifecycle_consistency.py
+ M backend/tests/unit/test_mcp_fourth_review.py
+ M backend/tests/unit/test_mcp_phase1_security.py
+ M docker-compose.test.yml
+ M docs/DEVELOPMENT_STATUS.md
+ M docs/PRODUCT_QUALIFICATION_MATRIX.md
+ M docs/PRODUCT_QUALIFICATION_PLAN.md
+ M docs/REMEDIATION_REGISTER.md
+ M verify-artifacts/pq4-d-independent-20270101/canonical-backend/migrations.log
+ M verify-artifacts/pq4-d-independent-20270101/canonical-backend/pytest_run.log
+?? backend/constraints-prod.txt
+?? backend/requirements-prod.lock
+?? backend/requirements-test.lock
+?? backend/requirements-test.txt
+?? backend/tests/integration/test_pq5_foundation_hardening.py
+?? backend/tests/integration/test_pq5_migration_ownership.py
+?? benchmarks/performance/batch3/analyze_pb3.py
+?? benchmarks/performance/batch3/bench_pb3.mjs
+?? benchmarks/performance/batch3/verify_pb3_browser.mjs
+?? docs/PQ5_FOUNDATION_INDEPENDENT_ACCEPTANCE.md
+?? docs/PQ5_LOCAL_FOUNDATION_HARDENING.md
+?? docs/PRODUCT_QUALIFICATION_BATCH_4_AUDIT.md

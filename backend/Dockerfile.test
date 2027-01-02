@@ -1,7 +1,7 @@
 # Test runner image. Build context must be ./backend so backend/.dockerignore
 # excludes environment files and local development artifacts. Tests are mounted
 # read-only at runtime because backend/.dockerignore excludes tests/.
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -15,13 +15,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./requirements.txt
+COPY requirements-test.txt ./requirements-test.txt
+COPY constraints-prod.txt ./constraints-prod.txt
 COPY constraints-test.txt ./constraints-test.txt
-RUN python -m pip install --no-cache-dir -r requirements.txt -c constraints-test.txt \
-    && python -m pip install --no-cache-dir selenium==4.55.0
+COPY requirements-prod.lock ./requirements-prod.lock
+COPY requirements-test.lock ./requirements-test.lock
+RUN python -m pip install --no-cache-dir --require-hashes --no-deps -r requirements-prod.lock \
+    && python -m pip install --no-cache-dir --require-hashes --no-deps -r requirements-test.lock \
+    && python -m pip check
 
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini
+COPY start.sh ./start.sh
 COPY pytest.ini ./pytest.ini
 COPY mcp_stdio.py ./mcp_stdio.py
 

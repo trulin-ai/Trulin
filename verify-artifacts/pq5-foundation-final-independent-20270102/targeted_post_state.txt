@@ -1,0 +1,5 @@
+﻿bound_hitl_escalations|0
+consumed_permits|0
+human_reviews|0
+issued_permits|0
+TARGETED_POST_QUERY_EXIT=0

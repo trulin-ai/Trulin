@@ -5,8 +5,23 @@ from app.db.database import engine
 logger = logging.getLogger(__name__)
 
 
-async def init_db_schema():
-    """Ensure all required tables and columns exist in PostgreSQL."""
+async def init_db_schema(*, allow_legacy_dev_init: bool = False):
+    """Legacy schema initializer — disabled by default (TR-011).
+
+    Alembic (`alembic upgrade head`) is the sole supported schema migration path.
+    Outside explicit development opt-in, this function fails closed with
+    RuntimeError so it can never mask failed migrations or silently create a
+    drifted schema.
+    """
+    from app.core.config import settings
+
+    if not settings.is_dev_env() or not allow_legacy_dev_init:
+        raise RuntimeError(
+            "init_db_schema() is disabled (TR-011): Alembic ('alembic upgrade head') "
+            "is the sole supported schema migration path. Never invoke init_db_schema() "
+            "in production or as a migration-failure fallback."
+        )
+
     statements = [
         """
         CREATE TABLE IF NOT EXISTS user_activity_logs (
